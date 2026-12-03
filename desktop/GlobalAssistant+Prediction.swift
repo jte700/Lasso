@@ -70,13 +70,18 @@ extension GlobalAssistant {
         // Invalidate the previous response now, not after the debounce. A late
         // response must not dismiss the next refresh while the user is typing.
         generation += 1
-        request?.cancel()
-        request = nil
+        // An answer begun a moment ago goes on: it may still fit the words
+        // typed on (GlobalAssistant+TypedAhead.swift). A slow one gives way.
+        if request != nil, Date().timeIntervalSince(requestStartedAt) >= Self.answerOutlivesTyping {
+            request?.cancel()
+            request = nil
+        }
         rereadsLeft = Self.maximumRereads
-        // Each key restarts the wait, but it is short enough to fall between
-        // keys, so suggestions follow fast typing instead of waiting for a pause.
+        // Each key puts the read off a little, so it falls between keys, but a
+        // burst of keys never holds it back past `longestTypingWait`.
         debounce?.invalidate()
-        debounce = Timer.scheduledTimer(withTimeInterval: Self.typingSettleTime, repeats: false) { [weak self] _ in
+        debounce = Timer.scheduledTimer(withTimeInterval: readAfterKeys.keyArrived(at: Date()), repeats: false) { [weak self] _ in
+            self?.readAfterKeys.read()
             self?.refresh()
         }
     }
@@ -136,7 +141,14 @@ extension GlobalAssistant {
                 guard let self else { return }
                 let again = self.contextReads.end()
                 // Typing, Escape or a hide since the read began make it stale.
-                if token == self.generation { self.didReadHost(reading) }
+                // A read keys overtook is still the field as it was a moment
+                // ago: the list on screen follows the letters it shows.
+                if token == self.generation {
+                    self.didReadHost(reading)
+                } else if let seen = reading.context {
+                    self.newestRead = seen
+                    self.followTypingAhead(seen)
+                }
                 if again { self.refresh() }
             }
         }
@@ -209,10 +221,13 @@ extension GlobalAssistant {
             return
         }
         adoptHost(host, caret: caret)
+        newestRead = captured
         // Track the caret straight away. Waiting for the response would leave
         // the box behind whenever fast typing cancels requests.
         if panel?.isVisible == true, view.mode == .suggestions { reposition(near: popupCaret) }
         if acceptsSpokenTab(in: captured) { return }
+        // The list on screen keeps what still spells the words typed on, until the answer for them.
+        followTypingAhead(captured)
         requestPrediction(for: captured, serverURL: serverURL)
     }
 
@@ -229,9 +244,19 @@ extension GlobalAssistant {
     }
 
     private func requestPrediction(for captured: CaretContext, serverURL: URL) {
+        // One answer at a time: a newer read waits for the one in flight, which
+        // shows what still fits, then asks about the field as it is by then.
+        if request != nil, Date().timeIntervalSince(requestStartedAt) < Self.answerOutlivesTyping {
+            askAfterAnswer = true
+            return
+        }
+        askAfterAnswer = false
         generation += 1
         let token = generation
         request?.cancel()
+        requestSerial += 1
+        let serial = requestSerial
+        requestStartedAt = Date()
 
         var request = URLRequest(url: serverURL
             .appendingPathComponent("api/workspace/dependencies/predict"))
@@ -267,7 +292,11 @@ extension GlobalAssistant {
             guard let self else { return }
             guard let data else {
                 DispatchQueue.main.async {
-                    guard token == self.generation else { return }
+                    let askAgain = self.answerArrived(serial)
+                    guard token == self.generation else {
+                        if askAgain { self.refresh() }
+                        return
+                    }
                     self.hide()
                 }
                 return
@@ -278,8 +307,18 @@ extension GlobalAssistant {
             let hasRowMates = Self.hasRowMates(data)
             let returnedRevision = Self.predictionRevision(data)
             DispatchQueue.main.async {
-                guard token == self.generation, self.isEnabled,
-                      expectedRevision == self.workspaceRevision, activeProjectIds == Set(self.projectIds) else { return }
+                let askAgain = self.answerArrived(serial)
+                defer { if askAgain { self.refresh() } }
+                guard self.isEnabled, expectedRevision == self.workspaceRevision,
+                      activeProjectIds == Set(self.projectIds) else { return }
+                // Keys typed since: what still spells the words there now shows at once.
+                guard token == self.generation else {
+                    if returnedRevision == nil || returnedRevision == expectedRevision {
+                        self.adoptLateAnswer(parsed, heading: heading, focus: focus, hasRowMates: hasRowMates,
+                                             answered: query)
+                    }
+                    return
+                }
                 if let returnedRevision, returnedRevision != expectedRevision {
                     // Browser selections and watch captures may change the server
                     // between menu refreshes. Adopt its state before showing results.
@@ -367,26 +406,30 @@ extension GlobalAssistant {
               let host = popupHost else { hide(); return }
         AccessibilityWork.queue.async { [weak self] in
             var current: (context: CaretContext, caret: CGRect)?
-            var movedOn = false
+            var movedOn: CaretContext?
             if host.isCurrent, let fresh = AccessibilityReader.focusedContext(), CFEqual(fresh.element, captured.element) {
                 if CompletionTransaction.equivalentHostText(Array(fresh.text.utf16), Array(captured.text.utf16)),
                    fresh.absoluteCaret == captured.absoluteCaret,
                    fresh.windowStart == captured.windowStart, let caret = host.caretIfVisible(fresh.caretRect) {
                     current = (fresh, caret)
-                } else {
+                } else if fresh.text != captured.text && fresh.windowStart == captured.windowStart
+                            && (fresh.text.hasPrefix(captured.text) || captured.text.hasPrefix(fresh.text)) {
                     // A key the editor had not yet taken when it was read: the
                     // text before the caret grew or shrank at its end. A click
                     // elsewhere in the field does neither, and closes the box.
-                    movedOn = fresh.text != captured.text && fresh.windowStart == captured.windowStart
-                        && (fresh.text.hasPrefix(captured.text) || captured.text.hasPrefix(fresh.text))
+                    movedOn = fresh
                 }
             }
             DispatchQueue.main.async {
                 guard let self, token == self.generation, self.isEnabled else { return }
-                // The same editor with newer text is asked about that text, and
-                // whatever is showing stays until the answer replaces it.
-                if current == nil, movedOn, self.rereadsLeft > 0 {
+                // The same editor with newer text is asked about that text.
+                // What still spells it shows meanwhile; otherwise whatever is
+                // showing stays until the answer replaces it.
+                if current == nil, let movedOn, self.rereadsLeft > 0 {
                     self.rereadsLeft -= 1
+                    self.newestRead = movedOn
+                    self.adoptLateAnswer(suggestions, heading: heading, focus: focus, hasRowMates: hasRowMates,
+                                         answered: Self.trimmed(captured, by: pause))
                     self.refresh()
                     return
                 }

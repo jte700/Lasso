@@ -90,14 +90,23 @@ struct CaretFollowTiming {
     static let echo: TimeInterval = 0.016
     /// The most a stream of keys may hold a read back.
     static let longest: TimeInterval = 0.05
+    /// The wait after each key, and the most a stream of keys may add up to.
+    /// The field's text is read on the same rule, with longer waits.
+    let settle: TimeInterval
+    let cap: TimeInterval
     private var waitingSince: Date?
+
+    init(settle: TimeInterval = echo, cap: TimeInterval = longest) {
+        self.settle = settle
+        self.cap = cap
+    }
 
     /// How long from `now` to read the caret for the key that just arrived.
     mutating func keyArrived(at now: Date) -> TimeInterval {
         let since = waitingSince ?? now
         waitingSince = since
-        let left = since.addingTimeInterval(Self.longest).timeIntervalSince(now)
-        return max(0, min(Self.echo, left))
+        let left = since.addingTimeInterval(cap).timeIntervalSince(now)
+        return max(0, min(settle, left))
     }
 
     /// The caret was read: the next key starts a new wait.

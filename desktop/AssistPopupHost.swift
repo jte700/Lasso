@@ -82,6 +82,13 @@ struct AssistPopupHost {
         return caretIfVisible(read(element))
     }
 
+    /// The caret after a key typed into an editor `isCurrent` passed a moment
+    /// ago: only the app in front is checked again, which asks it nothing.
+    func followedCaret(using read: (AXUIElement) -> CGRect?) -> CGRect? {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == processIdentifier else { return nil }
+        return caretIfVisible(read(element))
+    }
+
     /// A caret already measured for this editor, kept only if it lies inside
     /// the editor and its window. Callers check `isCurrent` first. Chrome's
     /// full-screen window starts below its toolbar, so the address bar is

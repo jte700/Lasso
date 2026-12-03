@@ -7511,5 +7511,44 @@ do {
     check(said.contains("cannot set up hooks"), "a copy of Lasso that cannot stay where it is sets up nothing")
 }
 
+print("the list on screen follows letters typed on before the server answers them")
+do {
+    let answered = "The quarter's rev"
+    let start = "The quarter's ".utf16.count
+    let typedWord = CompletionReplacement.capture(start: start, end: answered.utf16.count, in: answered)!
+    check(TypedAhead.typedOn(from: answered, to: answered + "en") == "en", "letters added at the caret are what was typed on")
+    check(TypedAhead.typedOn(from: answered, to: answered) == nil, "the same text has nothing typed on")
+    check(TypedAhead.typedOn(from: answered, to: "The quarter's re") == nil, "a deleted letter is not typing on")
+    check(TypedAhead.typedOn(from: answered, to: "The quarter's cost") == nil, "other words in place of the typed ones are not typing on")
+    check(TypedAhead.typedOn(from: answered, to: answered + "\nNext") == nil, "a new line ends the list's words")
+
+    let carried = TypedAhead.carry(typedWord, inserting: "Revenue", typed: "en")
+    check(carried?.start == start && carried?.expectedText == "reven" && carried?.typedText == "reven",
+          "Revenue still spells rev typed on to reven, over the same start")
+    check(accept(answered + "en", insert: "Revenue", replacement: carried).after == "The quarter's Revenue",
+          "Tab after typing on writes over every letter typed")
+    check(TypedAhead.carry(typedWord, inserting: "Revenue", typed: "ue") == nil,
+          "a suggestion the letters typed on no longer spell leaves the list")
+    check(TypedAhead.carry(typedWord, inserting: "Office Supplies", typed: "x") == nil
+          && TypedAhead.carry(nil, inserting: "Revenue", typed: "e") == nil,
+          "nothing is carried without a typed span that still fits")
+
+    let office = CompletionReplacement.capture(start: 0, end: "office".utf16.count, in: "office")!
+    let spaced = TypedAhead.carry(office, inserting: "Office Supplies", typed: " ")
+    check(spaced?.typedText == "office" && spaced?.preservedSuffix == " ",
+          "a space typed after a name is kept after it, as a space typed before the answer is")
+    check(TypedAhead.carry(spaced, inserting: "Office Supplies", typed: "su")?.typedText == "office su",
+          "a name of several words follows the next word begun")
+
+    let atCaret = CompletionReplacement(start: answered.utf16.count, expectedText: "")
+    check(TypedAhead.carry(atCaret, inserting: " was 485,000", typed: " wa")?.expectedText == " wa",
+          "a sentence's continuation follows its own words typed")
+    check(TypedAhead.carry(atCaret, inserting: "485,000", typed: "4")?.typedText == "4",
+          "a value begun at the caret is written over by the value")
+    check(TypedAhead.carry(atCaret, inserting: "485,000", typed: "5") == nil
+          && TypedAhead.carry(atCaret, inserting: "485,000", typed: " ") == nil,
+          "what is written at the caret leaves the list once anything else is typed there")
+}
+
 print(failures == 0 ? "\(checks) checks passed" : "\(failures) of \(checks) checks FAILED")
 exit(failures == 0 ? 0 : 1)

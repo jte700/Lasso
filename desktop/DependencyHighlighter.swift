@@ -61,6 +61,11 @@ final class DependencyHighlighter {
     private var lastCaret: CGRect?
     /// How long phrases stay hidden after the last keystroke or scroll that may move them.
     private static let quietTime: TimeInterval = 0.35
+    /// When a key that may change the text was last typed. Reads that are not
+    /// urgent wait until typing pauses this long: each reads the whole
+    /// document, on the queue the suggestion card reads the caret on.
+    private var lastTypedAt = Date.distantPast
+    private static let typingPause: TimeInterval = 0.3
 
     private init() {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -100,6 +105,7 @@ final class DependencyHighlighter {
         if let changes = NSEvent.addGlobalMonitorForEvents(
             matching: [.keyDown, .scrollWheel, .leftMouseDown, .leftMouseDragged, .leftMouseUp],
             handler: { [weak self] event in
+                if event.type == .keyDown, Self.mayEditText(event) { self?.lastTypedAt = Date() }
                 if event.type == .leftMouseDragged || (event.type == .leftMouseDown && event.clickCount >= 2) {
                     self?.keyTracker.mouseDragged()
                 } else if event.type == .leftMouseDown {
@@ -354,11 +360,18 @@ final class DependencyHighlighter {
             refreshWork?.cancel()
         }
         refreshIsImmediate = immediate
-        let delay = immediate ? 0.05 : max(0.04, 0.25 - Date().timeIntervalSince(lastRefresh))
+        let typing = lastTypedAt.addingTimeInterval(Self.typingPause).timeIntervalSinceNow
+        let delay = immediate ? 0.05 : max(0.04, 0.25 - Date().timeIntervalSince(lastRefresh), typing)
         let work = DispatchWorkItem { [weak self] in
-            self?.refreshWork = nil
-            self?.refreshIsImmediate = false
-            self?.refresh()
+            guard let self else { return }
+            self.refreshWork = nil
+            self.refreshIsImmediate = false
+            // Still typing: the read waits for the pause, unless something urgent asks first.
+            if !immediate, self.lastTypedAt.addingTimeInterval(Self.typingPause) > Date() {
+                self.scheduleRefresh()
+                return
+            }
+            self.refresh()
         }
         refreshWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
@@ -539,6 +552,7 @@ final class DependencyHighlighter {
             ids = Set(geometries.filter { $0.mayMove(deletingAt: lastCaret) }.map(\.referenceId))
         case .quietTyping(let isImmediate):
             immediate = isImmediate
+            if !isImmediate { lastTypedAt = Date() }
             ids = Set(geometries.filter { $0.mayMove(typingAt: lastCaret) }.map(\.referenceId))
         }
         if panel.isVisible && !geometries.isEmpty {
