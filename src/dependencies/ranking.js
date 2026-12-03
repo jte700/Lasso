@@ -115,8 +115,11 @@ export class RecommendationRanking {
     const files = this.timeline.snapshotFiles(snapshotId);
     const store = this.timeline.objectVersions;
     // Every object of a large folder is too many to list for each snapshot
-    // ranked; whether one is at the snapshot is asked of the index instead.
+    // ranked; whether one is at the snapshot is asked of the index instead,
+    // and verified paths are memoized for this immutable snapshot.
     const listed = !row.indexed || store.indexedCount(snapshotId) <= this.timeline.config.searchIndexObjects;
+    const verifiedPaths = listed ? null : new Map();
+    const MAX_VERIFIED_PATHS = 8_192;
     const snapshot = {
       projectId,
       files: new Map(files.map((file) => [file.path, { path: file.path, project_file_id: file.projectFileId }])),
@@ -124,10 +127,18 @@ export class RecommendationRanking {
       objects: listed ? new Set(store.locations(snapshotId).filter((version) => version.project_id === projectId)
         .map((version) => `${version.object_id}\u0000${version.path}`)) : {
         size: 0,
-        add() {},
+        add: (key) => {
+          const [objectId, filePath] = key.split('\u0000');
+          if (verifiedPaths.size >= MAX_VERIFIED_PATHS) verifiedPaths.delete(verifiedPaths.keys().next().value);
+          verifiedPaths.set(objectId, filePath);
+        },
         has: (key) => {
           const [objectId, filePath] = key.split('\u0000');
-          return store.pathAt(snapshotId, objectId) === filePath;
+          if (verifiedPaths.has(objectId)) return verifiedPaths.get(objectId) === filePath;
+          const resolvedPath = store.pathAt(snapshotId, objectId);
+          if (verifiedPaths.size >= MAX_VERIFIED_PATHS) verifiedPaths.delete(verifiedPaths.keys().next().value);
+          verifiedPaths.set(objectId, resolvedPath);
+          return resolvedPath === filePath;
         },
       },
     };

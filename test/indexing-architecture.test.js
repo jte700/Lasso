@@ -269,3 +269,34 @@ test('refreshing the work directory list reads no file text', async (t) => {
   assert.equal(fileText.mock.callCount(), 0);
   assert.equal(mapped.mock.callCount(), 0, 'drawing statuses come from their recorded metadata');
 });
+
+test('a concurrent index finishing during the saving yield does not fail with a duplicate index base', (t) => {
+  const root = sandbox(t);
+  const folder = path.join(root, 'project');
+  write(folder, { 'data.csv': ledger(3) });
+  const app = createApplication({ dataDir: path.join(root, 'history'), watchProjects: false });
+  t.after(() => app.close());
+  const { project } = app.timeline.importProject(folder, actor, { watch: false });
+  app.dependencies.ensureIndex(project.id);
+  write(folder, { 'data.csv': ledger(4) });
+  let raced = false;
+  let capturedSnapshotId = null;
+  const steps = app.timeline.captureSteps(project.id, actor, {
+    prepare(result) {
+      capturedSnapshotId = result.snapshot.id;
+      return app.dependencies.ensureIndexSteps(project.id, result.snapshot.id);
+    },
+  });
+  for (;;) {
+    const next = steps.next();
+    if (next.done) break;
+    if (next.value?.phase === 'saving' && !raced) {
+      raced = true;
+      app.dependencies.ensureIndex(project.id, capturedSnapshotId);
+    }
+  }
+  assert.equal(raced, true, 'the saving yield was reached');
+  assert.equal(app.dependencies.isIndexed(capturedSnapshotId), true);
+  assert.equal(app.db.prepare('SELECT COUNT(*) AS count FROM object_index_bases WHERE snapshot_id = ?')
+    .get(capturedSnapshotId).count, 1);
+});

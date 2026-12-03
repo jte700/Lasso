@@ -220,3 +220,107 @@ test('A save in a large folder is offered from the new snapshot', (t) => {
   const kept = fs.readdirSync(path.join(temporary, 'history', 'derived', 'search-index'));
   assert.deepEqual(kept.filter((name) => name.endsWith('.idx')), [`${project.id}.${app.timeline.getProject(project.id).currentSnapshotId}.idx`]);
 });
+
+test('A large folder spanning multiple resolved pages builds, reloads and predicts across all pages', async (t) => {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-multipage-folder-'));
+  t.after(() => fs.rmSync(temporary, { recursive: true, force: true }));
+  const root = path.join(temporary, 'library');
+  fs.mkdirSync(root, { recursive: true });
+  // Two 450-row CSVs produce >2,500 objects, spanning at least three 1,000-row resolvedPages slices.
+  const csv = (prefix) => ['Item,Alpha,Beta,Gamma',
+    ...Array.from({ length: 450 }, (_, i) => `${prefix}-${String(i).padStart(4, '0')},${10 + i},${20 + i},${30 + i}`),
+  ].join('\n') + '\n';
+  fs.writeFileSync(path.join(root, 'batch-a.csv'), csv('ZetaA'));
+  fs.writeFileSync(path.join(root, 'batch-b.csv'), csv('ZetaB'));
+  const dataDir = path.join(temporary, 'history');
+  const first = createApplication({ dataDir, watchProjects: false, syncConnections: false, searchIndexObjects: 1_500 });
+  let project;
+  try {
+    ({ project } = first.timeline.importProject(root, actor, { watch: false }));
+    first.dependencies.ensureIndex(project.id);
+    const total = first.timeline.objectVersions.indexedCount(project.currentSnapshotId);
+    assert.ok(total > 2_000, `expected >2000 objects, got ${total}`);
+    let pageCount = 0;
+    const origPages = first.timeline.objectVersions.resolvedPages.bind(first.timeline.objectVersions);
+    t.mock.method(first.timeline.objectVersions, 'resolvedPages', function* (...args) {
+      for (const rows of origPages(...args)) {
+        pageCount += 1;
+        yield rows;
+      }
+    });
+    assert.ok(first.dependencies.searchIndexFor(project.id));
+    assert.ok(pageCount >= 3, `expected >= 3 resolvedPages slices, got ${pageCount}`);
+    const hit = first.dependencies.predict(project.id, { text: 'ZetaB-0445 ', cursor: 11 });
+    const foundText = [
+      ...(hit.workspaceCompletions ?? []).map((item) => item.replacementText),
+      ...(hit.claims ?? []).flatMap((claim) => claim.candidates.map((candidate) => candidate.label ?? candidate.valueText)),
+    ].join(' ');
+    assert.match(foundText, /ZetaB-0445/i);
+  } finally {
+    await first.close();
+  }
+
+  const second = open(t, dataDir, { searchIndexObjects: 1_500 });
+  const reloaded = second.dependencies.searchIndexFor(project.id);
+  assert.ok(reloaded && reloaded.count > 2_000);
+});
+
+test('Six active large folders keep their search indexes in cache without reloading from disk', async (t) => {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-six-large-folders-'));
+  t.after(() => fs.rmSync(temporary, { recursive: true, force: true }));
+  const roots = [];
+  for (let i = 0; i < 6; i += 1) {
+    const root = path.join(temporary, `folder-${i}`);
+    writeFolder(root);
+    fs.writeFileSync(path.join(root, `marker-${i}.md`), `# Folder ${i}\n\nUnique marker omega-${i} recorded.\n`);
+    roots.push(root);
+  }
+  const app = open(t, path.join(temporary, 'history'), { searchIndexObjects: LARGE_PAST });
+  await app.workspace.add(roots, actor);
+  await app.workspace.predict({ text: 'The moisture', cursor: 12 });
+  const load = t.mock.method(app.dependencies.searchIndexStore, 'load');
+  for (const text of ['The moisture', 'The yield kg', 'Unique marker omega-5']) {
+    await app.workspace.predict({ text, cursor: text.length });
+  }
+  assert.equal(load.mock.callCount(), 0, 'warm multi-folder predictions must not evict and reload search indexes');
+});
+
+test('File-name matching in a large folder uses the search index instead of loading all document passages', (t) => {
+  const { temporary, root } = folder(t);
+  for (let i = 0; i < 30; i += 1) {
+    fs.writeFileSync(path.join(root, `brief-${i}.md`), `# Brief ${i}\n\nFirst passage ${i}.\n\nSecond passage ${i}.\n`);
+  }
+  const app = open(t, path.join(temporary, 'history'), { searchIndexObjects: LARGE_PAST });
+  const { project } = app.timeline.importProject(root, actor, { watch: false });
+  app.dependencies.warmPredictionCaches(project.id);
+  const resolvedTypes = t.mock.method(app.timeline.objectVersions, 'resolvedTypes');
+
+  const prediction = app.dependencies.predict(project.id, { text: 'See brief-12.md', cursor: 15 });
+
+  assert.equal(resolvedTypes.mock.callCount(), 0, 'WHOLE_FILE_TYPES lookup must not bypass the search index');
+  const labels = (prediction.claims ?? []).flatMap((claim) => claim.candidates.map((candidate) => candidate.label));
+  assert.ok(labels.some((label) => /brief-12\.md/i.test(label)), JSON.stringify(labels));
+});
+
+test('Reading matched objects from a large search index batches rowid lookups', (t) => {
+  const { temporary, root } = folder(t);
+  const app = open(t, path.join(temporary, 'history'), { searchIndexObjects: LARGE_PAST });
+  const { project } = app.timeline.importProject(root, actor, { watch: false });
+  const index = app.dependencies.searchIndexFor(project.id);
+  app.dependencies.indexedObjectCache.clear();
+  let batches = 0;
+  let totalRowids = 0;
+  const origRowsByRowid = app.timeline.objectVersions.rowsByRowid.bind(app.timeline.objectVersions);
+  t.mock.method(app.timeline.objectVersions, 'rowsByRowid', (rowids) => {
+    batches += 1;
+    totalRowids += rowids.length;
+    return origRowsByRowid(rowids);
+  });
+
+  const positions = Array.from({ length: Math.min(40, index.count) }, (_, i) => i);
+  const objects = app.dependencies.indexedObjectsAt(index, positions);
+
+  assert.equal(objects.length, positions.length);
+  assert.equal(batches, 1, 'all uncached positions must be fetched in one batched rowsByRowid call');
+  assert.equal(totalRowids, positions.length);
+});

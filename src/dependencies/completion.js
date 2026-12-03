@@ -82,7 +82,7 @@ export function buildSentenceCorpus(sources) {
       // Bibliography entries are independently citable even in one file.
       const sourceKey = source.dependencyCandidate?.objectType === 'REFERENCE'
         ? source.dependencyCandidate.id : source.path;
-      const fingerprint = `${sourceKey}\u0000${sentence.toLowerCase().replace(/\W+/g, ' ').trim()}`;
+      const fingerprint = `${sourceKey}\u0000${sentence.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()}`;
       if (seen.has(fingerprint)) continue;
       seen.add(fingerprint);
       corpus.push({
@@ -151,9 +151,9 @@ function findingClause(sentence) {
   value = value.replace(/^(?:we|researchers?|investigators?|the\s+(?:authors?|study|analysis|results?))\s+(?:found|reported|observed|showed|demonstrated|identified|concluded|noted|revealed)(?:\s+that)?\s+/i, '');
   value = value
     .replace(/\bshowed (?:a )?significant differences? between\b/i, 'differed significantly between')
-    .replace(/\bmetabolites that were different\b/i, 'metabolites that differed')
-    .replace(/^placental stress marker,\s*([^,]+)\s+showed correlation with\b/i, '$1, a placental stress marker, correlated with')
-    .replace(/\b(\d+) of these were found in lower concentrations\b/i, '$1 were present at lower concentrations');
+    .replace(/\bthat were different\b/i, 'that differed')
+    .replace(/\bshowed (?:a )?(significant )?correlation with\b/i, (_, sig) => (sig ? 'correlated significantly with' : 'correlated with'))
+    .replace(/\b(\d+) of (?:these|them) were found (?:in|at) (lower|higher|elevated|reduced) (levels|concentrations|amounts|rates|proportions)\b/i, '$1 were present at $2 $3');
   if (/^[A-Z][a-z]/.test(value)) value = `${value[0].toLowerCase()}${value.slice(1)}`;
   return value;
 }
@@ -172,11 +172,11 @@ function findingQuality(sentence, clause) {
   const value = String(clause ?? '').trim();
   if (!value || tokens(value).length < 5) return 0;
   // PDF comparison tables commonly flatten their Method and Result columns into
-  // one line. Those rows are evidence, but they are not prose suitable for
-  // insertion after "found that"; prefer the article's narrative statement.
-  if (/^(?:un)?targeted\b/i.test(raw)
-    || /^study\s+\d+\s*:/i.test(raw)
-    || /^\(?\d{4}\)?\s+(?:C\/S|N\s*=)/i.test(raw)) return 0;
+  // one line (e.g. "Untargeted UPLC-MS 574 ...", "(2021) C/S ...", "Study 1: ...").
+  // Those rows are evidence, not prose suitable for insertion after "found that".
+  if (/^[A-Za-z][A-Za-z0-9-]*\s+[A-Z0-9]{2,}(?:[-/][A-Za-z0-9]+)+\s+\d+\b/.test(raw)
+    || /^(?:study|cohort|trial|experiment|table)\s+\d+\s*[:\-–—]/i.test(raw)
+    || /^\(?\d{4}\)?\s+(?:[A-Z]{1,4}\/[A-Z]{1,4}|[Nn]\s*=|[A-Z]{2,}\b)/.test(raw)) return 0;
   if (/(?:\bFig\.|\bTable\s+\d*)$/i.test(value)) return 0;
   return 1;
 }
@@ -226,7 +226,7 @@ function compatibleContinuationContext(query, candidate) {
 function bestSemanticContinuation(fragment, queryTokens, entry) {
   const candidateTokens = entry.tokens;
   const maximum = Math.min(6, queryTokens.length, candidateTokens.length);
-  const unfinishedWord = !/\s$/.test(fragment);
+  const unfinishedWord = /[A-Za-z0-9'’-]$/.test(fragment);
   let best = null;
   for (let length = maximum; length >= 2 && !best; length -= 1) {
     const query = queryTokens.slice(-length);
@@ -368,7 +368,7 @@ export function completeFromLinkedSource(corpus, input, source, options = {}) {
     if (entry.dependencyCandidate?.id !== source?.id) continue;
     if (entry.sentence.toLowerCase().trim() === title) continue;
     const clause = findingClause(entry.sentence);
-    const fingerprint = clause.toLowerCase().replace(/\W+/g, ' ').trim();
+    const fingerprint = clause.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
     const quality = findingQuality(entry.sentence, clause);
     if (!fingerprint || seen.has(fingerprint) || !quality || findingSignal(entry.sentence) < 0.2) continue;
     seen.add(fingerprint);

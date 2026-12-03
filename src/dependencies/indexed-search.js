@@ -103,16 +103,34 @@ export const indexedSearchMethods = {
     const versions = this.timeline.objectVersions;
     const at = { snapshotId: index.snapshotId, version: index.snapshotVersion,
       hashOf: versions.fileHashes(index.snapshotId) };
-    return Array.from(positions, (position) => {
-      const rowid = index.rowids[position];
+    const results = new Array(positions.length);
+    const missing = [];
+    const missingRowids = [];
+    for (let positionIndex = 0; positionIndex < positions.length; positionIndex += 1) {
+      const rowid = index.rowids[positions[positionIndex]];
       const key = `${index.snapshotId}|${rowid}`;
-      let object = this.indexedObjectCache.get(key);
-      if (!object) {
-        object = this.mappedObject(versions.rowsByRowid([rowid])[0], at);
-        this.indexedObjectCache.set(key, object);
+      const cached = this.indexedObjectCache.get(key);
+      if (cached) {
+        results[positionIndex] = cached;
+      } else {
+        missing.push({ positionIndex, key });
+        missingRowids.push(rowid);
       }
-      return object;
-    });
+    }
+    if (missingRowids.length) {
+      const rows = versions.rowsByRowid(missingRowids);
+      for (let i = 0; i < missing.length; i += 1) {
+        const object = this.mappedObject(rows[i], at);
+        this.indexedObjectCache.set(missing[i].key, object);
+        results[missing[i].positionIndex] = object;
+      }
+    }
+    return results;
+  },
+
+  /** Whole-file objects in a large snapshot, read from the search index rather than loading every passage. */
+  indexedWholeFiles(index) {
+    return this.indexedObjectsAt(index, index.wholeFilePositions());
   },
 
   /** The same, as workspace suggestions retrieve them. */

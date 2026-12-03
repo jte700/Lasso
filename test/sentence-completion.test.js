@@ -135,3 +135,38 @@ test('the prediction API binds sentence completion to a canonical dependency sou
   await application.close();
   fs.rmSync(sandbox, { recursive: true, force: true });
 });
+
+test('linked-paper findings normalize general clauses and reject arbitrary flattened table rows without domain hardcoding', () => {
+  const source = {
+    id: 'paper:general', objectType: 'PAPER', label: 'Chen et al., 2024',
+    path: 'papers/chen.pdf', snapshotId: 'v1', metadata: { title: 'Coastal hydrology' },
+  };
+  const corpus = buildSentenceCorpus([{
+    path: source.path, snapshotId: source.snapshotId, dependencyCandidate: source,
+    text: [
+      'Bulk RNA-Seq 1200 genes showed significant difference between flood and baseline basins.',
+      '(2022) RCT 480 stations showed higher runoff after storm events.',
+      'Researchers found that of the 48 gauges that were different in coastal basins, 31 of these were found in higher levels during spring.',
+      'Untargeted sampling of river mouths revealed elevated nitrate levels across all monitored sites.',
+    ].join(' '),
+  }]);
+  const citation = 'Chen et al. (2024)';
+  const text = `${citation} found that`;
+  const findings = completeFromLinkedSource(corpus, { text, cursor: text.length }, source, { sourceEnd: citation.length });
+  assert.equal(findings.length, 2);
+  assert.ok(findings.some((item) => item.replacementText.includes('gauges that differed in coastal basins')
+    && item.replacementText.includes('31 were present at higher levels')));
+  assert.ok(findings.some((item) => item.replacementText.startsWith('untargeted sampling of river mouths')));
+});
+
+test('semantic sentence completion does not splice letters onto a word ended by punctuation', () => {
+  const corpus = buildSentenceCorpus([{
+    path: 'notes/trial.md', snapshotId: 'v1',
+    text: 'The treatment grouping showed markedly higher recovery over six weeks.',
+  }]);
+  const completion = completeSentence(corpus, {
+    text: 'The treatment group,', cursor: 20, documentPath: 'draft.md',
+  });
+  assert.ok(completion === null || !completion.insertText.startsWith('ing'),
+    `must not splice word suffix after punctuation, got: ${completion?.insertText}`);
+});

@@ -369,8 +369,10 @@ export const studyVariablesMethods = {
     const fragments = progressiveVariableFragments(input.text, cursor, settledAt);
     if (!fragments.length) return null;
     const permitted = this.autocompleteFilter(projectId);
-    const files = this.objectsAt(projectId, null, WHOLE_FILE_TYPES)
-      .filter(object => isWholeFile(object) && object.path !== input.documentPath && permitted(object));
+    const searchIndex = this.searchIndexFor(projectId);
+    const wholeFiles = searchIndex ? this.indexedWholeFiles(searchIndex)
+      : this.objectsAt(projectId, null, WHOLE_FILE_TYPES).filter(isWholeFile);
+    const files = wholeFiles.filter(object => object.path !== input.documentPath && permitted(object));
     for (const fragment of fragments) {
       const candidates = files.flatMap(object => {
         const match = fileReferenceMatch(object, fragment.text);
