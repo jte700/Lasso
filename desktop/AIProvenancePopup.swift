@@ -264,7 +264,9 @@ final class AIProvenancePopupController {
 
     /// Shows the card for `info` above `anchor` (screen coordinates, the part's first line), or below its last line.
     func show(id: String, info: AIMarkInfo, linked: Int, above first: CGRect, below last: CGRect) {
-        let card = AIProvenanceCard(info: info, linked: linked)
+        // Text no AI record explains names no AI as its writer, so it has a card of its own.
+        let card = info.unrecorded.map { AnyView(AIUnrecordedCard(part: $0, style: info.style)) }
+            ?? AnyView(AIProvenanceCard(info: info, linked: linked))
         let hosting = NSHostingView(rootView: card)
         hosting.frame.size = hosting.fittingSize
         let size = CGSize(width: AIProvenanceCard.width, height: max(60, hosting.fittingSize.height))

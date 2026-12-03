@@ -7228,6 +7228,34 @@ do {
     check(AIAgentStyle.of(agentId: "agent:claude", name: "Claude").key == "claude"
           && AIAgentStyle.of(agentId: "agent:someone", name: "Someone").color == AIAgentStyle.other, "each AI has its colour, any other is violet")
 
+    let returned = """
+    {"found":true,"spans":[],"marks":[],"unverified":[{"start":46,"end":84,"text":"The flow held at 4.2 L/min.","prefix":"hours.\\n","suffix":"",
+      "pieces":[{"text":"The flow held at 4.2 L/min.","prefix":"hours.\\n","suffix":""}],
+      "arrival":{"savedBy":"Bob","after":"Adel","afterYou":false,"at":null,"seenAt":"2026-11-27T10:00:00.000Z"},
+      "traces":[{"text":"guide","agent":"ChatGPT","evidence":"utm_source=chatgpt.com","host":"pumps.example.com"}]}],
+     "pastedAtOnce":[{"start":0,"end":5,"text":"Block","prefix":"","suffix":"","pieces":[],"burst":{"words":60,"seconds":6},"traces":[]}],
+     "traces":[{"start":90,"end":100,"text":"pump guide","prefix":"See the ","suffix":"","pieces":[],"agent":"ChatGPT",
+      "evidence":"utm_source=chatgpt.com","host":"pumps.example.com"}]}
+    """
+    let unrecorded = AIAuthorshipAnswer.parse(Data(returned.utf8), path: "/report.docx")
+    let parts = (unrecorded?.spans ?? []).compactMap { unrecorded?.marks[$0.markId]?.unrecorded }
+    let marks = (unrecorded?.spans ?? []).compactMap { unrecorded?.marks[$0.markId] }
+    check(parts.map(\.kind) == [.unverified, .pastedAtOnce, .link] && parts.first?.savedBy == "Bob" && parts.first?.after == "Adel",
+          "unverified, pasted and cited parts are each read as a part of their own")
+    check(parts.first?.facts.first == "Added after Adel\u{2019}s Lasso last saw this document."
+          && parts.first?.facts.contains("Word says Bob saved it last.") == true
+          && parts.first?.facts.contains { $0.contains("utm_source=chatgpt.com") } == true,
+          "an unverified part's card says where it came in, Word's own label, and the cited link inside it")
+    check(parts.count == 3 && parts[1].speed == "60 words appeared in a save 6 seconds after the one before, faster than anyone types."
+          && parts[2].headline == "Link cited by ChatGPT", "a pasted part says how fast, and a cited link names the AI that cited it")
+    check(marks.count == 3 && marks[0].style.key == AIUnrecorded.unverifiedId && marks[1].style.key == AIUnrecorded.pastedId
+          && marks[2].style.key == "chatgpt", "they are drawn grey and amber, and a cited link in ChatGPT's colour")
+    let recordSettings = AIRecordSettings(json: ["name": "Bob", "carry": true, "includePrompts": false, "recordOnly": true, "pastedAtOnce": false])
+    let olderServer = AIRecordSettings(json: ["name": "Bob", "carry": true, "includePrompts": false])
+    check(recordSettings?.recordOnly == true && recordSettings?.pastedAtOnce == false && recordSettings?.unverified == true
+          && olderServer?.recordOnly == false && olderServer?.chatgptLinks == true,
+          "the record settings read record only and each mark's switch, and a server from before them has every mark on")
+
     let units = Array("well. The flow\n    mean = 1\nend.Next".utf16)
     let the = 6..<9
     check(AIRoom.before(the, in: units) == .tight && AIRoom.after(the, in: units) == .tight, "one space either side is tight room")
@@ -7353,6 +7381,134 @@ do {
     check(CloudOnlyFiles.note(1, in: "iCloud") == "1 file is only in iCloud, not on this Mac, so Lasso has not read it.",
           "one file only in iCloud is worded as one")
     check(CloudOnlyFiles.action(3) == "Download 3 Files to This Mac", "the row offers to download them")
+}
+
+print("Check a Document reads the server's provenance report")
+do {
+    let json = """
+    {"files":[{"path":"/Users/sam/Downloads/report.docx","name":"report.docx","kind":"document","status":"checked","supported":true,
+      "characters":80,"aiShare":0.4,"noRecordShare":0.35,"pastedBlocks":0,"traceCount":1,"partial":false,
+      "shares":[{"owner":"author","agentId":null,"name":"Adel","characters":20,"share":0.25},
+                {"owner":"ai","agentId":"agent:chatgpt","name":"ChatGPT","characters":32,"share":0.4},
+                {"owner":"unverified","agentId":null,"name":"Unverified","characters":28,"share":0.35}],
+      "record":{"state":"signed","by":"Adel","key":"ab12","you":false,"valid":true,"writtenAt":"2026-11-27T10:00:00.000Z","unchanged":false},
+      "properties":{"createdBy":"Adel","lastSavedBy":"Bob"},
+      "spans":[{"markId":"m1","start":18,"end":60,"text":"The pump held a steady flow for six hours.","prefix":"Pump trial report\\n","suffix":"",
+        "pieces":[{"text":"The pump held a steady flow for six hours.","prefix":"","suffix":""}]}],
+      "marks":[{"id":"m1","kind":"paste","agent":{"id":"agent:chatgpt","name":"ChatGPT"},"tool":"chatgpt.com","at":"2026-11-27T09:00:00.000Z",
+        "written":42,"kept":42,"editedInside":0,"askedBy":{"name":"Adel","you":false},"recordedBy":{"name":"Adel","key":"ab12","you":false}}],
+      "unverified":[{"start":61,"end":99,"text":"The flow held at 4.2 L/min throughout.","prefix":"","suffix":"","pieces":[],
+        "arrival":{"savedBy":"Bob","after":"Adel","afterYou":false,"at":null},"traces":[]}],
+      "pastedAtOnce":[],"traces":[]},
+     {"path":"/Users/sam/Downloads/memo.docx","name":"memo.docx","status":"checked","supported":true,"characters":30,
+      "aiShare":0,"noRecordShare":1,"pastedBlocks":2,"shares":[{"owner":"noRecord","name":"No record","characters":30,"share":1}],
+      "record":{"state":"none"},"spans":[],"marks":[],"unverified":[],"pastedAtOnce":[],"traces":[]},
+     {"path":"/Users/sam/Downloads/gone.docx","name":"gone.docx","status":"missing","supported":false,"characters":null,"shares":[],
+      "record":{"state":"none"}}],
+     "truncated":true,"limit":3}
+    """
+    let result = DocumentCheckResult.parse(Data(json.utf8))
+    let report = result?.files.first
+    check(result?.files.count == 3 && result?.truncated == true && result?.tableNote == "3 documents, the first 3 found. Drop fewer at once to check the rest.",
+          "a check reads one report per file and says when a folder was cut short")
+    check(report?.shares.map(\.owner) == [.author, .ai, .unverified] && report?.shares.map(\.label) == ["Adel, the author", "ChatGPT", "Unverified"],
+          "the shares are read in order with the legend's words")
+    check(report?.shares[1].color == AIAgentStyle.known["chatgpt"] && report?.shares[0].color == AIAgentStyle.person
+          && report?.shares[2].color == AIAgentStyle.known[AIUnrecorded.unverifiedId],
+          "each share takes its owner's colour: the AI's own, Lasso's blue for the author, grey for unverified")
+    check(report?.signer.state == .signed && report?.signer.column == "Adel" && report?.lastSavedBy == "Bob",
+          "the signer and the name Word saved it under are read")
+    check(report?.signer.line().hasPrefix("Signed by Adel\u{2019}s Lasso on ") == true
+          && report?.signer.line().hasSuffix("The signature is valid. Words have changed since it was signed.") == true,
+          "the signer line says whose Lasso signed it, that the signature holds, and that words changed since")
+    check(report?.passages.map(\.text) == ["The pump held a steady flow for six hours.", "The flow held at 4.2 L/min throughout."]
+          && report?.passages.first?.info?.agentName == "ChatGPT" && report?.passages.last?.info?.unrecorded?.kind == .unverified,
+          "the marked passages come in reading order, each with the mark its card describes")
+    check(report?.passagesTitle == "2 marked passages" && report?.summary == "80 characters, not counting spaces.",
+          "the report names how many passages and characters")
+    let memo = result?.files[1]
+    check(memo?.signer.state == DocumentCheckSigner.State.none && memo?.signer.column == "\u{2013}"
+          && memo?.signer.line() == "Carries no AI record. Nothing recorded how it was written."
+          && memo?.shares.first?.color == DocumentCheckShare.noRecordColor && memo?.passagesTitle == "No marked passages",
+          "a document with no record says so, and its text is drawn as no record")
+    check(result?.files[2].isMissing == true && result?.files[2].summary == "This file is no longer on disk.", "a file gone from disk says so")
+    check(DocumentCheckSigner(json: ["state": "invalid", "by": "Adel"]).line().contains("changed after it was signed"),
+          "a record changed after signing is called out")
+    let imported = DocumentCheckReport(json: ["path": "/Legal/clause.txt", "supported": true, "characters": 398,
+        "shares": [["owner": "noRecord", "name": "No record", "characters": 398, "share": 1]], "record": ["state": "library"],
+        "firstRead": ["at": "2026-10-15T14:48:58.276Z", "whenFolderAdded": true, "characters": 398]])
+    check(imported?.firstRead?.line.hasPrefix("Lasso first read this file on ") == true
+          && imported?.firstRead?.line.hasSuffix(", when its folder was added. Nothing recorded who wrote the words already in it.") == true
+          && imported?.shares.first?.label == "No record",
+          "words already in a followed file when Lasso first read it are said to have no record")
+    let edited = DocumentCheckReport(json: ["path": "/Legal/clause.txt", "supported": true, "characters": 40,
+        "shares": [["owner": "author", "name": "Teo", "characters": 40, "share": 1]], "record": ["state": "library"],
+        "authored": [["start": 30, "end": 50, "text": "requested on Monday", "by": "Teo"], ["start": 4, "end": 9, "text": "Draft", "by": "Teo"]]])
+    check(edited?.passages.map(\.text) == ["Draft", "requested on Monday"] && edited?.passages.first?.author == "Teo"
+          && edited?.passages.first?.info == nil,
+          "the author's own words are listed as passages in reading order, with who wrote them")
+    check(report?.firstRead == nil && DocumentCheckFirstRead(json: ["characters": 0]) == nil,
+          "a file Lasso saw written, or one whose first words are all gone, says nothing of a first reading")
+    check(DocumentCheckReport.percent(0.004) == "<1%" && DocumentCheckReport.percent(0) == "0%" && DocumentCheckReport.percent(0.355) == "36%",
+          "shares read as whole percents, a sliver as under one")
+
+    let files = result?.files ?? []
+    check(DocumentCheckSort.sorted(files, by: .aiShare, ascending: false).map(\.name) == ["report.docx", "gone.docx", "memo.docx"],
+          "the table sorts by AI share, ties in name order")
+    check(DocumentCheckSort.sorted(files, by: .pastedBlocks, ascending: false).first?.name == "memo.docx"
+          && DocumentCheckSort.sorted(files, by: .name, ascending: true).map(\.name) == ["gone.docx", "memo.docx", "report.docx"],
+          "the table sorts by pasted blocks and by name")
+    check(DocumentCheckSort.sorted(files, by: .noRecordShare, ascending: true).first?.name == "gone.docx", "the table sorts by the share with no record")
+    check(DocumentCheckDrop.paths([URL(fileURLWithPath: "/a/b.docx"), URL(string: "https://example.com")!, URL(fileURLWithPath: "/a/b.docx"),
+                                   URL(fileURLWithPath: "/a/folder")]) == ["/a/b.docx", "/a/folder"],
+          "dropped files and folders are read once each, and web addresses are left out")
+    check(DocumentCheckDrop.pdfName(for: report!) == "report provenance report.pdf", "a saved report is named after its file")
+    check(DocumentCheckClient.outcome(data: Data("{\"error\":\"There is no file at /x.\"}".utf8), status: 404, failed: false)
+          == .failure(DocumentCheckError(message: "There is no file at /x.")), "the server's reason for no report is shown")
+    check(DocumentCheckClient.outcome(data: nil, status: nil, failed: true)
+          == .failure(DocumentCheckError(message: "Lasso\u{2019}s server could not be reached.")), "an unreachable server is said so")
+}
+
+print("copies from every frontier AI's app and site are told apart from everything else")
+do {
+    check(AISource.app("com.openai.chat")?.agentName == "ChatGPT" && AISource.app("com.anthropic.claudefordesktop")?.agentId == "agent:claude",
+          "the known AI apps are read by their bundle identifier")
+    check(AISource.app("com.google.GeminiMacOS", name: "Gemini")?.agentName == "Gemini"
+          && AISource.app("com.microsoft.copilot-mac", name: "Microsoft Copilot")?.agentName == "Copilot"
+          && AISource.app("ai.x.grok.mac", name: "Grok")?.tool == "the Grok app"
+          && AISource.app("com.deepseek.chat", name: "DeepSeek")?.agentName == "DeepSeek",
+          "an AI's own app is known by its maker and the AI's name")
+    check(AISource.app("com.microsoft.Word", name: "Microsoft Word") == nil && AISource.app("com.google.antigravity", name: "Antigravity") == nil
+          && AISource.app("com.copilot.production", name: "Copilot") == nil,
+          "a maker's other apps, and an app merely called by an AI's name, are never read")
+    check(AISource.app("com.openai.atlas", name: "ChatGPT Atlas") == nil && AISource.browsers.contains("com.openai.atlas"),
+          "ChatGPT Atlas is a browser: only AI sites in it count")
+    let page = { (address: String) in AISource.site(URL(string: address)!, browser: "com.apple.Safari") }
+    check(page("https://chat.deepseek.com/a/chat/s/1")?.agentName == "DeepSeek" && page("https://www.meta.ai/")?.agentId == "agent:meta-ai"
+          && page("https://chat.qwen.ai/")?.agentName == "Qwen" && page("https://www.kimi.com/chat")?.agentName == "Kimi"
+          && page("https://m365.cloud.microsoft/chat")?.agentName == "Copilot",
+          "DeepSeek, Meta AI, Qwen, Kimi and Microsoft 365 Copilot are AI sites")
+    check(page("https://x.com/i/grok?conversation=1")?.agentName == "Grok" && page("https://x.com/home") == nil
+          && page("https://example.com/") == nil, "Grok inside x.com counts, the rest of x.com does not")
+    check(AIAgentStyle.of(agentId: "agent:meta-ai", name: "Meta AI").color == AIAgentStyle.known["meta-ai"]
+          && AIAgentStyle.of(agentId: "agent:deepseek", name: "DeepSeek").key == "deepseek",
+          "the new AIs have colours of their own")
+}
+
+print("Lasso's hook goes into the AI coding tools by itself, unless switched off")
+do {
+    check(AIToolHooks.arguments(on: true) == ["hooks", "sync"] && AIToolHooks.arguments(on: false) == ["hooks", "remove"],
+          "on, the app syncs the hooks at launch; off, it takes them out")
+    let defaults = UserDefaults.standard
+    let kept = defaults.object(forKey: AIToolHooks.defaultsKey)
+    defaults.removeObject(forKey: AIToolHooks.defaultsKey)
+    check(AIToolHooks.isOn, "recording AI coding tools is on unless switched off")
+    if let kept { defaults.set(kept, forKey: AIToolHooks.defaultsKey) }
+    let unplaced = DispatchSemaphore(value: 0)
+    var said = ""
+    AIToolHooks.apply(on: true, launcher: nil) { said = $0; unplaced.signal() }
+    _ = unplaced.wait(timeout: .now() + 1)
+    check(said.contains("cannot set up hooks"), "a copy of Lasso that cannot stay where it is sets up nothing")
 }
 
 print(failures == 0 ? "\(checks) checks passed" : "\(failures) of \(checks) checks FAILED")

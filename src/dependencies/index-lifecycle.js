@@ -61,6 +61,8 @@ export const indexLifecycleMethods = {
    * `{ phase: 'saving' }` before recording what it read.
    */
   *ensureIndexSteps(projectId, snapshotId = null) {
+    // Record only: folders keep their history and AI record, but nothing is read for suggestions.
+    if (this.recordOnly?.()) return;
     const project = this.timeline.getProject(projectId);
     const targetSnapshotId = snapshotId ?? project.currentSnapshotId;
     const indexed = this.indexState(targetSnapshotId);

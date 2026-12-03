@@ -174,7 +174,7 @@ export function withRecord(buffer, xml) {
 /** What a record says, without when or by whom it was written: two records saying the same are one. */
 export function recordContent(payload) {
   const marks = [...(payload?.marks ?? [])].sort((a, b) => String(a.id).localeCompare(String(b.id)));
-  return JSON.stringify({ marks, spans: payload?.spans ?? [], text: payload?.text?.sha256 ?? null });
+  return JSON.stringify({ marks, spans: payload?.spans ?? [], text: payload?.text?.sha256 ?? null, seen: payload?.seen ?? null });
 }
 
 /**

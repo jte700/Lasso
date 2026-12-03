@@ -16,7 +16,10 @@ const KEY_FILE = 'identity.json';
 const SETTINGS_FILE = 'settings.json';
 const LONGEST_NAME = 60;
 
-export const DEFAULT_RECORD_SETTINGS = Object.freeze({ carry: true, includePrompts: false });
+export const DEFAULT_RECORD_SETTINGS = Object.freeze({ carry: true, includePrompts: false, unverified: true, pastedAtOnce: true, chatgptLinks: true, recordOnly: false });
+/** The switches for text no AI record explains: words added where no Lasso was recording, words pasted at once, links ChatGPT cited. */
+/** Record only: AI writing is recorded and Word documents signed, but nothing is indexed for suggestions. */
+const UNRECORDED_SWITCHES = ['unverified', 'pastedAtOnce', 'chatgptLinks', 'recordOnly'];
 
 /** A short, stable name for a public key: the first 16 hex digits of its hash. */
 export function fingerprintOf(publicKey) {
@@ -65,13 +68,20 @@ export class RecordIdentity {
     fs.renameSync(temporary, target);
   }
 
-  /** { name, carry, includePrompts, key }: key is this Lasso's fingerprint, or null before its first record. */
+  /**
+   * { name, carry, includePrompts, unverified, pastedAtOnce, chatgptLinks, key }:
+   * key is this Lasso's fingerprint, or null before its first record.
+   */
   settings() {
-    const saved = this.read(SETTINGS_FILE) ?? {};
+    // Asked before every index, so the file is read once and again only after a change.
+    this.savedSettings ??= this.read(SETTINGS_FILE) ?? {};
+    const saved = this.savedSettings;
     return {
       name: typeof saved.name === 'string' && saved.name.trim() ? saved.name.trim() : this.defaultName(),
       carry: typeof saved.carry === 'boolean' ? saved.carry : DEFAULT_RECORD_SETTINGS.carry,
       includePrompts: typeof saved.includePrompts === 'boolean' ? saved.includePrompts : DEFAULT_RECORD_SETTINGS.includePrompts,
+      ...Object.fromEntries(UNRECORDED_SWITCHES.map((name) => [name,
+        typeof saved[name] === 'boolean' ? saved[name] : DEFAULT_RECORD_SETTINGS[name]])),
       key: this.ownKey()?.fingerprint ?? null,
     };
   }
@@ -88,7 +98,9 @@ export class RecordIdentity {
     if (typeof changes.name === 'string') saved.name = changes.name.trim().slice(0, LONGEST_NAME) || undefined;
     if (typeof changes.carry === 'boolean') saved.carry = changes.carry;
     if (typeof changes.includePrompts === 'boolean') saved.includePrompts = changes.includePrompts;
+    for (const name of UNRECORDED_SWITCHES) if (typeof changes[name] === 'boolean') saved[name] = changes[name];
     this.write(SETTINGS_FILE, saved);
+    this.savedSettings = null;
     return this.settings();
   }
 

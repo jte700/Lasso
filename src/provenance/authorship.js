@@ -9,16 +9,23 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AiMarks, PERSON, editorsOf } from './marks.js';
-import { FRESH, carryForward, claimText, ownersOf, settle, spansOf } from './text-runs.js';
+import { FRESH, NOBODY, carryForward, claimText, ownersOf, settle, spansOf } from './text-runs.js';
 import { readableKind, readableText } from './readable-text.js';
 import { RecordIdentity } from './record-identity.js';
 import { AI_RECORD_SOURCE, RecordStamps, isWordDocument } from './record-stamps.js';
 import { keptByMark, shapeSpans } from './span-shapes.js';
 import { recordMethods } from './record-views.js';
+import { unrecordedMethods } from './unrecorded-views.js';
+import { BURST_MOST_FILES, layUnseen, tellingSaver, unseenOwner, unseenSpansOf } from './unseen-text.js';
+import { detectFileType } from '../history/file-types.js';
 
 /** How often the hook spool is read while nothing else asks for it. */
 const SPOOL_POLL_MS = 3000;
 const CACHED_TEXTS = 8;
+/** Saves that may have come from somewhere else: the folder watcher's, and changes read when Lasso starts. */
+const FOREIGN_SOURCES = new Set(['WATCHER', 'OPEN_RECONCILE']);
+/** File types whose words a person writes and may paste a block into. */
+const PROSE = new Set(['markdown', 'text']);
 
 export class AuthorshipService {
   constructor({ db, timeline, config }) {
@@ -90,18 +97,21 @@ export class AuthorshipService {
     const event = result.event;
     const project = this.timeline.getProject(result.projectId);
     const changes = this.db.prepare(`SELECT * FROM file_changes WHERE event_id = ?`).all(event.id);
+    const settings = this.identity.settings();
+    // A person pastes into a file or two; a save of many files at once is a program's.
+    const few = changes.length <= BURST_MOST_FILES;
     for (const change of changes) {
       if (!change.path_after || !change.content_hash_after) continue;
       const after = this.timeline.snapshotFile(result.snapshot.id, change.path_after);
-      this.attribute({
+      const outcome = this.attribute({
         project, snapshotId: result.snapshot.id, event,
         projectFileId: change.project_file_id, path: change.path_after,
         beforeHash: change.content_hash_before, afterHash: change.content_hash_after,
-        modifiedMs: after?.mtimeMs ?? null,
+        modifiedMs: after?.mtimeMs ?? null, few, settings,
       });
-      // A document with AI-written parts (or a record already in it) carries its record; Lasso's own write of one asks for none.
+      // A document saved here (so the record can say what Lasso saw, while that is switched on), or with AI-written parts (or a record already in it), carries its record; Lasso's own write of one asks for none.
       if (event.source !== AI_RECORD_SOURCE && event.source !== 'IMPORT' && isWordDocument(change.path_after)
-        && (this.storedSpans(change.project_file_id, change.content_hash_after)?.length
+        && ((outcome?.local && settings.unverified) || this.storedSpans(change.project_file_id, change.content_hash_after)?.length
           || this.storedSpans(change.project_file_id, change.content_hash_before)?.length
           || this.db.prepare('SELECT 1 FROM ai_carried_records WHERE project_file_id = ? LIMIT 1').get(change.project_file_id))) {
         this.stamps.consider(project.id, change.project_file_id, change.path_after);
@@ -193,18 +203,26 @@ export class AuthorshipService {
    * One file's change in a save: the spans of its new version, kept for it.
    * Returns { spans }, or null when nothing in it could be an AI's.
    */
-  attribute({ project, snapshotId, event, projectFileId, path: filePath, beforeHash, afterHash, modifiedMs }) {
+  attribute({ project, snapshotId, event, projectFileId, path: filePath, beforeHash, afterHash, modifiedMs, few = false,
+    settings = this.identity.settings() }) {
     const kind = readableKind(filePath);
     if (!kind) return null;
     const absolute = absoluteOf(project, filePath);
     const prior = this.storedSpans(projectFileId, beforeHash);
+    const priorUnseen = this.storedUnseen(projectFileId, beforeHash);
+    // Whether Word had the document open here when the save was heard; asked of every save, so none is left over for the next.
+    const heardHere = this.timeline.savedHere?.take(project.id, filePath, Date.parse(event?.occurredAt ?? '') || Date.now()) ?? false;
+    const watched = settings.unverified && isWordDocument(filePath) && FOREIGN_SOURCES.has(event?.source ?? 'WATCHER');
+    // Prose a person may paste into: plain and Markdown text, and Word documents.
+    const burstable = settings.pastedAtOnce && few && Boolean(beforeHash) && event?.source !== 'IMPORT'
+      && (isWordDocument(filePath) || PROSE.has(detectFileType(filePath)));
     const edits = kind === 'text' ? this.marks.edits(project.id, filePath) : [];
     const command = edits.length ? null : this.marks.commandFor(absolute, modifiedMs);
     const agentSave = event?.actor?.actorType === 'AI_AGENT';
     const typed = this.marks.typed(absolute);
     // A record the document brought from another Mac (a folder's first reading leaves it to the overlay).
     const arrived = event?.source === 'IMPORT' ? null : this.arrivedRecord(projectFileId, afterHash, filePath);
-    if (!prior?.length && !edits.length && !command && !agentSave && !typed.length && !arrived) return null;
+    if (!prior?.length && !priorUnseen && !edits.length && !command && !agentSave && !typed.length && !arrived && !watched && !burstable) return null;
     const before = this.readable(beforeHash, filePath);
     const after = this.readable(afterHash, filePath);
     if (before == null || after == null) return null;
@@ -217,6 +235,15 @@ export class AuthorshipService {
       return ids.length - 1;
     };
     let owners = prior?.length ? ownersOf(prior, before.length, indexOf) : null;
+    const arrivals = [];
+    if (priorUnseen) {
+      owners ??= new Int32Array(before.length).fill(NOBODY);
+      const renumbered = new Map();
+      layUnseen(owners, priorUnseen, (at) => {
+        if (!renumbered.has(at)) renumbered.set(at, arrivals.push(priorUnseen.arrivals[at] ?? {}) - 1);
+        return renumbered.get(at);
+      });
+    }
     const used = [];
     if (edits.length) {
       let current = before;
@@ -239,10 +266,26 @@ export class AuthorshipService {
     } else {
       owners = carryForward(before, after, owners, FRESH);
     }
-    if (arrived) this.layRecord(arrived, projectFileId, after, owners, indexOf);
     for (const mark of typed) {
       if (claimText(after, owners, mark.text ?? '', indexOf(mark.id))) used.push(mark);
     }
+    const savedBy = isWordDocument(filePath) ? this.saverOf(afterHash) : null;
+    const local = Boolean(heardHere || used.length || this.savesHere(savedBy));
+    if (heardHere && tellingSaver(savedBy)) this.learnSaver(savedBy);
+    // A save from somewhere else: what it added was written where no Lasso was recording.
+    let arrival = null;
+    if (watched && !local) {
+      // After the Lasso whose record came with it, or this one, which held the version before.
+      const after = arrived ? arrived.signer
+        : beforeHash ? { name: this.identity.settings().name, key: this.identity.ownKey()?.fingerprint ?? null } : null;
+      arrival = unseenOwner(arrivals.push({ savedBy, after: after?.name ?? null, afterKey: after?.key ?? null,
+        at: event?.occurredAt ?? new Date().toISOString(), seenAt: arrived?.payload.writtenAt ?? null }) - 1);
+      // A file Lasso held no earlier version of is left to the record it carries.
+      if (beforeHash) for (let index = 0; index < owners.length; index += 1) if (owners[index] === FRESH) owners[index] = arrival;
+    }
+    if (arrived) this.layRecord(arrived, projectFileId, after, owners, indexOf, { arrival, arrivals, newFile: !beforeHash, seen: settings.unverified });
+    // Words still unexplained that appeared faster than anyone types were pasted, or written by a program, at once.
+    if (burstable && !arrival) this.markBursts({ projectFileId, beforeHash, event, before, after, owners, arrivals });
     settle(owners);
 
     const counts = new Map();
@@ -251,14 +294,27 @@ export class AuthorshipService {
     // Whoever made this save edited inside what an AI wrote, unless the words came in with a record.
     if (prior?.length && !arrived && event?.source !== AI_RECORD_SOURCE) this.noteEditors(prior, ids, counts, event);
     const spans = spansOf(owners, after, (index) => ids[index]);
-    if (spans.length) {
-      this.db.prepare(`INSERT INTO ai_spans(project_file_id, content_hash, spans_json) VALUES (?, ?, ?)
-        ON CONFLICT(project_file_id, content_hash) DO UPDATE SET spans_json = excluded.spans_json`)
-        .run(projectFileId, afterHash, JSON.stringify(spans));
+    const unseen = unseenJson(unseenSpansOf(owners, after), arrivals);
+    if (spans.length || unseen) {
+      this.db.prepare(`INSERT INTO ai_spans(project_file_id, content_hash, spans_json, unseen_json) VALUES (?, ?, ?, ?)
+        ON CONFLICT(project_file_id, content_hash) DO UPDATE SET spans_json = excluded.spans_json, unseen_json = excluded.unseen_json`)
+        .run(projectFileId, afterHash, JSON.stringify(spans), unseen);
     } else {
       this.db.prepare('DELETE FROM ai_spans WHERE project_file_id = ? AND content_hash = ?').run(projectFileId, afterHash);
     }
-    return { spans };
+    return { spans, local: local && !arrival };
+  }
+
+  /** Lays the blocks a save pasted at once over `owners`, each tied to an arrival saying how many words, and how soon. */
+  markBursts({ projectFileId, beforeHash, event, before, after, owners, arrivals }) {
+    const previous = this.recordedAt(projectFileId, beforeHash);
+    const now = Date.parse(event?.occurredAt ?? '') || Date.now();
+    if (previous == null || now < previous) return;
+    for (const burst of this.burstsOf(before, after, owners, now - previous, FRESH)) {
+      const owner = unseenOwner(arrivals.push({ kind: 'burst', words: burst.words, seconds: (now - previous) / 1000,
+        at: event?.occurredAt ?? new Date(now).toISOString() }) - 1);
+      owners.fill(owner, burst.s, burst.e);
+    }
   }
 
   // ── what is asked ────────────────────────────────────────────────────
@@ -269,7 +325,7 @@ export class AuthorshipService {
    */
   forPath(absolute) {
     const located = this.marks.locate(absolute);
-    if (!located) return this.carriedForPath(absolute);
+    if (!located) return this.outsideForPath(absolute);
     return this.forFile(located.project.id, located.path);
   }
 
@@ -286,17 +342,25 @@ export class AuthorshipService {
   forFile(projectId, filePath) {
     const project = this.timeline.getProject(projectId);
     const file = project.currentSnapshotId ? this.timeline.snapshotFile(project.currentSnapshotId, filePath) : null;
-    const empty = { projectId, path: filePath, kind: readableKind(filePath), spans: [], marks: [], total: 0 };
+    const empty = { projectId, path: filePath, kind: readableKind(filePath), spans: [], marks: [], total: 0,
+      unverified: [], unverifiedTotal: 0, pastedAtOnce: [], traces: [] };
     if (!file) return empty;
-    const stored = this.storedSpans(file.projectFileId, file.contentHash);
-    if (!stored?.length) {
+    const stored = this.storedSpans(file.projectFileId, file.contentHash) ?? [];
+    const unseen = this.storedUnseen(file.projectFileId, file.contentHash);
+    // PDFs and decks are read only when Lasso has something to say of them.
+    const looked = stored.length || unseen || isWordDocument(filePath) || readableKind(filePath) === 'text';
+    const text = looked ? this.readable(file.contentHash, filePath) : null;
+    if (text == null) return empty;
+    const links = this.versionLinks(file.contentHash, filePath, text);
+    if (!stored.length && !unseen) {
       // A document whose record Lasso has not read into its history yet (a folder's first reading) answers from the record.
       const carried = isWordDocument(filePath) ? this.carriedIn(file.contentHash, filePath) : null;
-      return carried ? this.carriedView(carried, this.readable(file.contentHash, filePath), empty) : empty;
+      const read = carried && this.db.prepare('SELECT 1 FROM ai_carried_records WHERE project_file_id = ? AND payload_hash = ?')
+        .get(file.projectFileId, carried.payloadHash);
+      return carried && !read ? this.carriedView(carried, text, empty, links) : { ...empty, ...this.unrecordedOf(text, null, { links }) };
     }
-    const text = this.readable(file.contentHash, filePath);
-    if (text == null) return empty;
-    return { ...empty, spans: shapeSpans(text, stored), marks: this.describe(stored, text), total: stored.length };
+    return { ...empty, spans: shapeSpans(text, stored), marks: this.describe(stored, text), total: stored.length,
+      ...this.unrecordedOf(text, unseen, { links, aiSpans: stored }) };
   }
 
   /** Each mark the spans name: who, what, when, who recorded it, who has edited it, and how much is still as written. */
@@ -342,6 +406,16 @@ export class AuthorshipService {
   static get person() { return PERSON; }
 }
 
+/** Unverified runs as stored, with only the arrivals they name, renumbered; null when there are none. */
+function unseenJson(spans, arrivals) {
+  if (!spans.length) return null;
+  const kept = [...new Set(spans.map((span) => span.a))];
+  return JSON.stringify({
+    arrivals: kept.map((at) => arrivals[at] ?? {}),
+    spans: spans.map((span) => ({ s: span.s, e: span.e, a: kept.indexOf(span.a) })),
+  });
+}
+
 function parsedList(json) {
   try { return JSON.parse(json ?? '[]'); } catch { return []; }
 }
@@ -354,3 +428,5 @@ function absoluteOf(project, filePath) {
 
 // Records carried in Word documents: read, laid into a file's spans, written.
 Object.assign(AuthorshipService.prototype, recordMethods);
+// Text no AI record explains: unverified, pasted at once, links an AI cited.
+Object.assign(AuthorshipService.prototype, unrecordedMethods);
