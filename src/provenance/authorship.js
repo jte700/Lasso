@@ -52,6 +52,14 @@ export class AuthorshipService {
     }
   }
 
+  /** Saves the record choices; a new name renames this Mac's person in the history at once. */
+  rename(changes) {
+    const settings = this.identity.update(changes);
+    this.timeline.nameThisMac?.();
+    return settings;
+  }
+
+
   /** Writes the AI records waiting for their documents to close. */
   stampPending() {
     return this.enqueue(() => {

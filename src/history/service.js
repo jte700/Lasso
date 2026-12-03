@@ -15,7 +15,7 @@ import { ObjectVersionStore } from './object-versions.js';
 import { VerifiedFileStats } from './verified-stats.js';
 import { json, transaction } from '../db.js';
 import { HttpError, VersionConflictError } from './errors.js';
-import { normalizeActor } from './actors.js';
+import { namedThisMac, normalizeActor, THIS_MAC_PEOPLE } from './actors.js';
 import { agentEditMethods } from './agent-edits.js';
 import { SavedHere } from './saved-here.js';
 
@@ -69,6 +69,8 @@ export class TimelineService {
         catch { return path.resolve(storage); }
       }
     });
+    // The person at this Mac's name, set by the application; null leaves actors as they are given.
+    this.personName = null;
     this.watchers = new Map();
     this.pendingTimers = new Map();
     this.pendingPaths = new Map();
@@ -189,13 +191,22 @@ export class TimelineService {
   }
 
   upsertActor(actor) {
-    const normalized = this.validateActor(actor);
+    const normalized = namedThisMac(this.validateActor(actor), this.personName?.());
     this.db.prepare(`
       INSERT INTO actors(id, display_name, actor_type, created_at)
       VALUES (?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET display_name = excluded.display_name
     `).run(normalized.id, normalized.displayName, normalized.actorType, now());
     return normalized;
+  }
+
+  /** Changes this Mac's person made, recorded under "Desktop" or "Local user", take the person's name. */
+  nameThisMac() {
+    const name = this.personName?.();
+    if (!name) return;
+    const ids = [...THIS_MAC_PEOPLE];
+    this.db.prepare(`UPDATE actors SET display_name = ? WHERE actor_type = 'HUMAN_SELF'
+      AND id IN (${ids.map(() => '?').join(', ')})`).run(name, ...ids);
   }
 
   getProject(projectId) {

@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { PassThrough } from 'node:stream';
 import { createApplication } from '../src/server.js';
 import { openBackend } from '../src/cli/backend.js';
+import { RecordIdentity } from '../src/provenance/record-identity.js';
 import { interpret } from '../src/cli/commands.js';
 import { LineEditor } from '../src/cli/editor.js';
 import { main } from '../src/cli/main.js';
@@ -122,7 +123,8 @@ test('log lists who changed what, newest first, and narrows to AI agents', async
 
 test('blame names who last set each cell of a file', async (t) => {
   // Arrange
-  const { backend } = await openLibrary(t);
+  const { backend, dataDir } = await openLibrary(t);
+  const person = new RecordIdentity({ dataDir }).settings().name;
 
   // Act
   const answer = await backend.call('blame', 'Income-Statement.csv');
@@ -131,7 +133,7 @@ test('blame names who last set each cell of a file', async (t) => {
   const byLabel = new Map(answer.rows.map((row) => [row.label, row]));
   assert.equal(byLabel.get('Depreciation-Direct · Current Period').actor.name, 'Bo Lindqvist');
   assert.equal(byLabel.get('Depreciation-Direct · Current Period').before, '612');
-  assert.equal(byLabel.get('Payroll tax · Current Period').actor.name, 'Desktop');
+  assert.equal(byLabel.get('Payroll tax · Current Period').actor.name, person, 'the Mac app\'s edits are named by the person');
   assert.ok(answer.rows.every((row) => !/included rows/.test(row.label)), 'a table\'s row count is not a value anyone set');
 });
 

@@ -241,8 +241,8 @@ private struct LoopChangeRow: View {
     }
 }
 
-/// Who made a change: a soft orb for a person, a mark in a ring for an agent,
-/// the disk or Lasso, and the name beside it.
+/// Who made a change: a soft orb for a person, the AI's own logo for an agent,
+/// a mark in a ring for the disk or Lasso, and the name beside it.
 struct LoopChangeActor: View {
     let who: LoopChangeWords.Who
     var compact = false
@@ -262,8 +262,9 @@ struct LoopChangeActor: View {
                 .fill(LinearGradient(colors: [light, deep], startPoint: .topLeading, endPoint: .bottomTrailing))
                 .overlay(Circle().fill(RadialGradient(colors: [Color.white.opacity(0.45), .clear],
                                                       center: .init(x: 0.32, y: 0.28), startRadius: 0, endRadius: 9)))
-        case .agent:
-            ring("sparkles")
+        case .agent(let name):
+            // The AI's own logo, taken from its app; Gemini's star; otherwise its initial on its colour.
+            AIAgentBadge(style: .of(agentId: nil, name: name), tile: compact ? 20 : 24)
         case .disk:
             ring("internaldrive")
         case .lasso:

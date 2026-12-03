@@ -42,9 +42,15 @@ struct AIAgentStyle: Equatable {
 
     static func of(agentId: String?, name: String) -> AIAgentStyle {
         let said = (agentId?.replacingOccurrences(of: "agent:", with: "") ?? name).lowercased()
-        let key = known.keys.first { said.hasPrefix($0) } ?? said
+        let alias = aliases.first { said.hasPrefix($0.key) }?.value
+        let key = alias ?? known.keys.first { said.hasPrefix($0) } ?? said
         return AIAgentStyle(key: key, name: name, color: known[key] ?? other)
     }
+
+    /// Names a tool or maker goes by for an AI it runs: Codex writes as ChatGPT.
+    static let aliases: [String: String] = [
+        "codex": "chatgpt", "openai": "chatgpt", "anthropic": "claude", "antigravity": "gemini",
+    ]
 
     /// The brand colours of the AIs Lasso names; any other AI is violet.
     static let known: [String: NSColor] = [

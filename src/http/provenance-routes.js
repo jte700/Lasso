@@ -10,7 +10,7 @@ import { checkDocuments } from '../provenance/document-check.js';
 export async function provenanceRoutes({ request, response, url, pathname, authorship }) {
   if (pathname === '/api/ai-record' && (request.method === 'GET' || request.method === 'PUT')) {
     // Whether Lasso writes its AI record into Word documents, whether prompts go in, and the name it signs with.
-    const settings = request.method === 'PUT' ? authorship.identity.update(await readJson(request)) : authorship.identity.settings();
+    const settings = request.method === 'PUT' ? authorship.rename(await readJson(request)) : authorship.identity.settings();
     sendJson(response, 200, settings);
     return true;
   }

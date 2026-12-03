@@ -184,27 +184,31 @@ struct AIProvenanceCard: View {
 /// app to take it from; any other AI without its app, its initial on its colour.
 struct AIAgentBadge: View {
     let style: AIAgentStyle
+    /// The tile's side; the badge leaves a little room round it, as an app icon does.
+    var tile: CGFloat = 27
+
+    private var scale: CGFloat { tile / 27 }
 
     var body: some View {
         if let logo = AIAgentLogo.image(for: style.key) {
             // An app icon's tile fills about four fifths of its picture.
-            Image(nsImage: logo).resizable().interpolation(.high).frame(width: 34, height: 34)
+            Image(nsImage: logo).resizable().interpolation(.high).frame(width: 34 * scale, height: 34 * scale)
         } else if style.key == "gemini" {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: 7 * scale, style: .continuous)
                 .fill(Color.white)
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Color.black.opacity(0.08), lineWidth: 0.5))
+                .overlay(RoundedRectangle(cornerRadius: 7 * scale, style: .continuous).stroke(Color.black.opacity(0.08), lineWidth: 0.5))
                 .overlay(GeminiStar().fill(LinearGradient(colors: GeminiStar.colors, startPoint: .bottomLeading,
-                                                          endPoint: .topTrailing)).padding(3.5))
-                .frame(width: 27, height: 27)
+                                                          endPoint: .topTrailing)).padding(3.5 * scale))
+                .frame(width: tile, height: tile)
                 .shadow(color: .black.opacity(0.14), radius: 0.8, y: 0.5)
-                .padding(3.5)
+                .padding(3.5 * scale)
         } else {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: 7 * scale, style: .continuous)
                 .fill(Color(nsColor: style.color))
                 .overlay(Text(String(style.name.prefix(1)).uppercased())
-                    .font(LoopLook.font(14, .bold)).foregroundStyle(.white))
-                .frame(width: 27, height: 27)
-                .padding(3.5)
+                    .font(LoopLook.font(14 * scale, .bold)).foregroundStyle(.white))
+                .frame(width: tile, height: tile)
+                .padding(3.5 * scale)
         }
     }
 }
