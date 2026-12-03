@@ -199,6 +199,45 @@ extension GlobalAssistant {
         return checks
     }
 
+    /// A list found for "The quarter's rev" follows "reven" typed on in the same
+    /// field, and is never carried to another field or to words typed over.
+    static func regressionTypedAhead() -> [String: Bool] {
+        let field = AXUIElementCreateApplication(getpid())
+        let other = AXUIElementCreateSystemWide()
+        func read(_ text: String, in element: AXUIElement? = nil) -> CaretContext {
+            CaretContext(text: text, cursor: text.utf16.count, windowStart: 0, absoluteCaret: text.utf16.count,
+                         selectionLength: 0, caretRect: nil, element: element ?? field, diagnosis: "fixture")
+        }
+        let answered = read("The quarter's rev")
+        func suggestion(_ insert: String) -> AssistSuggestion {
+            AssistSuggestion(insertText: insert, label: insert, detail: "", path: "Ledger.xlsx", location: "",
+                replacement: CompletionReplacement.capture(start: "The quarter's ".utf16.count,
+                                                           end: answered.text.utf16.count, in: answered.text),
+                objectId: insert, versionId: nil, snapshotId: nil, usageObjectId: insert,
+                projectId: "fixture", rankingReason: nil)
+        }
+        let list = [suggestion("Revenue"), suggestion("Returns"), suggestion("Revenue Forecast")]
+        var checks: [String: Bool] = [:]
+        let kept = typedAhead(list, answered: answered, current: read("The quarter's reven"))
+        checks["letters typed on keep what still spells them, in order"] =
+            kept?.map(\.insertText) == ["Revenue", "Revenue Forecast"]
+        checks["the kept rows write over every letter typed"] =
+            kept?.allSatisfy { $0.replacement?.expectedText == "reven" } == true
+        checks["the same field read again keeps the list as it is"] =
+            typedAhead(list, answered: answered, current: read(answered.text))?.count == 3
+        checks["another field never inherits the list"] =
+            typedAhead(list, answered: answered, current: read("The quarter's reven", in: other)) == nil
+        checks["letters nothing spells leave nothing to carry"] =
+            typedAhead(list, answered: answered, current: read("The quarter's revx")) == nil
+        checks["a deleted letter is asked about afresh"] =
+            typedAhead(list, answered: answered, current: read("The quarter's re")) == nil
+        let moved = CaretContext(text: "The quarter's reven", cursor: 19, windowStart: 0, absoluteCaret: 40,
+                                 selectionLength: 0, caretRect: nil, element: field, diagnosis: "fixture")
+        checks["a caret that moved elsewhere is not typing on"] =
+            typedAhead(list, answered: answered, current: moved) == nil
+        return checks
+    }
+
     /// The card fills its panel through every change of size. A brief message
     /// or the share question in between must not leave the next suggestions
     /// drawn shifted up and stretched past the panel's edge.

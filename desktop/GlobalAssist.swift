@@ -65,7 +65,19 @@ final class GlobalAssistant {
     var panel: NSPanel?
     var view = AssistBoxView()
     var debounce: Timer?
+    /// When the field is read after keys: a short wait after each, never more than a burst's cap.
+    var readAfterKeys = CaretFollowTiming(settle: GlobalAssistant.typingSettleTime, cap: GlobalAssistant.longestTypingWait)
     var request: URLSessionDataTask?
+    /// The request in flight, and when it began. Keys typed meanwhile leave it
+    /// running for a moment, since its answer can still fit the words typed on.
+    var requestSerial = 0
+    var requestStartedAt = Date.distantPast
+    /// A newer read waits for the answer in flight, then asks about the field as it is by then.
+    var askAfterAnswer = false
+    /// The field as most recently read, even by a read that keys typed since made stale.
+    var newestRead: CaretContext?
+    /// When the editor was last checked to be the focused one in the window in front.
+    var hostCheckedAt = Date.distantPast
     var previewRequest: URLSessionDataTask?
     var previewGeneration = 0
     var previewKey: String?
@@ -123,6 +135,17 @@ final class GlobalAssistant {
     /// most editors to take it before the text is read; a read that is still
     /// early is caught when the answer arrives, and read again.
     static let typingSettleTime: TimeInterval = 0.04
+    /// The most a burst of keys may hold the field's read back: without it,
+    /// keys closer together than the wait put every read off until a pause.
+    static let longestTypingWait: TimeInterval = 0.1
+    /// How long an answer may go on being worked out while keys are typed
+    /// over it. Answers come back in tens of milliseconds; one slower than
+    /// this, as for very large folders, is cancelled by the next key.
+    static let answerOutlivesTyping: TimeInterval = 0.3
+    /// How long a check that the editor is focused in the window in front
+    /// stands for the caret read after a key. The host timer checks in full
+    /// every tenth of a second.
+    static let hostCheckLife: TimeInterval = 0.3
     /// How many times one keystroke's suggestions are asked for again because
     /// the editor's text moved on while they were found.
     static let maximumRereads = 2
@@ -708,8 +731,7 @@ final class GlobalAssistant {
         // Nothing asked about the text before the word may replace the card meanwhile.
         generation += 1
         let token = generation
-        request?.cancel()
-        request = nil
+        cancelPrediction()
         spokenTimer?.invalidate()
         spokenTimer = Timer.scheduledTimer(withTimeInterval: Self.spokenSettleTime, repeats: false) { [weak self] _ in
             guard let self else { return }
@@ -750,8 +772,7 @@ final class GlobalAssistant {
         generation += 1
         debounce?.invalidate()
         debounce = nil
-        request?.cancel()
-        request = nil
+        cancelPrediction()
         view.wordChoice = words
     }
 
@@ -842,9 +863,10 @@ final class GlobalAssistant {
         stopTrackingHost()
         debounce?.invalidate()
         debounce = nil
+        readAfterKeys.read()
+        newestRead = nil
         flashTimer?.invalidate()
-        request?.cancel()
-        request = nil
+        cancelPrediction()
         previewRequest?.cancel()
         previewGeneration += 1
         previewKey = nil

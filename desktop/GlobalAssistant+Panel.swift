@@ -130,7 +130,7 @@ extension GlobalAssistant {
             guard let self else { return }
             self.caretFollowRead = nil
             self.caretFollow.read()
-            self.updateHostPosition()
+            self.updateHostPosition(afterKey: true)
         }
         caretFollowRead = read
         DispatchQueue.main.asyncAfter(deadline: .now() + caretFollow.keyArrived(at: Date()), execute: read)
@@ -141,6 +141,8 @@ extension GlobalAssistant {
         if popupHost.map({ !CFEqual($0.element, host.element) }) ?? true { hostGeneration += 1 }
         popupHost = host
         popupCaret = caret
+        // Every caller measured the caret through a full check that the editor is current.
+        hostCheckedAt = Date()
         if hostTimer == nil {
             let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in self?.updateHostPosition() }
             timer.tolerance = 0.02
@@ -159,17 +161,26 @@ extension GlobalAssistant {
 
     /// Reads the caret off the main thread. While a slow host is still
     /// answering, later ticks wait for it instead of queueing behind it.
-    private func updateHostPosition() {
+    /// After a key, an editor checked a moment ago is not checked in full
+    /// again: that check is a dozen messages to the app, which in Word or
+    /// Chrome held the card back on every key. The timer still checks in full.
+    private func updateHostPosition(afterKey: Bool = false) {
         guard let host = popupHost, hostReads.begin() else { return }
         let token = hostGeneration
         let pinnedCaret = SheetPickerController.shared.isPresented(in: panel) ? popupCaret : nil
+        let checked = afterKey && pinnedCaret == nil
+            && Date().timeIntervalSince(hostCheckedAt) < Self.hostCheckLife
         AccessibilityWork.queue.async { [weak self] in
             let rect = pinnedCaret != nil ? (host.isCurrent ? pinnedCaret : nil)
+                : checked ? host.followedCaret(using: AccessibilityReader.caretRect(of:))
                 : host.visibleCaret(using: AccessibilityReader.caretRect(of:))
             DispatchQueue.main.async {
                 guard let self else { return }
                 let again = self.hostReads.end()
-                if token == self.hostGeneration { self.followHost(to: rect) }
+                if token == self.hostGeneration {
+                    if !checked, rect != nil { self.hostCheckedAt = Date() }
+                    self.followHost(to: rect)
+                }
                 if again { self.updateHostPosition() }
             }
         }
