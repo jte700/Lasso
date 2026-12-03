@@ -33,11 +33,10 @@ struct LoopReviewAvatar: View {
     var size: CGFloat = 26
 
     var body: some View {
-        if actor?.isAI == true {
-            Image(systemName: "sparkles").font(.system(size: size * 0.42, weight: .medium)).foregroundStyle(LoopLook.ink)
+        if let actor, actor.isAI {
+            // The AI's own logo, as in Recent Changes.
+            AIAgentBadge(style: .of(agentId: actor.id, name: actor.name ?? "AI"), tile: size)
                 .frame(width: size, height: size)
-                .background(Circle().fill(LinearGradient(colors: [LoopLook.rgb(0x6B8CF0), LoopLook.rgb(0x9A6BE8)],
-                                                         startPoint: .topLeading, endPoint: .bottomTrailing)))
         } else {
             let (light, deep) = LoopChangeActor.orb(for: actor?.shownName ?? "Someone")
             Circle()

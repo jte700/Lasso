@@ -50,4 +50,7 @@ var fragment = System.Text.Encoding.UTF8.GetString(bytes[Offset("StartFragment")
 Check(fragment.Contains("R&amp;D") && fragment.Contains("🌱") && fragment.Contains("&amp;b=2"), "Windows HTML clipboard format uses UTF8 byte offsets and escaped link text");
 Check(Offset("EndHTML") == bytes.Length, "Windows HTML clipboard end includes the full encoded document");
 Check(SharedLinkFormats.PlainText("Revenue", "https://example.test/d/a") == "Revenue (https://example.test/d/a)", "Plain editors retain the actual share URL");
+using var rankedPayload = JsonDocument.Parse("""{"prediction":{"workspaceCompletions":[{"replacementText":"Second","detail":"Row 2 · Total","rankOrder":2,"dependencyCandidate":{"id":"o2","versionId":"v1","snapshotId":"s1","path":"Finance/Costs.csv","label":"Second","valueText":"200"}},{"replacementText":"First","detail":"Row 1 · Total","rankOrder":0,"dependencyCandidate":{"id":"o1","versionId":"v1","snapshotId":"s1","path":"Finance/Costs.csv","label":"First","valueText":"100"}}]}}""");
+var ranked = AssistPayload.ParsePrediction(rankedPayload.RootElement, "project").Suggestions;
+Check(ranked.Count == 2 && ranked[0].InsertText == "First" && ranked[0].Detail == "Row 1 · Total", "Honor server detail and rankOrder when present");
 Console.WriteLine($"Passed {checks} Windows assistance logic checks.");

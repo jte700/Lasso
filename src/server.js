@@ -80,6 +80,9 @@ export function createApplication(overrides = {}) {
   const authorship = new AuthorshipService({ db, timeline, config });
   timeline.authorship = authorship;
   dependencies.recordOnly = () => authorship.identity.settings().recordOnly;
+  // The person at this Mac is shown by the name they sign AI records with, never "Desktop".
+  timeline.personName = () => authorship.identity.settings().name;
+  timeline.nameThisMac();
   // Off unless config.blobRetentionEnabled is set; then it runs only between captures.
   const retention = new BlobRetention({ db, timeline, config });
   // On unless config.blobCompressionEnabled is false; it compresses only versions no folder holds now.

@@ -185,7 +185,7 @@ test('Applying a suggested line writes it into the file as the person\'s own edi
   const thread = file.threads.find((item) => item.id === threadId);
   assert.deepEqual([thread.state, thread.applied.by.id, thread.position], ['applied', me.id, { line: 5 }]);
   const [newest] = app.loop.overview().history;
-  assert.deepEqual([newest.path, newest.source, newest.actor.name], ['backoff.ts', 'DOCUMENT_CHANGE', 'Desktop']);
+  assert.deepEqual([newest.path, newest.source, newest.actor.name], ['backoff.ts', 'DOCUMENT_CHANGE', app.authorship.identity.settings().name]);
 });
 
 test('A workbook\'s changes are a grid of its rows around each change, with formula cells marked as recalculated', (t) => {
@@ -293,7 +293,7 @@ test('A backslash prompt has ChatGPT change the line, recorded as its edit, aske
   const [newest] = app.loop.overview().history;
   const detail = app.loop.change({ id: newest.id });
   assert.deepEqual([detail.source, detail.actor.name, detail.initiatedBy.name, detail.request],
-    ['AGENT_EDIT', 'ChatGPT', 'Desktop', 'cap the ceiling at 15 minutes']);
+    ['AGENT_EDIT', 'ChatGPT', app.authorship.identity.settings().name, 'cap the ceiling at 15 minutes']);
 });
 
 test('A backslash prompt on a workbook cell has ChatGPT set the cell, and never a formula', async (t) => {
@@ -436,5 +436,5 @@ test('The review routes list folders, start a thread and approve over HTTP', asy
   assert.deepEqual(folders.map((item) => [item.name, item.files, item.state]), [['Webhooks', 1, 'open']]);
   assert.deepEqual([read.review.title, read.review.reviewers[0].name, requests.length], ['Hours', 'Ada', 1]);
   assert.deepEqual([started.file.threads[0].place, started.file.threads[0].comments[0].body], ['B2', 'Check this']);
-  assert.deepEqual([review.state, review.approval.comments, review.approval.by.name], ['approved', 1, 'Desktop']);
+  assert.deepEqual([review.state, review.approval.comments, review.approval.by.name], ['approved', 1, app.authorship.identity.settings().name]);
 });

@@ -47,7 +47,7 @@ try {
   await click('#windows-settings');
   await evaluate(`document.querySelector('#windows-theme').value='alabaster';document.querySelector('#windows-theme').dispatchEvent(new Event('change'));document.querySelector('#settings-dialog').close()`);
   await screen('windows-library-light.png');
-  await click('.wb-file[data-file="Finance/Costs.csv"]');
+  await click('.wb-file[data-file$="Finance%2FCosts.csv"], .wb-file[data-file="Finance/Costs.csv"]');
   await click('.wb-item[data-object]');
   await until(()=>evaluate(`!!document.querySelector('[data-share-source]')`),'Source selection actions');
   await screen('windows-evidence-light.png');
@@ -94,7 +94,7 @@ try {
   await screen('windows-writing-dark.png');
   checks.push('Writing editor saves changes to the real temporary project file');
   await click('#project-pill');await click('#sidebar-add');
-  assert.equal(await evaluate(`document.querySelector('[name="rootPath"]').placeholder`),'C:\\Users\\you\\Documents\\Research');
+  assert.equal(await evaluate(`document.querySelector('[name="rootPaths"]').placeholder`),'C:\\Users\\you\\Documents\\Research\nC:\\Users\\you\\Documents\\Finance');
   await click('#import-dialog [data-close-dialog]');
   await call('Input.dispatchKeyEvent',{type:'keyDown',key:'k',code:'KeyK',modifiers:2});
   await call('Input.dispatchKeyEvent',{type:'keyUp',key:'k',code:'KeyK',modifiers:2});

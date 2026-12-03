@@ -82,20 +82,28 @@ export const indexLifecycleMethods = {
     const index = carry ? this.carriedDescriptors(files, { ...carry, projectId })
       : yield* this.indexDescriptorSteps(files, { projectId, base: identityBase });
     // Other requests ran between the slices of a sliced index. If one of them
-    // indexed this snapshot meanwhile, what was read here is already recorded,
-    // or was decided against an older state; start over from the new one. The
-    // files read so far stay in the extraction cache.
-    const latest = this.indexState(targetSnapshotId);
-    if (latest.indexed !== indexed.indexed || latest.drawing_index_version !== indexed.drawing_index_version
-      || latest.spreadsheet_index_version !== indexed.spreadsheet_index_version
-      || existing !== (Boolean(latest.indexed) || versions.hasRecords(targetSnapshotId))) {
-      return yield* this.ensureIndexSteps(projectId, targetSnapshotId);
-    }
+    // indexed this snapshot meanwhile, skip the saving phase and start over
+    // from the new state; the files read so far stay in the extraction cache.
+    const stateChanged = () => {
+      const latest = this.indexState(targetSnapshotId);
+      return !latest || latest.indexed !== indexed.indexed
+        || latest.drawing_index_version !== indexed.drawing_index_version
+        || latest.spreadsheet_index_version !== indexed.spreadsheet_index_version
+        || existing !== (Boolean(latest.indexed) || versions.hasRecords(targetSnapshotId));
+    };
+    if (stateChanged()) return yield* this.ensureIndexSteps(projectId, targetSnapshotId);
     yield { phase: 'saving' };
     // A folder's objects land all over the indexes of their ids and keys.
     const release = roomToWrite(this.db);
+    let stale = false;
     try {
       transaction(this.db, () => {
+        // Re-check inside the transaction after the saving yield: a concurrent
+        // prediction or cache warm can finish indexing during that slice turn.
+        if (stateChanged()) {
+          stale = true;
+          return;
+        }
         const recorded = versions.record(projectId, targetSnapshotId, this.indexEntries(projectId, index.descriptors),
           { existing, carriedPaths: carry?.carriedPaths });
         // A full index names the reader that produced it. An upgrade pass adds
@@ -124,6 +132,7 @@ export const indexLifecycleMethods = {
     } finally {
       release();
     }
+    if (stale) return yield* this.ensureIndexSteps(projectId, targetSnapshotId);
     // An upgrade pass reads only some files and keeps what was there, so later
     // indexes cannot carry objects forward from it without reading them again.
     if (existing) this.indexedHere.delete(targetSnapshotId);
@@ -242,6 +251,9 @@ export const indexLifecycleMethods = {
       return yield* this.reindexSteps(projectId, actorInput, { ...options, expectedSnapshotId: null });
     }
     yield { phase: 'saving' };
+    if (this.timeline.getProject(projectId).currentSnapshotId !== previous.id) {
+      return yield* this.reindexSteps(projectId, actorInput, { ...options, expectedSnapshotId: null });
+    }
     const carriedVersions = carriedPaths
       ? readerVersionsAfter(this.readerVersionsAt(previous.id), this.readersOf(previous.files, carriedPaths))
       : readerVersions();

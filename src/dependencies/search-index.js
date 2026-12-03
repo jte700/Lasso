@@ -11,7 +11,8 @@
 // objects, so ties fall as they do in a folder small enough to hold.
 
 import { compareText } from '../history/text-order.js';
-import { OBJECT_TYPES, STUDY_DATA_TYPES } from './constants.js';
+import { OBJECT_TYPES, STUDY_DATA_TYPES, WHOLE_FILE_TYPES } from './constants.js';
+import { isWholeFile } from './file-reference.js';
 import { studyVariable } from './object-descriptors.js';
 import { normalizedRowSearch } from './row-names.js';
 import { humanVariable, normalizedVariable } from './tabular.js';
@@ -22,7 +23,7 @@ import { isPassageExcerpt } from './workspace-completion.js';
 import { retrievalFeatures, retrievalObject } from './workspace-retrieval.js';
 
 /** Bumped when what the index holds changes, so a kept file from before is built again. */
-export const SEARCH_INDEX_VERSION = 1;
+export const SEARCH_INDEX_VERSION = 2;
 
 /** Types by number, in the order `resolved` sorts their names. */
 export const TYPE_NAMES = Object.freeze([...OBJECT_TYPES].sort(compareText));
@@ -30,7 +31,7 @@ const TYPE_CODES = new Map(TYPE_NAMES.map((name, code) => [name, code]));
 export const typeCode = (name) => TYPE_CODES.get(name) ?? -1;
 
 export const FLAG = Object.freeze({
-  RETRIEVABLE: 1, IDENTIFIER: 2, DICTIONARY: 4, ROW_COUNT: 8, WHOLE_PDF: 16,
+  RETRIEVABLE: 1, IDENTIFIER: 2, DICTIONARY: 4, ROW_COUNT: 8, WHOLE_PDF: 16, WHOLE_FILE: 32,
 });
 
 /** How a key of the `keys` column is told apart: a variable or column name, or a row's name. */
@@ -176,6 +177,18 @@ export class SnapshotSearchIndex {
   }
 
   has(position, flag) { return (this.flags[position] & flag) !== 0; }
+
+  /** Positions of whole-file objects (drawings, datasets, documents, code files) for file-name matching. */
+  wholeFilePositions() {
+    if (!this.wholeFiles) {
+      const found = [];
+      for (let position = 0; position < this.count; position += 1) {
+        if (this.has(position, FLAG.WHOLE_FILE)) found.push(position);
+      }
+      this.wholeFiles = Int32Array.from(found);
+    }
+    return this.wholeFiles;
+  }
 }
 
 /** Reads objects into columns as their rows arrive, in any order, then puts them in `resolved` order. */
@@ -224,6 +237,7 @@ export class SearchIndexBuilder {
     if (metadata.metric === 'row-count') flags |= FLAG.ROW_COUNT;
     if (/\.pdf$/i.test(object.path) && ['PAPER', 'DRAWING', 'DOCUMENT'].includes(object.objectType)
       && !isPassageExcerpt(object)) flags |= FLAG.WHOLE_PDF;
+    if (WHOLE_FILE_TYPES.includes(object.objectType) && isWholeFile(object)) flags |= FLAG.WHOLE_FILE;
     this.rowids.push(row.version_rowid);
     this.objectRowids.push(row.object_rowid);
     this.labels.push(row.label);

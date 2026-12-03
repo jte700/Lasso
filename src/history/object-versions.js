@@ -262,8 +262,23 @@ export class ObjectVersionStore {
 
   /** Version rows by rowid, as `resolved` returns them, for objects found in an index kept apart from their rows. */
   rowsByRowid(rowids) {
-    this.versionByRowid ??= this.db.prepare(VERSION_BY_ROWID);
-    return rowids.map((rowid) => this.versionByRowid.get(rowid));
+    if (!rowids.length) return [];
+    if (rowids.length === 1) {
+      this.versionByRowid ??= this.db.prepare(VERSION_BY_ROWID);
+      return [this.versionByRowid.get(rowids[0])];
+    }
+    const byRowid = new Map();
+    const unique = [...new Set(rowids)];
+    for (let start = 0; start < unique.length; start += 500) {
+      const chunk = unique.slice(start, start + 500);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const rows = this.db.prepare(`SELECT v.rowid AS _lookup_rowid, ${VERSION_COLUMNS}
+        FROM scientific_object_versions v
+        JOIN scientific_objects o ON o.id = v.object_id
+        WHERE v.rowid IN (${placeholders})`).all(...chunk);
+      for (const { _lookup_rowid: lookupRowid, ...row } of rows) byRowid.set(lookupRowid, row);
+    }
+    return rowids.map((rowid) => byRowid.get(rowid));
   }
 
   /** The path an object is at in a snapshot, or null when it is not there. */

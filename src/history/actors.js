@@ -15,3 +15,16 @@ export function normalizeActor(actor, fallbackType = 'HUMAN_SELF') {
     actorType,
   };
 }
+
+/**
+ * The actors that stand for the person at this Mac: the Mac app's ("Desktop"),
+ * a share's and the browser workbench's ("Local user"). They are shown by the
+ * name the person signs AI records with, the Mac account's full name until changed.
+ */
+export const THIS_MAC_PEOPLE = new Set(['human:desktop', 'human-self:local', 'human-self:local-user']);
+
+/** `actor` named by the person when it stands for them, otherwise as it was. */
+export function namedThisMac(actor, personName) {
+  if (!personName || actor.actorType !== 'HUMAN_SELF' || !THIS_MAC_PEOPLE.has(actor.id)) return actor;
+  return { ...actor, displayName: personName };
+}

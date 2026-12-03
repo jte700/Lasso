@@ -89,7 +89,7 @@ export class PredictiveProvenanceService {
     // search index (indexed-search.js): the index, by its real size, the few
     // objects read back for the suggestions just offered, and the index on
     // disk, which a launch reads instead of every version row.
-    this.searchIndexCache = new BoundedCache({ maxEntries: 4, budget, bytes: (index) => index.bytes });
+    this.searchIndexCache = new BoundedCache({ maxEntries: 32, budget, bytes: (index) => index.bytes });
     this.indexedObjectCache = new BoundedCache({ maxEntries: 12_000, budget, bytes: () => MAPPED_OBJECT_BYTES });
     this.largeSnapshots = new BoundedCache({ maxEntries: 256 });
     this.searchIndexStore = new SearchIndexStore(path.join(timeline.config.dataDir, 'derived', 'search-index'));
