@@ -24,7 +24,8 @@ public sealed class SourceOpenRequestedEventArgs(string sourceId, string? versio
 
 internal sealed record AssistSuggestion(string InsertText, string Label, string Detail, string Path,
     string Location, string? ObjectId, string? VersionId, string? SnapshotId, string? UsageObjectId,
-    string ProjectId, string? RankingReason, bool IsContinuation = false, int? ReplaceStart = null, int? ReplaceEnd = null);
+    string ProjectId, string? RankingReason, bool IsContinuation = false, int? ReplaceStart = null, int? ReplaceEnd = null,
+    int? RankOrder = null);
 
 internal sealed record AssistPrediction(string Heading, IReadOnlyList<AssistSuggestion> Suggestions);
 internal sealed record LinkedSource(string ObjectId, string SnapshotId, string Text);
@@ -108,9 +109,9 @@ internal static class AssistPayload
         if (!string.IsNullOrWhiteSpace(insert))
         {
             var candidate = Child(completion, "dependencyCandidate");
-            results.Add(new(insert, insert.Trim(), "Sentence completion", Text(Child(completion, "source"), "path") ?? "",
+            results.Add(new(insert, insert.Trim(), Text(completion, "detail") ?? "Sentence completion", Text(Child(completion, "source"), "path") ?? "",
                 "", null, null, null, Text(candidate, "id"), projectId,
-                Text(Child(candidate, "ranking"), "reason"), true));
+                Text(Child(candidate, "ranking"), "reason"), true, RankOrder: Number(completion, "rankOrder")));
         }
         foreach (var group in new[] { "workspaceCompletions", "sourceCompletions" })
         {
@@ -121,8 +122,9 @@ internal static class AssistPayload
                 if (string.IsNullOrWhiteSpace(insert)) continue;
                 var path = Text(candidate, "path");
                 if (string.IsNullOrWhiteSpace(path)) path = Text(entry, "provenanceLabel");
-                results.Add(Suggestion(candidate, insert, insert, Text(candidate, "valueText") ?? Text(entry, "category") ?? "",
-                    path ?? "", projectId) with { ReplaceStart = Number(entry, "claimStart"), ReplaceEnd = Number(entry, "claimEnd") });
+                var detail = Text(entry, "detail") ?? Text(candidate, "detail") ?? Text(candidate, "valueText") ?? Text(entry, "category") ?? "";
+                results.Add(Suggestion(candidate, insert, insert, detail, path ?? "", projectId, Number(entry, "rankOrder"))
+                    with { ReplaceStart = Number(entry, "claimStart"), ReplaceEnd = Number(entry, "claimEnd") });
             }
         }
         foreach (var claim in Items(prediction, "claims"))
@@ -134,18 +136,22 @@ internal static class AssistPayload
                 insert = Text(claim, "type") is "ENTITY" or "DATASET_REFERENCE" or "FIGURE" or "TABLE_REFERENCE" or "METHOD" or "STUDY_VARIABLE"
                     && label.Length > 0 ? label : value ?? label;
                 if (string.IsNullOrWhiteSpace(insert)) continue;
-                results.Add(Suggestion(candidate, insert, label, value ?? Text(candidate, "objectType") ?? "",
-                    Text(candidate, "path") ?? "", projectId) with { ReplaceStart = Number(claim, "start"), ReplaceEnd = Number(claim, "end") });
+                var detail = Text(candidate, "detail") ?? value ?? Text(candidate, "objectType") ?? "";
+                results.Add(Suggestion(candidate, insert, label, detail, Text(candidate, "path") ?? "", projectId, Number(candidate, "rankOrder"))
+                    with { ReplaceStart = Number(claim, "start"), ReplaceEnd = Number(claim, "end") });
             }
         }
-        // Identity belongs to the indexed object/file, never to its display breadcrumb.
+        // Honor the server's rankOrder when supplied; identity belongs to the indexed object/file.
         return new(heading, results.Where(result => result.InsertText.Length <= 512)
+            .Select((result, index) => (result, index))
+            .OrderBy(item => item.result.RankOrder ?? int.MaxValue).ThenBy(item => item.index)
+            .Select(item => item.result)
             .DistinctBy(result => (result.InsertText, result.ObjectId)).Take(5).ToArray());
     }
 
-    private static AssistSuggestion Suggestion(JsonElement candidate, string insert, string label, string detail, string path, string project) =>
+    private static AssistSuggestion Suggestion(JsonElement candidate, string insert, string label, string detail, string path, string project, int? rankOrder = null) =>
         new(insert, label, detail, path, Location(candidate), Text(candidate, "id"), Text(candidate, "versionId"),
-            Text(candidate, "snapshotId"), Text(candidate, "id"), project, Text(Child(candidate, "ranking"), "reason"));
+            Text(candidate, "snapshotId"), Text(candidate, "id"), project, Text(Child(candidate, "ranking"), "reason"), RankOrder: rankOrder);
 
     public static string Location(JsonElement candidate)
     {

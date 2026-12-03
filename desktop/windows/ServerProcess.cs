@@ -38,6 +38,8 @@ internal sealed class ServerProcess : IDisposable
         start.Environment["PORT"] = "4319";
         start.Environment["LASSO_DATA_DIR"] = dataDirectory;
         start.Environment["LASSO_DESKTOP_NONCE"] = nonce;
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SHARE_BASE_URL")))
+            start.Environment["SHARE_BASE_URL"] = "https://www.mylasso.ca";
         start.Environment.Remove("NODE_OPTIONS");
         process = new Process { StartInfo = start, EnableRaisingEvents = true };
         process.OutputDataReceived += (_, args) => ReadOutput(args.Data);

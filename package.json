@@ -27,9 +27,7 @@
     "release:windows": "pwsh -NoProfile -File desktop/windows/build.ps1 -NoArchive && pwsh -NoProfile -File desktop/windows/package-installer.ps1",
     "desktop:windows": "pwsh -NoProfile -File desktop/windows/build.ps1",
     "desktop:windows:test": "dotnet run --project desktop/windows/Assist/tests/Lasso.Assist.LogicTests.csproj",
-    "desktop:windows:test:ui": "node scripts/validate-windows-ui.mjs",
-    "desktop:windows:alpha": "powershell -NoProfile -ExecutionPolicy Bypass -File desktop-windows/build.ps1",
-    "desktop:windows:alpha:test": "dotnet run --project desktop-windows/tests/Lasso.Core.Tests/Lasso.Core.Tests.csproj"
+    "desktop:windows:test:ui": "node scripts/validate-windows-ui.mjs"
   },
   "dependencies": {
     "@napi-rs/canvas": "1.0.11",

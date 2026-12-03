@@ -48,11 +48,7 @@ Repeated Keychain prompts mean the signing tool has not been granted persistent 
 
 Enable **Suggest While Typing**, then follow any **Allow Accessibility…** or **Allow Input Monitoring…** action. macOS requires you to approve access in System Settings → Privacy & Security. The setting remembers your choice while approval is pending and starts automatically when access becomes available. After changing from an old ad-hoc build to certificate signing, remove the old Accessibility entry and add the signed app once.
 
-## Windows companion (preview)
-
-Two Windows hosts share the same server, indexing, provenance and sharing rules.
-
-### Current build (`desktop/windows`)
+## Windows companion (`desktop/windows`)
 
 A native Windows host offers a Fluent workspace, standard Windows controls, a system tray icon, native folder selection, and an opt-in writing assistant. It uses the same source library, editor, history, model previews, and sharing engine.
 
@@ -61,42 +57,6 @@ pwsh -NoProfile -File desktop/windows/build.ps1
 ```
 
 Build on Windows with PowerShell 7 and the .NET 8 SDK. The output bundles Node.js and .NET; users need only the Microsoft Edge WebView2 Runtime. Extract the complete ZIP and run `Lasso.exe`. The assistant supports verified local source highlights, five-choice suggestions, source-scoped follow-ups, and explicit shared-link insertion. See [Windows setup and validation status](../desktop/windows/README.md) before rollout; live Windows validation is still required.
-
-### Alpha host (`desktop-windows`)
-
-Requires Windows 10 1809 or newer, Node.js 24+, the .NET 9 SDK to build, and the
-Microsoft Edge WebView2 runtime to run.
-
-```powershell
-npm run desktop:windows:alpha
-.\dist\windows\Lasso\Lasso.exe
-```
-
-The same application as the macOS companion, sharing the same server, indexing,
-provenance, and sharing rules. It lives in the notification area: clicking the
-icon shows or hides the workspace, and closing the window leaves the local
-server running. The menu holds browser access, server controls, and
-writing-assistance settings. The desktop server prefers loopback port `4319`
-and chooses another available port if needed.
-
-Only the native layer differs. The suggestion panel is a Windows flyout -
-acrylic, rounded, Segoe UI Variable, the system accent colour, and the shell's
-own file-type icons - rather than a translation of the macOS panel. Text is
-read through UI Automation instead of the Accessibility API, so no permission
-prompt is involved; what Windows does enforce is integrity level, and an
-application running as administrator is out of reach of an unelevated Lasso.
-
-| Action | Behavior while suggestions are visible |
-| --- | --- |
-| Tab | Accept using the configured insertion preference; plain text is the default |
-| Ctrl+Enter | Insert as plain text with local source tracking |
-| Ctrl+Shift+Enter | Open the sharing composer before creating a share |
-| Up / Down | Select another suggestion |
-| F4 | Open the selected source |
-| Esc | Dismiss the suggestions |
-
-See [the Windows companion notes](../desktop-windows/README.md) for what each
-native piece replaces, how it is verified, and its current limits.
 
 ## Configuration
 

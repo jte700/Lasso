@@ -73,7 +73,7 @@ npm run release:mac              # the downloadable Lasso.dmg (Intel + Apple sil
 
 - Comments and test names are plain sentences about behaviour ("A slide's title completes"), matching the surrounding density. No em dashes in prose written for the user.
 - Tests: `node:test` + `assert/strict`, Arrange/Act/Assert, real temporary folders through `createApplication`. Write the failing test first.
-- Server responses keep their existing shape; add fields, never rename them, since the Mac app and the Windows app (`desktop-windows/`) both read them.
+- Server responses keep their existing shape; add fields, never rename them, since the Mac app and the Windows app (`desktop/windows/`) both read them.
 - Commits: `type: description` (feat, fix, refactor, test, docs, chore), merged into `main` with `--no-ff` from `claude/*` branches. Commit only when asked.
 
 ## Keeping it cheap to change

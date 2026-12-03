@@ -134,12 +134,18 @@ public sealed class AssistController : IDisposable
                 return new IntPtr(1);
             }
         }
-        // Changes, movement and shortcuts invalidate results immediately. UIA/network work
-        // runs after the hook returns; the hook never reads or logs typed characters.
+        // Changes, movement and shortcuts invalidate results immediately. All WPF/UIA/network
+        // work is dispatched off the WH_KEYBOARD_LL callback so Windows never stalls or detaches the hook.
         if (key is not (AssistNative.VkControl or AssistNative.VkShift or AssistNative.VkAlt or AssistNative.VkLWin or AssistNative.VkRWin))
         {
-            Dismiss(); highlights.Hide();
-            if (!control && !otherModifier && !inserting && !string.IsNullOrEmpty(ProjectId)) debounce.Start();
+            bool restartDebounce = !control && !otherModifier;
+            dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (disposed || !Enabled) return;
+                Dismiss();
+                highlights.Hide();
+                if (restartDebounce && !inserting && !string.IsNullOrEmpty(ProjectId)) debounce.Start();
+            }));
         }
         return AssistNative.CallNextHookEx(keyboardHook, code, message, data);
     }
