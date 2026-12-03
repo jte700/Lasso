@@ -90,6 +90,7 @@ export function openDatabase(config) {
     22: () => hasTable('removable_drives'),
     // Adds columns, which cannot be added twice; its tables come in the same transaction.
     36: () => columnsOf('ai_marks').has('recorded_by_name'),
+    37: () => columnsOf('ai_spans').has('unseen_json'),
   };
 
   // Two branches shipped different migration 018s. A store from the Windows

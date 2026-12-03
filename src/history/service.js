@@ -17,6 +17,7 @@ import { json, transaction } from '../db.js';
 import { HttpError, VersionConflictError } from './errors.js';
 import { normalizeActor } from './actors.js';
 import { agentEditMethods } from './agent-edits.js';
+import { SavedHere } from './saved-here.js';
 
 // A watcher capture that fails, for example on a locked database, is retried this many times.
 const MAX_WATCHER_RETRIES = 3;
@@ -56,6 +57,7 @@ export class TimelineService {
     this.db = db;
     this.config = config;
     this.blobs = openTimelineBlobs(db, config);
+    this.savedHere = new SavedHere();
     // One limit on what every derived-data cache holds together (cache.js).
     this.memoryBudget = new MemoryBudget({ maxBytes: config.cacheBytes, idleBytes: config.cacheIdleBytes });
     this.files = new SnapshotFileStore(db, this.memoryBudget);
@@ -644,6 +646,7 @@ export class TimelineService {
             .some((filePath) => filePath.startsWith(`${knownPath}/`));
           if (!isDirectory && !hadChildren) return;
         }
+        this.savedHere.note(projectId, project.rootPath, knownPath);
         this.queueWatcherCapture(projectId, actor, knownPath);
       });
     } catch (error) {

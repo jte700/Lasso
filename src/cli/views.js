@@ -495,6 +495,19 @@ function aiWritesText(writes, paint) {
 /** What `/hooks` did or found, from runHooksCommand's { code, text }. */
 export function renderHooks(outcome, paint, columns, { library = true } = {}) {
   const answer = new Answer(paint, columns);
+  // Several AI tools: a heading each, then what applies to them all.
+  if ((outcome.tools?.length ?? 0) > 1) {
+    for (const tool of outcome.tools) {
+      answer.head(tool.name, { colour: tool.ok ? PALETTE.accent : PALETTE.orange, glyph: tool.ok ? '●' : '○', note: 'Lasso\'s hook in its settings' });
+      answer.para(tool.text, { style: (line) => styleCommands(line, paint) });
+    }
+    const names = new Set(outcome.tools.map((tool) => tool.name));
+    for (const line of String(outcome.text ?? '').split('\n')) {
+      if (![...names].some((name) => line.startsWith(`${name}: `))) answer.para(line, { style: paint.dim });
+    }
+    if (!library) answer.para('There is no Lasso library on this computer, so the hook writes nothing until the Lasso app has one.', { style: paint.dim });
+    return answer.done();
+  }
   const [first, ...rest] = String(outcome.text ?? '').split('\n');
   const good = outcome.code === 0;
   answer.head('Claude Code', { colour: good ? PALETTE.accent : PALETTE.orange, glyph: good ? '●' : '○', note: 'Lasso\'s hook in its settings' });

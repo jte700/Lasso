@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { HttpError } from '../history/errors.js';
+import { KNOWN_AGENTS } from './ai-agents.js';
 
 /** A spool of hook events, appended by src/cli/ai-hook.js. */
 export const SPOOL_FOLDER = 'ai-hooks';
@@ -17,17 +18,13 @@ export const SPOOL_FILE = 'spool.jsonl';
 /** Who did the asking when a person's own tool reports an AI's write. */
 export const PERSON = Object.freeze({ id: 'human:desktop', displayName: 'Desktop', actorType: 'HUMAN_SELF' });
 
-const KNOWN_AGENTS = new Map([
-  ['claude', 'Claude'], ['chatgpt', 'ChatGPT'], ['codex', 'ChatGPT'], ['openai', 'ChatGPT'],
-  ['gemini', 'Gemini'], ['copilot', 'Copilot'], ['perplexity', 'Perplexity'], ['mistral', 'Mistral'], ['grok', 'Grok'],
-]);
 
 /** The actor an AI's name stands for: agent:claude for "Claude", one of its own for a name Lasso does not know. */
 export function agentActor(name) {
   const said = String(name ?? '').trim();
   if (!said) throw new HttpError(400, 'Which AI wrote it is required.');
   const key = said.toLowerCase().replace(/[^a-z0-9]+/g, '');
-  const known = [...KNOWN_AGENTS].find(([prefix]) => key.startsWith(prefix));
+  const known = KNOWN_AGENTS.find(([prefix]) => key.startsWith(prefix));
   const displayName = known ? known[1] : said.slice(0, 40);
   return { id: `agent:${displayName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, displayName, actorType: 'AI_AGENT' };
 }
@@ -192,8 +189,16 @@ export class AiMarks {
         .run(at, after, clip(event.hash, 80), clip(event.model, 80), started.id);
       return started.kind === 'edit' ? this.mark(started.id) : null;
     }
-    // A finish with no start (the hook was installed mid-edit): the edit is recorded from what came before it.
-    if (event.toolName === 'Bash' || after == null) return null;
+    // A command heard only when it finished (a tool whose before-tool hook decides permissions) is recorded from when it began.
+    if (event.toolName === 'Bash') {
+      const began = typeof event.startedAt === 'string' && Date.parse(event.startedAt) <= Date.parse(at) ? event.startedAt : null;
+      if (!began || typeof event.command !== 'string') return null;
+      this.hookStarted(event, { at: began, session, key });
+      this.hookFinished({ ...event, startedAt: null }, { at, session, key });
+      return null;
+    }
+    // A finish with no start (the hook was installed mid-edit, or a tool that reports edits only once made): the edit is recorded from what came before it.
+    if (after == null) return null;
     this.hookStarted({ ...event, text: null, hash: null }, { at, session, key });
     return this.hookFinished(event, { at, session, key });
   }

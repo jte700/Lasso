@@ -55,6 +55,13 @@ struct AIAgentStyle: Equatable {
         "perplexity": rgb(0x20B8CD),
         "mistral": rgb(0xFA7A3C),
         "grok": rgb(0x9A9A9A),
+        "deepseek": rgb(0x4D6BFE),
+        "meta-ai": rgb(0x0668E1),
+        "qwen": rgb(0x615CED),
+        "kimi": rgb(0x5E9BFF),
+        // Not AIs: words no Lasso saw being added, grey, and words that appeared faster than typing, amber.
+        AIUnrecorded.unverifiedId: rgb(0x9CA3AF),
+        AIUnrecorded.pastedId: rgb(0xE0A84F),
     ]
     static let other = rgb(0xA78BFA)
     /// Lasso's own blue, for what a person wrote.
@@ -111,6 +118,8 @@ struct AIMarkInfo: Equatable {
     var recordedElsewhereBy: String?
     /// Who has edited inside what it wrote since.
     var editors: [AIEditor] = []
+    /// Set for text no AI record explains (unverified, pasted at once, a cited link): only what is known is said.
+    var unrecorded: AIUnrecorded?
 
     var style: AIAgentStyle { .of(agentId: agentId, name: agentName) }
 
@@ -206,19 +215,25 @@ struct AIAuthorshipAnswer: Equatable {
         }
         let spans: [AISpan] = (root["spans"] as? [Any] ?? []).compactMap { item in
             guard let span = item as? [String: Any], let markId = span["markId"] as? String,
-                  let text = span["text"] as? String, !text.isEmpty else { return nil }
-            let start = span["start"] as? Int ?? 0
-            let pieces: [TextAnchor] = (span["pieces"] as? [Any] ?? []).compactMap { item in
-                guard let piece = item as? [String: Any], let text = piece["text"] as? String, !text.isEmpty else { return nil }
-                return TextAnchor(text: text, prefixContext: piece["prefix"] as? String ?? "",
-                                  suffixContext: piece["suffix"] as? String ?? "", approximateOffset: start)
-            }
-            return AISpan(markId: markId,
-                          anchor: TextAnchor(text: text, prefixContext: span["prefix"] as? String ?? "",
-                                             suffixContext: span["suffix"] as? String ?? "", approximateOffset: start),
-                          pieces: pieces)
+                  let found = anchors(span) else { return nil }
+            return AISpan(markId: markId, anchor: found.anchor, pieces: found.pieces)
         }
-        return AIAuthorshipAnswer(path: path, spans: spans, marks: marks)
+        let unrecorded = AIUnrecorded.parts(root)
+        for part in unrecorded { marks[part.info.id] = part.info }
+        return AIAuthorshipAnswer(path: path, spans: spans + unrecorded.map(\.span), marks: marks)
+    }
+
+    /// A span's anchor and pieces, read from the server's JSON.
+    static func anchors(_ span: [String: Any]) -> (anchor: TextAnchor, pieces: [TextAnchor])? {
+        guard let text = span["text"] as? String, !text.isEmpty else { return nil }
+        let start = span["start"] as? Int ?? 0
+        let pieces: [TextAnchor] = (span["pieces"] as? [Any] ?? []).compactMap { item in
+            guard let piece = item as? [String: Any], let text = piece["text"] as? String, !text.isEmpty else { return nil }
+            return TextAnchor(text: text, prefixContext: piece["prefix"] as? String ?? "",
+                              suffixContext: piece["suffix"] as? String ?? "", approximateOffset: start)
+        }
+        return (TextAnchor(text: text, prefixContext: span["prefix"] as? String ?? "",
+                           suffixContext: span["suffix"] as? String ?? "", approximateOffset: start), pieces)
     }
 }
 
@@ -260,11 +275,20 @@ struct AIEditor: Equatable {
     let you: Bool
 }
 
-/// Whether Lasso writes its AI record into Word documents, whether prompts go in, and the name it signs with.
+/// Whether Lasso writes its AI record into Word documents, whether prompts go in, the name it signs with,
+/// and which marks for text no AI record explains it shows.
 struct AIRecordSettings: Equatable {
     var name: String
     var carry: Bool
     var includePrompts: Bool
+    /// Words added where no Lasso was recording.
+    var unverified = true
+    /// Words that appeared between two saves faster than anyone types.
+    var pastedAtOnce = true
+    /// Links ChatGPT cited, by the mark in their addresses.
+    var chatgptLinks = true
+    /// Record only: AI writing recorded and documents signed, no suggestions and no index for them.
+    var recordOnly = false
 
     init?(json: [String: Any]) {
         guard let name = json["name"] as? String, let carry = json["carry"] as? Bool,
@@ -272,6 +296,11 @@ struct AIRecordSettings: Equatable {
         self.name = name
         self.carry = carry
         self.includePrompts = includePrompts
+        // A server from before these switches has them all on.
+        unverified = json["unverified"] as? Bool ?? true
+        pastedAtOnce = json["pastedAtOnce"] as? Bool ?? true
+        chatgptLinks = json["chatgptLinks"] as? Bool ?? true
+        recordOnly = json["recordOnly"] as? Bool ?? false
     }
 
     /// Read from the server, or changed there when `changes` is given; nil when it could not be reached.

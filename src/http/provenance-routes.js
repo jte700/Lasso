@@ -1,8 +1,10 @@
 // What an AI wrote: the Mac app reports the writer's answers and pastes from
-// AI apps, and asks which parts of a file an AI wrote, by the file's path.
+// AI apps, and asks which parts of a file an AI wrote, by the file's path;
+// Check a Document asks for the provenance report of any files on disk.
 
 import { HttpError } from '../history/errors.js';
 import { readJson, sendJson } from './responses.js';
+import { checkDocuments } from '../provenance/document-check.js';
 
 /** Answers the request when it is one of these routes; whether it did. */
 export async function provenanceRoutes({ request, response, url, pathname, authorship }) {
@@ -15,6 +17,15 @@ export async function provenanceRoutes({ request, response, url, pathname, autho
   if (request.method === 'POST' && pathname === '/api/ai-marks') {
     const body = await readJson(request);
     sendJson(response, 201, { mark: authorship.record(body) });
+    return true;
+  }
+  if (request.method === 'POST' && pathname === '/api/provenance/check') {
+    // Check a Document: the provenance report for files, or folders of them, anywhere on disk.
+    const body = await readJson(request);
+    const paths = body?.paths ?? body?.path;
+    await authorship.enqueue(() => authorship.ingest());
+    await authorship.settled();
+    sendJson(response, 200, checkDocuments(authorship, paths));
     return true;
   }
   if (request.method === 'GET' && pathname === '/api/ai-authorship') {

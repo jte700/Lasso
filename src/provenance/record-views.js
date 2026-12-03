@@ -5,12 +5,13 @@
 // this Lasso writes into a document. Installed on AuthorshipService.
 
 import crypto from 'node:crypto';
-import fs from 'node:fs';
 import { agentActor, editorsOf } from './marks.js';
 import { RECORD_FORMAT, locateSpans, readCarried } from './carried-record.js';
-import { LONGEST_DOCUMENT, readableText } from './readable-text.js';
 import { isWordDocument } from './record-stamps.js';
 import { CONTEXT, keptByMark, shapeSpans } from './span-shapes.js';
+import { NOBODY, FRESH } from './text-runs.js';
+import { laySeen, layUnseen, newSalt, readableSeen, seenOf, unseenOwner, unverifiedOnly, wordSaver } from './unseen-text.js';
+import { readableKind } from './readable-text.js';
 
 const CACHED_RECORDS = 16;
 const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
@@ -32,26 +33,24 @@ export const recordMethods = {
     const key = `hash:${hash}`;
     if (this.carriedCache.has(key)) return this.carriedCache.get(key);
     let found = null;
-    try { found = readCarried(this.timeline.blobs.get(hash)); } catch { /* a version no longer kept */ }
+    try {
+      const buffer = this.timeline.blobs.get(hash);
+      found = readCarried(buffer);
+      if (found) found = { ...found, savedBy: wordSaver(buffer) };
+    } catch { /* a version no longer kept */ }
     return this.remember(key, found);
   },
 
-  /** A Word document outside every folder, answered from the record it carries; null when it carries none. */
-  carriedForPath(absolute) {
-    if (!isWordDocument(absolute)) return null;
-    let stat;
-    try { stat = fs.statSync(absolute); } catch { return null; }
-    if (!stat.isFile() || stat.size > LONGEST_DOCUMENT) return null;
-    const key = `path:${absolute}:${stat.size}:${stat.mtimeMs}`;
-    let read = this.carriedCache.get(key);
-    if (read === undefined) {
-      let buffer;
-      try { buffer = fs.readFileSync(absolute); } catch { return null; }
-      const carried = readCarried(buffer);
-      read = this.remember(key, carried ? { carried, text: readableText(buffer, absolute) } : null);
-    }
+  /**
+   * A file outside every folder, answered from what it holds: the record a
+   * Word document carries, and links an AI cited in it; null when it holds neither.
+   */
+  outsideForPath(absolute) {
+    const read = this.readOutside(absolute);
     if (!read) return null;
-    return this.carriedView(read.carried, read.text, { projectId: null, path: absolute, kind: 'document', spans: [], marks: [], total: 0 });
+    const base = { projectId: null, path: absolute, kind: readableKind(absolute), spans: [], marks: [], total: 0 };
+    if (read.carried) return this.carriedView(read.carried, read.text, base, read.links);
+    return { ...base, unverified: [], unverifiedTotal: 0, pastedAtOnce: [], traces: [], ...this.unrecordedOf(read.text, null, { links: read.links }) };
   },
 
   /**
@@ -59,7 +58,8 @@ export const recordMethods = {
    * in the text, and its marks as the Mac app reads Lasso's own, with who
    * recorded them. A record whose signature fails shows nothing.
    */
-  carriedView(carried, text, base) {
+  carriedView(carried, text, base, links = []) {
+    base = { unverified: [], unverifiedTotal: 0, pastedAtOnce: [], traces: [], ...base };
     const own = this.identity.ownKey()?.fingerprint ?? null;
     const valid = Boolean(carried.valid && text != null);
     const summary = {
@@ -88,7 +88,10 @@ export const recordMethods = {
         editors: editorsOf(mark.editors).map((editor) => ({ name: editor.name, you: Boolean(own && editor.key === own), at: editor.at ?? null })),
       };
     });
-    return { ...base, spans: shapeSpans(text, located), marks, total: located.length, carried: summary };
+    // Words that Lasso did not see added (since it signed, or before, as it learned), outside what it says an AI wrote.
+    const unseen = this.carriedUnseen(carried, text, located);
+    return { ...base, spans: shapeSpans(text, located), marks, total: located.length, carried: summary,
+      ...this.unrecordedOf(text, unseen, { links, aiSpans: located }) };
   },
 
   /** A valid record this version of a document brought that is not yet read into its spans, or null. */
@@ -105,7 +108,16 @@ export const recordMethods = {
    * record's spans, found in the text, become its marks' where this Lasso
    * knows of no AI's writing. Its marks are kept, with who recorded them.
    */
-  layRecord(carried, projectFileId, text, owners, indexOf) {
+  layRecord(carried, projectFileId, text, owners, indexOf, { arrival = null, arrivals = [], newFile = false, seen = true } = {}) {
+    // What the record says its Lasso saw decides the words this Lasso cannot speak for: added in a save from elsewhere, or never held here before.
+    if (seen && readableSeen(carried.payload.seen)) {
+      const unseen = arrival ?? unseenOwner(arrivals.push({ savedBy: null, after: carried.signer.name, afterKey: carried.signer.key,
+        at: null, seenAt: carried.payload.writtenAt ?? null }) - 1);
+      laySeen(text, owners, carried.payload.seen, {
+        decides: (owner) => owner === NOBODY || owner === unseen || (newFile && owner === FRESH),
+        seenOwner: NOBODY, unseen,
+      });
+    }
     const marks = new Map((carried.payload.marks ?? []).map((mark) => [mark.id, mark]));
     const adopted = new Map();
     for (const mark of marks.values()) adopted.set(mark.id, this.marks.adopt(mark, carried.signer));
@@ -142,9 +154,12 @@ export const recordMethods = {
    */
   recordFor(file, filePath, current = null) {
     const stored = this.storedSpans(file.projectFileId, file.contentHash) ?? [];
-    if (!stored.length && !current) return null;
     const text = this.readable(file.contentHash, filePath);
     if (text == null) return null;
+    // Which sentences this Lasso saw: every one holding no word added where no Lasso was recording.
+    const owners = new Int32Array(text.length).fill(NOBODY);
+    layUnseen(owners, unverifiedOnly(this.storedUnseen(file.projectFileId, file.contentHash)), (at) => at);
+    const salt = current?.valid && readableSeen(current.payload.seen) ? current.payload.seen.salt : newSalt();
     const settings = this.identity.settings();
     const signer = this.identity.signer();
     const read = this.db.prepare(`SELECT m.*, a.display_name AS agent_name FROM ai_marks m
@@ -172,6 +187,8 @@ export const recordMethods = {
     return {
       format: RECORD_FORMAT, version: 1, signer, writtenAt: new Date().toISOString(),
       text: { sha256: sha256(text), length: text.length }, marks, spans,
+      // What this Lasso saw, while unverified text is switched on.
+      ...(settings.unverified ? { seen: seenOf(text, owners, salt) } : {}),
     };
   },
 };

@@ -427,6 +427,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.onClose = { [weak self] in self?.returnToMenuBar() }
         return controller
     }()
+    /// Check a Document, the provenance report for files dropped on the menu bar icon or chosen.
+    private var documentCheckLoaded = false
+    private var statusDrop: StatusItemDrop?
+    private lazy var documentCheck: DocumentCheckWindowController = {
+        let controller = DocumentCheckWindowController()
+        controller.onClose = { [weak self] in self?.returnToMenuBar() }
+        return controller
+    }()
     /// Add Work Directories, drawn as an island that morphs while chosen folders are read.
     private let addIsland = MorphIslandRow()
     /// The folders chosen last, until the island has shown how adding them went.
@@ -503,6 +511,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         LoopRename.carryOver()
+        // Record only switches suggestions off; switching it off brings them back as they were asked for.
+        NotificationCenter.default.addObserver(forName: RecordOnlyMode.changed, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            if RecordOnlyMode.isOn { GlobalAssistant.shared.disable() } else { self.reconcileAssistant() }
+            self.rebuildMenu()
+        }
         DispatchQueue.global(qos: .utility).async { LoopRename.removeOldCache() }
         MainMenu.install(MainMenu.Commands(
             target: self, about: #selector(showAbout), settings: #selector(showSettings),
@@ -526,6 +540,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         TerminalCommand.placeAtLaunch()
+        // Lasso's hook in the AI coding tools on this Mac, unless switched off in Settings.
+        if AIToolHooks.isOn { AIToolHooks.apply() }
 
         let resources = Bundle.main.resourceURL!.appendingPathComponent("app", isDirectory: true)
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -644,6 +660,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.target = self
             button.action = #selector(toggleStatusPopover(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            statusDrop = StatusItemDrop(button: button) { [weak self] paths in self?.showDocumentCheck(paths: paths) }
         }
         statusMenu.autoenablesItems = false
         addIsland.onHoldEnded = { [weak self] in
@@ -738,6 +755,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusMenu.addItem(.separator())
         statusMenu.addItem(command("Open \(Loop.title)", action: #selector(openLoop), key: Loop.key, modifiers: Loop.modifiers,
                                    enabled: isServerReady))
+        let check = command("\(DocumentCheckWindowController.title)\u{2026}", action: #selector(openDocumentCheck), enabled: isServerReady)
+        check.toolTip = "Drop a file or folder on Lasso\u{2019}s menu bar icon to check it too."
+        statusMenu.addItem(check)
         // Look, Tab, apps and startup options live in Settings, not here.
         statusMenu.addItem(command("Settings\u{2026}", action: #selector(showSettings), key: ","))
         let quit = command("Quit Lasso", action: #selector(quit), key: "q")
@@ -762,9 +782,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Lasso's name and state, with Suggest While Typing as the panel's one switch.
     private func headerItem(activeCount: Int, busy: Bool) -> NSMenuItem {
-        let assist = command("Suggest While Typing", action: #selector(toggleGlobalAssist), enabled: isServerReady)
-        assist.state = assistActivation.requested ? .on : .off
-        assist.toolTip = "Suggest While Typing"
+        let recordOnly = RecordOnlyMode.isOn
+        let assist = command("Suggest While Typing", action: #selector(toggleGlobalAssist), enabled: isServerReady && !recordOnly)
+        assist.state = assistActivation.requested && !recordOnly ? .on : .off
+        assist.toolTip = recordOnly ? "Record only is on in Settings: Lasso records AI writing and suggests nothing." : "Suggest While Typing"
         assist.view = StatusHeaderRow(item: assist, title: "Lasso",
                                       subtitle: statusSubtitle(activeCount: activeCount), busy: busy)
         return assist
@@ -964,6 +985,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DependencyHighlighter.shared.serverURL = server.url
             AIAuthorshipHighlighter.shared.serverURL = server.url
             if loopLoaded { loop.store.serverURL = server.url }
+            if documentCheckLoaded { documentCheck.store.serverURL = server.url }
             if let url = server.url { driveMonitor.start(serverURL: url, token: server.driveToken) }
             driveMenu.refresh(base: server.url)
             refreshWorkspace()
@@ -1607,7 +1629,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let settingsOpen = self.settingsLoaded && self.settings.window?.isVisible == true
             let connectOpen = self.connectAppsLoaded && self.connectApps.isVisible
             let loopOpen = self.loopLoaded && self.loop.isVisible
-            if !settingsOpen && !connectOpen && !loopOpen { NSApp.setActivationPolicy(.accessory) }
+            let checkOpen = self.documentCheckLoaded && self.documentCheck.isVisible
+            if !settingsOpen && !connectOpen && !loopOpen && !checkOpen { NSApp.setActivationPolicy(.accessory) }
         }
     }
 
@@ -1683,7 +1706,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func reconcileAssistant(userInitiated: Bool = false) {
-        guard assistActivation.requested else { return }
+        guard assistActivation.requested, !RecordOnlyMode.isOn else { return }
         let assistant = GlobalAssistant.shared
         let accessibility = AssistPermission.hasAccessibility
         if assistant.isEnabled && !accessibility {
@@ -1731,6 +1754,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openLoop() { showLoop() }
+
+    @objc private func openDocumentCheck() { showDocumentCheck(paths: []) }
+
+    /// Check a Document opens as a regular app window, checking `paths` when given.
+    private func showDocumentCheck(paths: [String]) {
+        documentCheckLoaded = true
+        statusPopover.popover.performClose(nil)
+        NSApp.setActivationPolicy(.regular)
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.documentCheck.show(paths: paths, serverURL: self.isServerReady ? self.server.url : nil)
+        }
+    }
 
     /// The Loop opens as a regular app window, like Settings, on `section` when given.
     private func showLoop(section: LoopStore.Section? = nil) {

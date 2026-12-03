@@ -144,11 +144,12 @@ export const COMMANDS = [
     },
   },
   {
-    name: 'hooks', args: '[install | remove | status]', group: GROUPS.LIBRARY, complete: null,
-    summary: 'record what Claude Code writes into your Lasso folders, so /blame and /whence can say',
+    name: 'hooks', args: '[install | remove | status] [tool]', group: GROUPS.LIBRARY, complete: null,
+    summary: 'record what Claude Code, Codex, Gemini, Antigravity, Cursor and Copilot write into your Lasso folders',
     async run(context, parsed) {
       const action = String(parsed.args[0] ?? 'status').toLowerCase();
-      const outcome = runHooksCommand(action, { home: context.home });
+      const agent = parsed.args[1] ? String(parsed.args[1]).toLowerCase() : null;
+      const outcome = runHooksCommand(action, { home: context.home, agent });
       return { lines: renderHooks(outcome, context.paint, context.columns, { library: Boolean(context.dataDir) }), data: outcome,
         exitCode: outcome.code, ok: outcome.code !== 2 };
     },

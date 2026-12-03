@@ -1,53 +1,11 @@
 // Text copied from an AI and pasted elsewhere. When the clipboard changes
-// while an AI app (ChatGPT, Claude, Perplexity) or an AI's site in a browser
-// (chatgpt.com, claude.ai, gemini.google.com, ...) is in front, its text is
-// remembered; a ⌘V of that same clipboard into another app brackets the
+// while an AI app or an AI's site in a browser (which ones: `AISource`) is
+// in front, its text is remembered; a ⌘V of that same clipboard into another app brackets the
 // pasted words there and tells Lasso, so a save of the file marks them too.
 // Copies from any other app are never read. Switched off in Settings.
 
 import Cocoa
 import ApplicationServices
-
-/// An AI that text can be copied from.
-struct AISource: Equatable {
-    let agentName: String
-    let agentId: String
-    /// Where it was copied from, as the card says it: the ChatGPT app, claude.ai.
-    let tool: String
-    let bundleIdentifier: String
-
-    static let apps: [String: (name: String, tool: String)] = [
-        "com.openai.chat": ("ChatGPT", "the ChatGPT app"),
-        "com.openai.codex": ("ChatGPT", "the ChatGPT app"),
-        "com.anthropic.claudefordesktop": ("Claude", "the Claude app"),
-        "ai.perplexity.mac": ("Perplexity", "the Perplexity app"),
-    ]
-
-    static let browsers: Set<String> = [
-        "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome", "com.google.Chrome.canary",
-        "company.thebrowser.Browser", "company.thebrowser.dia", "com.microsoft.edgemac", "com.brave.Browser",
-        "org.mozilla.firefox", "com.kagi.kagimacOS", "com.vivaldi.Vivaldi", "com.operasoftware.Opera",
-    ]
-
-    /// Sites by host; a host's subdomains count as the site.
-    static let sites: [String: String] = [
-        "chatgpt.com": "ChatGPT", "chat.openai.com": "ChatGPT", "claude.ai": "Claude",
-        "gemini.google.com": "Gemini", "aistudio.google.com": "Gemini", "copilot.microsoft.com": "Copilot",
-        "perplexity.ai": "Perplexity", "chat.mistral.ai": "Mistral", "grok.com": "Grok",
-    ]
-
-    static func app(_ bundleIdentifier: String) -> AISource? {
-        guard let known = apps[bundleIdentifier] else { return nil }
-        return AISource(agentName: known.name, agentId: "agent:\(known.name.lowercased())", tool: known.tool,
-                        bundleIdentifier: bundleIdentifier)
-    }
-
-    static func site(_ url: URL, browser: String) -> AISource? {
-        guard let host = url.host?.lowercased() else { return nil }
-        guard let (site, name) = sites.first(where: { host == $0.key || host.hasSuffix(".\($0.key)") }) else { return nil }
-        return AISource(agentName: name, agentId: "agent:\(name.lowercased())", tool: site, bundleIdentifier: browser)
-    }
-}
 
 final class AIPasteWatch {
     static let shared = AIPasteWatch()
@@ -91,7 +49,7 @@ final class AIPasteWatch {
         copied = nil
         guard AIProvenancePreferences.remembersCopies, let front = NSWorkspace.shared.frontmostApplication,
               let bundle = front.bundleIdentifier else { return }
-        if let source = AISource.app(bundle) {
+        if let source = AISource.app(bundle, name: front.localizedName) {
             remember(source, change: change)
         } else if AISource.browsers.contains(bundle) {
             let pid = front.processIdentifier

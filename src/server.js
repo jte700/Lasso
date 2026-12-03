@@ -79,6 +79,7 @@ export function createApplication(overrides = {}) {
   // What an AI wrote into each file, kept as saves are recorded.
   const authorship = new AuthorshipService({ db, timeline, config });
   timeline.authorship = authorship;
+  dependencies.recordOnly = () => authorship.identity.settings().recordOnly;
   // Off unless config.blobRetentionEnabled is set; then it runs only between captures.
   const retention = new BlobRetention({ db, timeline, config });
   // On unless config.blobCompressionEnabled is false; it compresses only versions no folder holds now.

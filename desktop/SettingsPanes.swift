@@ -33,6 +33,7 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var insertion = InsertionMode.current
     @Published private(set) var marksAIText = AIProvenancePreferences.showsMarks
     @Published private(set) var remembersAICopies = AIProvenancePreferences.remembersCopies
+    @Published private(set) var recordsCodingTools = AIToolHooks.isOn
     /// The AI record's choices, kept by the server; nil until it answers.
     @Published private(set) var aiRecord: AIRecordSettings?
     /// The name as typed, sent once typing pauses.
@@ -64,6 +65,7 @@ final class SettingsModel: ObservableObject {
         insertion = InsertionMode.current
         marksAIText = AIProvenancePreferences.showsMarks
         remembersAICopies = AIProvenancePreferences.remembersCopies
+        recordsCodingTools = AIToolHooks.isOn
         reloadAIRecord()
         startState = LaunchHelper.state
         terminalCommand = TerminalCommand.launcher.map { TerminalCommand.state(launcher: $0) }
@@ -78,6 +80,7 @@ final class SettingsModel: ObservableObject {
             guard let self, let settings else { return }
             let appeared = self.aiRecord == nil
             self.aiRecord = settings
+            RecordOnlyMode.set(settings.recordOnly)
             if self.pendingName == nil { self.aiRecordName = settings.name }
             if appeared { self.onResize?() }
         }
@@ -101,6 +104,22 @@ final class SettingsModel: ObservableObject {
         Binding(get: { self.aiRecord?.includePrompts ?? false }, set: { value in
             self.aiRecord?.includePrompts = value
             self.changeAIRecord(["includePrompts": value])
+        })
+    }
+
+    var recordOnlyChoice: Binding<Bool> {
+        Binding(get: { self.aiRecord?.recordOnly ?? RecordOnlyMode.isOn }, set: { value in
+            self.aiRecord?.recordOnly = value
+            RecordOnlyMode.set(value)
+            self.changeAIRecord(["recordOnly": value])
+        })
+    }
+
+    /// A switch for one kind of mark for text no AI record explains, kept by the server under `key`.
+    func unrecordedChoice(_ key: WritableKeyPath<AIRecordSettings, Bool>, _ name: String) -> Binding<Bool> {
+        Binding(get: { self.aiRecord?[keyPath: key] ?? true }, set: { value in
+            self.aiRecord?[keyPath: key] = value
+            self.changeAIRecord([name: value])
         })
     }
 
@@ -175,6 +194,13 @@ final class SettingsModel: ObservableObject {
     var remembersAICopiesChoice: Binding<Bool> {
         Binding(get: { self.remembersAICopies }, set: { value in
             AIProvenancePreferences.remembersCopies = value
+            self.changed()
+        })
+    }
+
+    var recordsCodingToolsChoice: Binding<Bool> {
+        Binding(get: { self.recordsCodingTools }, set: { value in
+            AIToolHooks.isOn = value
             self.changed()
         })
     }
@@ -275,7 +301,11 @@ struct SettingsGeneralView: View {
                 }
                 Toggle(isOn: model.remembersAICopiesChoice) {
                     SettingsLabel("Remember text copied from AI apps",
-                                  note: "Text copied in ChatGPT, Claude or their websites is marked where you paste it. Copies from other apps are never read.")
+                                  note: "Text copied in an AI\u{2019}s app or website (ChatGPT, Claude, Gemini, Copilot, Grok, DeepSeek, Meta AI and others) is marked where you paste it. Copies from other apps are never read.")
+                }
+                Toggle(isOn: model.recordsCodingToolsChoice) {
+                    SettingsLabel("Record AI coding tools",
+                                  note: "Lasso adds its hook to Claude Code, Codex, Gemini CLI, Antigravity, Cursor and Copilot CLI wherever they are on this Mac, so what they write into your folders is recorded. Codex runs it once you trust it with /hooks. Switching this off takes the hooks out.")
                 }
             }
             if model.aiRecord != nil {
@@ -293,6 +323,28 @@ struct SettingsGeneralView: View {
                         SettingsLabel("Your name on records", note: "Shown to the people you send documents to.")
                     }
                     .disabled(!(model.aiRecord?.carry ?? true))
+                }
+                Section {
+                    Toggle(isOn: model.unrecordedChoice(\.unverified, "unverified")) {
+                        SettingsLabel("Mark text added without Lasso",
+                                      note: "Grey brackets around words added to a Word document on a computer with no Lasso running. Nothing recorded whether a person or an AI wrote them. Off, Lasso also stops noting what it saw in Word documents with no AI-written parts.")
+                    }
+                    Toggle(isOn: model.unrecordedChoice(\.pastedAtOnce, "pastedAtOnce")) {
+                        SettingsLabel("Mark text pasted all at once",
+                                      note: "Amber brackets around a block of words that appeared between two saves faster than anyone types, in Word documents and text files.")
+                    }
+                    Toggle(isOn: model.unrecordedChoice(\.chatgptLinks, "chatgptLinks")) {
+                        SettingsLabel("Mark links ChatGPT cited",
+                                      note: "ChatGPT adds utm_source=chatgpt.com to the links in its answers. A link that still carries it is bracketed in ChatGPT\u{2019}s colour.")
+                    }
+                } header: {
+                    Text("Text with no AI record")
+                }
+                Section {
+                    Toggle(isOn: model.recordOnlyChoice) {
+                        SettingsLabel("Record only",
+                                      note: "For someone who wants AI writing recorded but no suggestions: Lasso keeps recording what ChatGPT, Claude and others write and signs your Word documents, so the people you send them to see which words an AI wrote and which you did. It suggests nothing and indexes nothing for suggestions.")
+                    }
                 }
             }
             // A start-up problem needs the user, so it never hides under Advanced.

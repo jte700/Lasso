@@ -1,25 +1,31 @@
-// `lasso hooks install | remove | status`: Lasso's hook in Claude Code's own
-// settings (~/.claude/settings.json), so Lasso records what Claude writes
-// into the folders it follows. Other hooks there are left as they are; a copy
-// of the settings is kept beside them before the first change.
+// `lasso hooks install | remove | status [tool]`: Lasso's hook in each AI
+// coding tool's own settings (Claude Code, Codex, Gemini CLI, Antigravity,
+// Cursor, Copilot CLI; where each keeps them is in `ai-hook-targets.js`), so
+// Lasso records what they write into the folders it follows. With no tool
+// named, every tool found on this Mac is set up, and Claude Code always;
+// `sync`, which the Mac app runs at each launch, sets up only tools found.
+// Other hooks are left as they are; a copy of a settings file is kept beside
+// it before the first change.
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { HOOK_TARGETS, MARKER } from './ai-hook-targets.js';
+
+export { HOOK_TARGETS };
 
 const HOOK_SCRIPT = fileURLToPath(new URL('./ai-hook.js', import.meta.url));
-const MARKER = 'ai-hook.js';
-const EDITING_TOOLS = 'Write|Edit|MultiEdit|NotebookEdit|Bash';
-const EVENTS = ['PreToolUse', 'PostToolUse', 'UserPromptSubmit'];
+const USAGE = `Usage: lasso hooks install | remove | status | sync [${Object.keys(HOOK_TARGETS).join(' | ')}]`;
 
 export function claudeSettingsPath(home = os.homedir()) {
-  return path.join(home, '.claude', 'settings.json');
+  return HOOK_TARGETS.claude.file(home);
 }
 
-/** The command Claude Code runs: this Node and this checkout's (or app's) hook script. */
-export function hookCommand({ node = process.execPath, script = HOOK_SCRIPT } = {}) {
-  return `"${node}" --disable-warning=ExperimentalWarning "${script}"`;
+/** The command a tool runs: this Node and this checkout's (or app's) hook script, told which tool it is for. */
+export function hookCommand({ node = process.execPath, script = HOOK_SCRIPT, agent = 'claude' } = {}) {
+  const base = `"${node}" --disable-warning=ExperimentalWarning "${script}"`;
+  return agent === 'claude' ? base : `${base} --agent ${agent}`;
 }
 
 function readSettings(file) {
@@ -40,37 +46,39 @@ function writeSettings(file, settings) {
   fs.renameSync(temporary, file);
 }
 
-const ours = (entry) => (entry?.hooks ?? []).some((hook) => String(hook?.command ?? '').includes(MARKER));
-
-/** The settings without Lasso's hook entries. */
+/** Claude Code's settings without Lasso's hook entries. */
 export function withoutLasso(settings) {
-  const next = { ...settings, hooks: { ...(settings.hooks ?? {}) } };
-  for (const event of EVENTS) {
-    if (!Array.isArray(next.hooks[event])) continue;
-    next.hooks[event] = next.hooks[event].filter((entry) => !ours(entry));
-    if (!next.hooks[event].length) delete next.hooks[event];
-  }
-  if (!Object.keys(next.hooks).length) delete next.hooks;
-  return next;
+  return HOOK_TARGETS.claude.remove(settings);
 }
 
-/** The settings with Lasso's hook on file edits, commands and prompts, once. */
+/** Claude Code's settings with Lasso's hook on file edits, commands and prompts, once. */
 export function withLasso(settings, command = hookCommand()) {
-  const next = withoutLasso(settings);
-  next.hooks = { ...(next.hooks ?? {}) };
-  const hook = { type: 'command', command, timeout: 10 };
-  next.hooks.PreToolUse = [...(next.hooks.PreToolUse ?? []), { matcher: EDITING_TOOLS, hooks: [hook] }];
-  next.hooks.PostToolUse = [...(next.hooks.PostToolUse ?? []), { matcher: EDITING_TOOLS, hooks: [hook] }];
-  next.hooks.UserPromptSubmit = [...(next.hooks.UserPromptSubmit ?? []), { hooks: [hook] }];
-  return next;
+  return HOOK_TARGETS.claude.add(settings, command);
 }
 
-export function hookStatus(settings) {
-  const entries = EVENTS.flatMap((event) => (settings.hooks?.[event] ?? []).filter(ours));
-  const command = entries[0]?.hooks?.find((hook) => String(hook.command).includes(MARKER))?.command ?? null;
+/** Whether Lasso's hook is in a tool's settings, and whether its script is still there. */
+function statusIn(target, settings) {
+  const found = target.found(settings);
+  const command = ourCommand(settings);
   const script = command?.match(/"([^"]*ai-hook\.js)"/)?.[1] ?? null;
-  return { installed: entries.length === EVENTS.length, partial: entries.length > 0 && entries.length < EVENTS.length,
+  return { installed: found === target.events.length, partial: found > 0 && found < target.events.length,
     command, scriptFound: script ? fs.existsSync(script) : false };
+}
+
+/** The first command in a tool's settings that runs Lasso's hook, or null. */
+function ourCommand(value) {
+  if (typeof value === 'string') return value.includes(MARKER) ? value : null;
+  if (!value || typeof value !== 'object') return null;
+  for (const inner of Object.values(value)) {
+    const found = ourCommand(inner);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** Whether Lasso's hook is in Claude Code's settings (`settings`). */
+export function hookStatus(settings) {
+  return statusIn(HOOK_TARGETS.claude, settings);
 }
 
 /** Whether Lasso's hook is in Claude Code's settings, for `/status`; null when the settings cannot be read. */
@@ -78,28 +86,90 @@ export function hookState({ home = os.homedir() } = {}) {
   try { return hookStatus(readSettings(claudeSettingsPath(home))); } catch { return null; }
 }
 
-/** Runs `lasso hooks <action>`; returns { code, text }. */
-export function runHooksCommand(action = 'status', { home = os.homedir() } = {}) {
-  const file = claudeSettingsPath(home);
+/** Each tool found on this Mac (and Claude Code), with whether Lasso's hook is in it; a tool whose settings cannot be read says why. */
+export function hookStates({ home = os.homedir() } = {}) {
+  return Object.values(HOOK_TARGETS).filter((target) => target.present(home)).map((target) => {
+    try { return { key: target.key, name: target.name, ...statusIn(target, readSettings(target.file(home))) }; }
+    catch (error) { return { key: target.key, name: target.name, installed: false, partial: false, error: error.message }; }
+  });
+}
+
+const listed = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+const OTHERS = 'Name another tool to set it up: lasso hooks install codex (or gemini, antigravity, cursor, copilot).';
+
+function install(targets, home) {
+  const tools = targets.map((target) => {
+    const file = target.file(home);
+    writeSettings(file, target.add(readSettings(file), hookCommand({ agent: target.key })));
+    return { key: target.key, name: target.name, ok: true, text: `Lasso records what it writes. Hook added to ${file}.` };
+  });
+  const names = tools.map((tool) => tool.name);
+  const notes = targets.map((target) => target.note).filter(Boolean);
+  const onlyClaude = names.length === 1 && targets[0].key === 'claude';
+  return { code: 0, tools, text: [
+    `Lasso now records what ${listed(names)} ${names.length === 1 ? 'writes' : 'write'} into your Lasso folders.`,
+    ...tools.map((tool) => `${tool.name}: hook added to ${HOOK_TARGETS[tool.key].file(home)}.`),
+    ...notes,
+    'Each tool picks the hook up in new sessions.',
+    ...(onlyClaude ? [OTHERS] : []),
+  ].join('\n') };
+}
+
+/**
+ * What Lasso does by itself (at each launch of the Mac app): its hook goes
+ * into every AI tool on this Mac that lacks it or whose hook runs another
+ * script than this one (the app moved, or an older copy), and nowhere else.
+ */
+function sync(home) {
+  const stale = Object.values(HOOK_TARGETS).filter((target) => target.detected(home)).filter((target) => {
+    const settings = readSettings(target.file(home));
+    const found = statusIn(target, settings);
+    return !found.installed || ourCommand(settings) !== hookCommand({ agent: target.key });
+  });
+  if (!stale.length) return { code: 0, tools: [], text: 'Lasso\'s hooks are up to date in every AI tool on this Mac.' };
+  return install(stale, home);
+}
+
+function remove(targets, home) {
+  const tools = [];
+  for (const target of targets) {
+    const file = target.file(home);
+    if (!fs.existsSync(file)) continue;
+    const settings = readSettings(file);
+    const status = statusIn(target, settings);
+    if (!status.installed && !status.partial) continue;
+    if (target.ownFile && target.empty(settings)) fs.rmSync(file, { force: true });
+    else writeSettings(file, target.remove(settings));
+    tools.push({ key: target.key, name: target.name, ok: true, text: `Lasso's hook was taken out of ${file}.` });
+  }
+  if (!tools.length) return { code: 0, tools, text: 'Lasso\'s hook was in no AI tool\'s settings.' };
+  return { code: 0, tools, text: tools.map((tool) => `${tool.name}: ${tool.text}`).join('\n') };
+}
+
+function status(targets, home) {
+  const tools = targets.map((target) => {
+    const found = statusIn(target, readSettings(target.file(home)));
+    const subject = target.key === 'claude' ? 'Claude' : target.name;
+    if (found.installed && found.scriptFound) return { key: target.key, name: target.name, ok: true, text: `Lasso records what ${subject} writes.` };
+    if (found.installed) return { key: target.key, name: target.name, ok: false,
+      text: `Lasso's hook is set, but its script has moved. Run \`lasso hooks install${target.key === 'claude' ? '' : ` ${target.key}`}\` again.` };
+    return { key: target.key, name: target.name, ok: false,
+      text: `not recorded. Run \`lasso hooks install${target.key === 'claude' ? '' : ` ${target.key}`}\` to record what ${subject} writes into your Lasso folders.` };
+  });
+  return { code: tools.every((tool) => tool.ok) ? 0 : 1, tools, text: tools.map((tool) => `${tool.name}: ${tool.text}`).join('\n') };
+}
+
+/** Runs `lasso hooks <action> [tool]`; returns { code, text, tools }. */
+export function runHooksCommand(action = 'status', { home = os.homedir(), agent = null } = {}) {
+  if (agent && !HOOK_TARGETS[agent]) return { code: 2, tools: [], text: USAGE };
+  const chosen = agent ? [HOOK_TARGETS[agent]] : Object.values(HOOK_TARGETS).filter((target) => target.present(home));
   try {
-    if (action === 'install') {
-      writeSettings(file, withLasso(readSettings(file)));
-      return { code: 0, text: `Lasso now records what Claude Code writes into your Lasso folders.\nHook added to ${file}. Claude Code picks it up in new sessions.` };
-    }
-    if (action === 'remove') {
-      const settings = readSettings(file);
-      if (!hookStatus(settings).installed && !hookStatus(settings).partial) return { code: 0, text: 'Lasso\'s hook was not in Claude Code\'s settings.' };
-      writeSettings(file, withoutLasso(settings));
-      return { code: 0, text: `Lasso's hook was taken out of ${file}.` };
-    }
-    if (action === 'status') {
-      const status = hookStatus(readSettings(file));
-      if (status.installed && status.scriptFound) return { code: 0, text: 'Claude Code: Lasso records what Claude writes.' };
-      if (status.installed) return { code: 1, text: 'Claude Code: Lasso\'s hook is set, but its script has moved. Run `lasso hooks install` again.' };
-      return { code: 1, text: 'Claude Code: not recorded. Run `lasso hooks install` to record what Claude writes into your Lasso folders.' };
-    }
-    return { code: 2, text: 'Usage: lasso hooks install | remove | status' };
+    if (action === 'install') return install(chosen, home);
+    if (action === 'sync') return sync(home);
+    if (action === 'remove') return remove(agent ? chosen : Object.values(HOOK_TARGETS), home);
+    if (action === 'status') return status(chosen, home);
+    return { code: 2, tools: [], text: USAGE };
   } catch (error) {
-    return { code: 1, text: error.message };
+    return { code: 1, tools: [], text: error.message };
   }
 }

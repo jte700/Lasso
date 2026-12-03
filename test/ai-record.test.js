@@ -10,81 +10,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createApplication } from '../src/server.js';
-import { readZip, writeZip, zipBytes } from '../src/dependencies/zip-archive.js';
+import { readZip, writeZip } from '../src/dependencies/zip-archive.js';
 import { locateSpans, readCarried, recordXml, withRecord } from '../src/provenance/carried-record.js';
 import { recentHistory } from '../src/loop/history.js';
 import { aiLabels } from '../src/cli/ai-facts.js';
-
-const TYPES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
-  + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-  + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-  + '<Default Extension="xml" ContentType="application/xml"/>'
-  + '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
-  + '</Types>';
-const PACKAGE_RELS = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
-  + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-  + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
-  + '</Relationships>';
-const DOCUMENT_RELS = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
-  + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-  + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
-  + '</Relationships>';
-
-const body = (paragraphs) => '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
-  + `${paragraphs.map((text) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`).join('')}</w:body></w:document>`;
-
-/** A Word document as Word writes one, a paragraph per entry. */
-function docx(paragraphs) {
-  return writeZip([
-    { name: '[Content_Types].xml', content: Buffer.from(TYPES) },
-    { name: '_rels/.rels', content: Buffer.from(PACKAGE_RELS) },
-    { name: 'word/document.xml', content: Buffer.from(body(paragraphs)) },
-    { name: 'word/_rels/document.xml.rels', content: Buffer.from(DOCUMENT_RELS) },
-    { name: 'word/styles.xml', content: Buffer.from('<w:styles/>') },
-  ]);
-}
-
-/** The document saved again by Word with new words: every other part, the record among them, kept. */
-function savedInWord(buffer, paragraphs) {
-  const entries = readZip(buffer);
-  return writeZip([...entries.values()].map((entry) => (entry.name === 'word/document.xml'
-    ? { name: entry.name, content: Buffer.from(body(paragraphs)) } : entry)));
-}
-
-const part = (buffer, name) => zipBytes(readZip(buffer).get(name), 1 << 24).toString('utf8');
-
-/** One person's Mac with Lasso following a Documents folder. */
-function mac(t, name, files = {}) {
-  const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-ai-record-')));
-  const root = path.join(sandbox, 'Documents');
-  fs.mkdirSync(root);
-  for (const [file, content] of Object.entries(files)) fs.writeFileSync(path.join(root, file), content);
-  const application = createApplication({ dataDir: path.join(sandbox, 'library'), watchProjects: false, port: 0, aiRecordSettleMs: 0 });
-  t.after(async () => {
-    await application.close();
-    fs.rmSync(sandbox, { recursive: true, force: true });
-  });
-  application.authorship.identity.update({ name });
-  const self = { id: 'human:self', displayName: name, actorType: 'HUMAN_SELF' };
-  const project = application.timeline.importProject(root, self, { watch: false }).project;
-  const file = (relative) => path.join(root, relative);
-  const save = async () => {
-    application.timeline.capture(project.id, self);
-    await application.authorship.settled();
-  };
-  const stamp = async () => {
-    await application.authorship.stampPending();
-    await application.authorship.settled();
-  };
-  const elsewhere = (relative, content) => {
-    const target = path.join(sandbox, 'Downloads', relative);
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, content);
-    return target;
-  };
-  return { application, project, root, sandbox, file, save, stamp, elsewhere, self };
-}
+import { body, docx, mac, part, savedInWord } from './fixtures/word-documents.js';
 
 const PASTED = 'The pump held a steady flow for six hours.';
 

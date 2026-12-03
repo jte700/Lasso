@@ -25,7 +25,7 @@ const USAGE = `Usage: lasso [options] [command] [arguments]
   lasso whence <file>            where a file's exact bytes came from
   lasso verify <document>        check a document's numbers against their sources
   lasso log --since 2d           who changed what, lately
-  lasso hooks install            record what Claude Code writes into your folders
+  lasso hooks install [tool]     record what AI coding tools write into your folders
   lasso help                     every command
 
 Options:
@@ -70,14 +70,14 @@ export async function main(argv = process.argv.slice(2), { stdout = process.stdo
     return 2;
   }
   if (options.version) { stdout.write(`lasso ${VERSION}\n`); return 0; }
-  // Claude Code's hook and its setup need no library opened, so they answer at once.
+  // The AI tools' hook and its setup need no library opened, so they answer at once.
   if (options.words[0] === 'hook') {
     const { runHook } = await import('./ai-hook.js');
     return runHook({ stdin, env });
   }
   if (options.words[0] === 'hooks') {
     const { runHooksCommand } = await import('./ai-hooks-install.js');
-    const outcome = runHooksCommand(options.words[1] ?? 'status');
+    const outcome = runHooksCommand(options.words[1] ?? 'status', { agent: options.words[2]?.toLowerCase() ?? null });
     stdout.write(`${outcome.text}\n`);
     return outcome.code;
   }
