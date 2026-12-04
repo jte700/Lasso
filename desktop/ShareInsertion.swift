@@ -99,7 +99,7 @@ enum RichTextInserter {
             item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
         } ?? []
 
-        body()
+        ClipboardWrites.write(.borrowed, changeCount: { pasteboard.changeCount }, body)
         let changeCount = pasteboard.changeCount
         borrowed[pasteboard.name] = (saved, changeCount)
 
@@ -108,13 +108,15 @@ enum RichTextInserter {
             guard borrowed[pasteboard.name]?.changeCount == changeCount else { return }
             borrowed.removeValue(forKey: pasteboard.name)
             guard pasteboard.changeCount == changeCount else { return }
-            pasteboard.clearContents()
-            let restored = saved.map { entry -> NSPasteboardItem in
-                let item = NSPasteboardItem()
-                for (type, data) in entry { item.setData(data, forType: type) }
-                return item
+            ClipboardWrites.write(.restored, changeCount: { pasteboard.changeCount }) {
+                pasteboard.clearContents()
+                let restored = saved.map { entry -> NSPasteboardItem in
+                    let item = NSPasteboardItem()
+                    for (type, data) in entry { item.setData(data, forType: type) }
+                    return item
+                }
+                if !restored.isEmpty { pasteboard.writeObjects(restored) }
             }
-            if !restored.isEmpty { pasteboard.writeObjects(restored) }
         }
     }
 
