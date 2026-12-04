@@ -136,6 +136,10 @@ struct LoopColumnDivider: View {
     var body: some View {
         LoopHairline(vertical: true)
             .opacity(showsLine ? 1 : 0)
+            // The window is clear for the sidebar's glass, so a line between
+            // two solid columns is drawn on the page's own ground; on its own,
+            // half-clear, it would show the desktop through.
+            .background(showsLine ? LoopTheme.surface : .clear)
             .overlay {
                 Color.clear
                     .frame(width: 9)
