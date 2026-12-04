@@ -7752,5 +7752,117 @@ do {
           "what is written at the caret leaves the list once anything else is typed there")
 }
 
+print("linked words through copy and paste")
+do {
+    func link(_ phrase: String, in document: String, to object: String, occurrence: Int = 0) -> DependencyReference {
+        let page = Array(document.utf16)
+        let start = TextAnchorResolver.indices(of: Array(phrase.utf16), in: page)[occurrence]
+        let anchor = TextAnchor.make(in: page, range: start..<(start + phrase.utf16.count))!
+        return DependencyReference(
+            id: "ref_\(object)_\(occurrence)", objectId: object, versionId: "v1", hostBundleIdentifier: "com.apple.TextEdit",
+            hostApplication: "TextEdit", documentContext: "Report|AXTextArea", anchor: anchor, state: .healthy,
+            label: phrase, valueText: phrase, sourcePath: "budget.xlsx", sourceLocation: "Sheet1!B4",
+            createdAt: Date(), updatedAt: Date())
+    }
+    func words(_ text: String, _ range: Range<Int>) -> String { String(decoding: Array(text.utf16)[range], as: UTF16.self) }
+
+    let report = "Revenue was $18,400 in March. Costs rose to $18,400 later, and staff grew to 42 people."
+    let revenue = link("$18,400", in: report, to: "revenue")
+    let staff = link("42 people", in: report, to: "staff")
+
+    let sentence = "Revenue was $18,400 in March."
+    let copied = ReferenceClipboard.carried(copied: sentence, document: report, selection: nil, references: [revenue, staff])
+    check(copied.count == 1 && copied.first?.reference.objectId == "revenue", "a copied sentence carries the link inside it")
+    check(copied.first.map { words(sentence, $0.range) } == "$18,400", "the carried link sits on its own words in the copy")
+
+    let unlinked = "Costs rose to $18,400 later"
+    check(ReferenceClipboard.carried(copied: unlinked, document: report, selection: nil, references: [revenue]).isEmpty,
+          "the same words copied from an unlinked place carry nothing")
+
+    let both = "Revenue was $18,400 in March. Costs rose to $18,400 later, and staff grew to 42 people."
+    let whole = ReferenceClipboard.carried(copied: both + "\n", document: report, selection: nil, references: [revenue, staff])
+    check(whole.map(\.reference.objectId) == ["revenue", "staff"], "a copy of the whole text carries every link, in order")
+
+    let value = Array(report.utf16)
+    let first = TextAnchorResolver.indices(of: Array("$18,400".utf16), in: value)
+    check(ReferenceClipboard.carried(copied: "$18,400", document: report, selection: nil, references: [revenue]).isEmpty,
+          "words found twice with no selection to say which are not guessed")
+    check(ReferenceClipboard.carried(copied: "$18,400", document: report, selection: first[0]..<(first[0] + 7),
+                                     references: [revenue]).map(\.range) == [0..<7],
+          "the selection says which of two places the linked words were copied from")
+    check(ReferenceClipboard.carried(copied: "$18,400", document: report, selection: first[1]..<(first[1] + 7),
+                                     references: [revenue]).isEmpty,
+          "selecting the unlinked copy of the words carries nothing")
+    check(ReferenceClipboard.carried(copied: "$18,400", document: report, selection: 0..<7, references: [revenue]).isEmpty,
+          "a selection whose words are not the copy's is not trusted")
+
+    let afterCut = "Costs rose to $18,400 later, and staff grew to 42 people."
+    let cut = ReferenceClipboard.carried(copied: sentence, document: afterCut, selection: nil, references: [revenue, staff])
+    check(cut.map(\.reference.objectId) == ["revenue"] && cut.first.map { words(sentence, $0.range) } == "$18,400",
+          "a cut carries the link whose words left the document")
+    check(ReferenceClipboard.carried(copied: "Revenue was high.", document: afterCut, selection: nil, references: [revenue]).isEmpty,
+          "a cut without the linked words carries nothing")
+    check(ReferenceClipboard.carried(copied: sentence, document: nil, selection: nil, references: [revenue]).isEmpty,
+          "nothing is carried from a document that could not be read")
+
+    let wordLines = "Notes\r\rRevenue was $18,400 in March.\r"
+    let fromWord = ReferenceClipboard.carried(copied: "Revenue was $18,400 in March.\n", document: wordLines, selection: nil,
+                                              references: [link("$18,400", in: wordLines, to: "revenue")])
+    check(fromWord.count == 1, "Word's carriage returns and a trailing line break do not hide the copy")
+
+    let webPage = "Summary\n\nRevenue was\n\n$18,400  in March."
+    let fromWeb = ReferenceClipboard.carried(copied: sentence, document: webPage, selection: nil,
+                                             references: [link("$18,400", in: webPage, to: "revenue")])
+    check(fromWeb.map { words(sentence, $0.range) } == ["$18,400"],
+          "a copy whose spaces and line breaks differ from the page still carries its link")
+
+    let mail = "Hi Sam,\n\nRevenue was $18,400 in March."
+    let mailUnits = Array(mail.utf16)
+    let pasted = ReferenceClipboard.pastedRange(of: Array(sentence.utf16), in: mailUnits, caret: mailUnits.count)
+    check(pasted.map { words(mail, $0) } == sentence, "the pasted words are found ending at the caret")
+    let placed = ReferenceClipboard.placed(copied, copied: Array(sentence.utf16), pasted: pasted!, in: mailUnits)
+    check(placed.count == 1 && words(mail, placed[0].range) == "$18,400", "the link lands on the pasted copy of its words")
+
+    let padded = "  Revenue was $18,400 in March.\n"
+    let paddedCopy = ReferenceClipboard.carried(copied: padded, document: report, selection: nil, references: [revenue])
+    let paddedPlace = ReferenceClipboard.placed(paddedCopy, copied: Array(padded.utf16),
+                                                pasted: ReferenceClipboard.pastedRange(of: Array(padded.utf16), in: mailUnits,
+                                                                                       caret: mailUnits.count)!,
+                                                in: mailUnits)
+    check(paddedPlace.map { words(mail, $0.range) } == ["$18,400"], "whitespace the app trimmed from the paste does not shift the link")
+
+    let restyled = "Hi Sam,\n\nRevenue was  $18,400 in March."
+    let restyledUnits = Array(restyled.utf16)
+    let loose = ReferenceClipboard.pastedRange(of: Array(sentence.utf16), in: restyledUnits, caret: restyledUnits.count)
+    let moved = loose.map { ReferenceClipboard.placed(copied, copied: Array(sentence.utf16), pasted: $0, in: restyledUnits) } ?? []
+    check(moved.map { words(restyled, $0.range) } == ["$18,400"], "words the app respaced as it pasted still find their link")
+
+    check(ReferenceClipboard.pastedRange(of: Array("Something else".utf16), in: mailUnits, caret: mailUnits.count) == nil,
+          "a paste whose words are not at the caret links nothing")
+
+    let putBack = "Costs rose to $18,400 later. Revenue was $18,400 in March."
+    let backUnits = Array(putBack.utf16)
+    let places = TextAnchorResolver.indices(of: Array("$18,400".utf16), in: backUnits)
+    check(!ReferenceClipboard.alreadyLinked(places[0]..<(places[0] + 7), to: "revenue", among: [revenue],
+                                            in: backUnits, windowStart: 0),
+          "pasted words beside an existing link to the same source still get their own")
+    let alone = "Hi Sam. Revenue was $18,400 in March."
+    let aloneUnits = Array(alone.utf16)
+    let at = TextAnchorResolver.indices(of: Array("$18,400".utf16), in: aloneUnits)[0]
+    check(ReferenceClipboard.alreadyLinked(at..<(at + 7), to: "revenue", among: [revenue], in: aloneUnits, windowStart: 0),
+          "words pasted back where their link already finds them keep that link")
+    check(!ReferenceClipboard.alreadyLinked(at..<(at + 7), to: "staff", among: [revenue], in: aloneUnits, windowStart: 0),
+          "a link to another source does not count as the pasted words' link")
+
+    ClipboardWrites.write(.borrowed, changeCount: { 9_001 }) {
+        check(ClipboardWrites.isWriting, "Lasso's own clipboard write is known while it runs")
+    }
+    check(!ClipboardWrites.isWriting && ClipboardWrites.kind(of: 9_001) == .borrowed,
+          "a clipboard Lasso borrowed is not taken for a copy")
+    ClipboardWrites.write(.restored, changeCount: { 9_002 }) {}
+    check(ClipboardWrites.kind(of: 9_002) == .restored && ClipboardWrites.kind(of: 9_003) == nil,
+          "the person's clipboard put back is told apart from a new copy")
+}
+
 print(failures == 0 ? "\(checks) checks passed" : "\(failures) of \(checks) checks FAILED")
 exit(failures == 0 ? 0 : 1)

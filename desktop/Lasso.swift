@@ -605,6 +605,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Text an AI wrote is bracketed in its colour; copies from AI apps are remembered for where they are pasted.
         AIAuthorshipHighlighter.shared.start()
         AIPasteWatch.shared.start()
+        // Linked words copied from one document keep their sources where they are pasted.
+        ReferencePasteWatch.shared.start()
         let highlighter = DependencyHighlighter.shared
         highlighter.onInspect = { [weak self] reference, rect in
             guard let self, let url = self.server.url else { return }
