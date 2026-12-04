@@ -140,9 +140,9 @@ struct WriterPillView: View {
     @ViewBuilder private var leading: some View {
         switch model.phase {
         case .ready, .thinking:
-            Image(systemName: model.agent.symbol)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.secondary)
+            // The writer's logo in the colour of the words beside it (Claude's spark keeps its orange).
+            LassoSymbol(name: model.agent.symbol, size: 12, weight: .semibold)
+                .foregroundStyle(.primary)
                 .frame(width: 16)
         case .failed:
             Image(systemName: "exclamationmark.circle")

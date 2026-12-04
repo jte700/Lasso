@@ -94,7 +94,7 @@ A suggestion only appears when your words match words in the file itself, and an
   <br><sub>A <code>\</code> prompt becomes a finished email, with each figure linked to the statement it came from.</sub>
 </p>
 
-Pick an AI writer with `⌥Tab` then `↓` (ChatGPT, signed in with your own account). After that, any sentence you start with `\` is a prompt:
+Pick an AI writer with `⌥Tab` then `↓`: ChatGPT (through the ChatGPT app's Codex), Claude (through Claude Code) or GitHub Copilot (through the Copilot CLI), whichever this Mac has, each with your own account and shown with its own logo. After that, any sentence you start with `\` is a prompt:
 
 1. Type your request, such as `\Write an email about the income tax expense`, and press `Tab`.
 2. Lasso erases the prompt and the writer answers in its place. It searches your Lasso folders for what it needs and cites what it uses, and each citation becomes a linked source pill.

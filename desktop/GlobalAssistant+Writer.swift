@@ -83,6 +83,19 @@ extension GlobalAssistant {
         if let agent = writer.choice.writer { prepareWriter(agent, sayingWhy: true) }
     }
 
+    /// Asks the server which writers this Mac has, so the switcher offers only those. A list
+    /// that arrives while the switcher shows the writers waits for the next ⌥Tab.
+    func refreshWriters() {
+        guard let serverURL else { return }
+        WriterStream.installed(serverURL: serverURL) { [weak self] installed in
+            guard let self, let installed else { return }
+            let switcher = ScopeSwitcherController.shared
+            guard !(switcher.isOpen && switcher.row == .writers), self.writer.choice.offer(installed: installed) else { return }
+            // The writer row, still to be shown, opens on the writer in use in the new list.
+            if switcher.isOpen { switcher.resetWriter(index: self.writer.choice.chosenIndex) }
+        }
+    }
+
     /// Starts the writer on the server ahead of a prompt, so the first words come sooner.
     private func prepareWriter(_ agent: WriterAgent, sayingWhy: Bool = false) {
         guard let serverURL, let id = agent.id,

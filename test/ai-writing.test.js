@@ -232,7 +232,7 @@ test('without Codex the writer is listed as unavailable and a prompt says what t
   const { app } = await library(t, { codexPath: path.join(os.tmpdir(), 'no-codex-here') });
   const base = await serve(app);
   const { agents } = await (await fetch(`${base}/api/writing/agents`)).json();
-  assert.deepEqual(agents, [{ id: 'chatgpt', name: 'ChatGPT', available: false }]);
+  assert.deepEqual(agents.find((agent) => agent.id === 'chatgpt'), { id: 'chatgpt', name: 'ChatGPT', available: false });
   const events = await written(base, { prompt: 'the budget' });
   assert.equal(events[0].code, 'writer-missing');
   assert.match(events[0].message, /Install the ChatGPT app/);

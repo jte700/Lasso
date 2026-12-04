@@ -1,6 +1,8 @@
 // Who writes when a prompt is handed over, and what counts as a prompt.
 //
-// ⌥Tab's second row (↓) chooses an AI writer, or None. With one chosen, a
+// ⌥Tab's second row (↓) chooses an AI writer, or None: ChatGPT, Claude and
+// GitHub Copilot, those this Mac has, as the server finds their tools, each drawn with its
+// own logo (WriterLogo.swift). With one chosen, a
 // sentence begun with a backslash ("\Write a message detailing the budget")
 // is a prompt: a pill by the caret offers it, and Tab erases it and has the
 // writer answer in its place, citing sources through Lasso. With None, a
@@ -14,13 +16,15 @@ struct WriterAgent: Equatable {
     /// What the server knows the writer by; nil for None.
     let id: String?
     let title: String
-    /// The SF Symbol drawn beside the title.
+    /// What is drawn beside the title: the writer's own logo ("ai:<id>"), or an SF Symbol for None.
     let symbol: String
 
     static let none = WriterAgent(id: nil, title: "None", symbol: "pencil.slash")
-    static let chatGPT = WriterAgent(id: "chatgpt", title: "ChatGPT", symbol: "sparkles")
-    /// None first, then each writer a prompt can be handed to.
-    static let all: [WriterAgent] = [.none, .chatGPT]
+    static let chatGPT = WriterAgent(id: "chatgpt", title: "ChatGPT", symbol: WriterLogo.symbolName(for: "chatgpt"))
+    static let claude = WriterAgent(id: "claude", title: "Claude", symbol: WriterLogo.symbolName(for: "claude"))
+    static let copilot = WriterAgent(id: "copilot", title: "Copilot", symbol: WriterLogo.symbolName(for: "copilot"))
+    /// Every writer a prompt can be handed to, in the switcher's order.
+    static let known: [WriterAgent] = [.chatGPT, .claude, .copilot]
 
     /// The writer as the switcher's pill draws an entry.
     var scopeEntry: SourceScopeEntry { SourceScopeEntry(projectId: nil, title: title, symbol: symbol) }
@@ -30,18 +34,35 @@ struct WriterChoice: Equatable {
     /// Where the choice is kept between launches.
     static let defaultsKey = "LassoWriterAgent"
 
-    let entries = WriterAgent.all
-    /// The writer prompts go to; nil for None. A writer no longer offered reads as None.
+    /// None first, then the writers this Mac has: every one Lasso knows until the server has said.
+    private(set) var entries: [WriterAgent]
+    /// The writer prompts go to; nil for None. A writer not on this Mac reads as None, and is
+    /// chosen again once it is.
     private(set) var chosenId: String?
 
-    init(chosenId: String? = nil) {
-        self.chosenId = WriterAgent.all.contains { $0.id == chosenId } ? chosenId : nil
+    /// `installed` holds the ids of the writers the server found on this Mac; nil until it has answered.
+    init(chosenId: String? = nil, installed: Set<String>? = nil) {
+        entries = Self.entries(installed: installed)
+        self.chosenId = WriterAgent.known.contains { $0.id == chosenId } ? chosenId : nil
+    }
+
+    private static func entries(installed: Set<String>?) -> [WriterAgent] {
+        [.none] + WriterAgent.known.filter { agent in agent.id.map { installed?.contains($0) ?? true } ?? false }
+    }
+
+    /// Offers only the writers the server found on this Mac. Returns whether the list changed.
+    @discardableResult
+    mutating func offer(installed: Set<String>) -> Bool {
+        let offered = Self.entries(installed: installed)
+        guard offered != entries else { return false }
+        entries = offered
+        return true
     }
 
     var chosen: WriterAgent { entries.first { $0.id == chosenId } ?? .none }
     var chosenIndex: Int { entries.firstIndex { $0.id == chosenId } ?? 0 }
-    /// The chosen writer, or nil while it is None.
-    var writer: WriterAgent? { chosenId == nil ? nil : chosen }
+    /// The chosen writer, or nil while it is None or not on this Mac.
+    var writer: WriterAgent? { chosen.id == nil ? nil : chosen }
 
     /// Chooses the entry at `index`. Returns whether the choice changed.
     @discardableResult
