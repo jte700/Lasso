@@ -5922,6 +5922,26 @@ do {
     split.feed(Data(bytes.prefix(4)))
     split.feed(Data(bytes.suffix(from: 4)))
     check(split.lines()[0] == "caf\u{E9}!", "a character whose bytes arrive in two reads is read whole")
+
+    let boxed = LoopTerminalScreen(columns: 12, rows: 6)
+    boxed.feed("\u{256D}\u{2500}\u{2500}\u{256E}\r\n\u{2502} >\u{2502}\r\n\u{2570}\u{2500}\u{2500}\u{256F}\u{1B}[2A\r\u{1B}[3C")
+    boxed.moveBelowContent()
+    boxed.feed("ended")
+    check(boxed.lines()[2] == "\u{2570}\u{2500}\u{2500}\u{256F}" && boxed.lines()[3] == "ended",
+          "the pane's own line goes below what the shell drew, never over its prompt box")
+
+    let full = LoopTerminalScreen(columns: 8, rows: 2)
+    full.feed("one\r\ntwo")
+    full.moveBelowContent()
+    full.feed("x")
+    check(full.lines() == ["two", "x"] && full.history.count == 1, "below a full screen, the rows scroll up to make room")
+
+    let again = LoopTerminalScreen(columns: 10, rows: 4)
+    again.feed("old\r\nshell\u{1B}[?25l\u{1B}[?2004h")
+    again.beginAfresh()
+    check(again.lines() == ["", "", "", ""] && again.history.map { $0.map(\.text).joined() } == ["old", "shell"]
+          && again.cursor.row == 0 && again.cursorShown && !again.bracketedPaste,
+          "a new shell starts on a clean screen, the last one's rows kept above it and its modes cleared")
 }
 
 // MARK: Recent Changes as an audit log

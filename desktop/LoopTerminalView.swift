@@ -57,6 +57,8 @@ final class LoopTerminalNSView: NSView {
     /// A selection, from one cell to another, counted in all rows (history, then screen).
     private var selection: (start: (row: Int, column: Int), end: (row: Int, column: Int))?
     private var redraw: DispatchWorkItem?
+    /// A size waiting to settle before the shell is told of it.
+    private var pendingSize: DispatchWorkItem?
 
     static let ground = NSColor(srgbRed: 0x0B / 255, green: 0x0B / 255, blue: 0x0A / 255, alpha: 1)
     static let ink = NSColor(srgbRed: 0xF1 / 255, green: 0xEA / 255, blue: 0xCB / 255, alpha: 1)
@@ -89,9 +91,22 @@ final class LoopTerminalNSView: NSView {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        let size = grid
-        if session.running { session.resize(columns: size.columns, rows: size.rows) }
         needsDisplay = true
+        settleSize()
+    }
+
+    /// The pane's size reaches the screen and the shell only once it has
+    /// settled: a pane being laid out or sliding in passes through sizes the
+    /// shell should never see, since narrowing the screen re-wraps every row on it.
+    private func settleSize() {
+        pendingSize?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.window != nil, self.bounds.width > 40, self.bounds.height > 40 else { return }
+            let size = self.grid
+            self.session.resize(columns: size.columns, rows: size.rows)
+        }
+        pendingSize = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
     }
 
     override func viewDidMoveToWindow() {
@@ -100,7 +115,7 @@ final class LoopTerminalNSView: NSView {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.bounds.width > 40 else { return }
             let size = self.grid
-            self.session.start(columns: size.columns, rows: size.rows)
+            self.session.startIfNew(columns: size.columns, rows: size.rows)
             self.window?.makeFirstResponder(self)
         }
     }
@@ -226,8 +241,8 @@ final class LoopTerminalNSView: NSView {
             return
         }
         if !session.running {
-            // After the shell ends, Return starts it again.
-            if event.keyCode == 36 { let size = grid; session.start(columns: size.columns, rows: size.rows) }
+            // After the shell ends, Return starts a new one on a clean screen.
+            if event.keyCode == 36 { let size = grid; session.restart(columns: size.columns, rows: size.rows) }
             return
         }
         lookBack = 0

@@ -359,6 +359,36 @@ final class LoopTerminalScreen {
     /// Every row, history first, then the screen.
     var allRows: [[LoopTerminalCell]] { history + screen }
 
+    /// The last row of the screen with anything drawn in it, or -1 when it is empty.
+    private var lastUsedRow: Int {
+        screen.lastIndex { row in row.contains { ($0.text != " " && !$0.text.isEmpty) || $0.style.background != nil } } ?? -1
+    }
+
+    /// A new shell starts on a clean screen: what the last one left goes up
+    /// into the rows above, and the modes it set are cleared.
+    func beginAfresh() {
+        history.append(contentsOf: screen.prefix(lastUsedRow + 1))
+        if history.count > Self.historyLimit { history.removeFirst(history.count - Self.historyLimit) }
+        reset()
+        saved = (0, 0)
+        bracketedPaste = false
+        holding = false
+    }
+
+    /// Puts the caret at the start of the row below everything drawn, so a
+    /// line of the pane's own never lands inside what the shell left, such as its prompt box.
+    func moveBelowContent() {
+        let below = lastUsedRow + 1
+        style = LoopTerminalStyle()
+        if below < rows {
+            pendingWrap = false
+            cursor = (below, 0)
+        } else {
+            cursor = (rows - 1, 0)
+            lineFeed()
+        }
+    }
+
     // MARK: Widths, as the CLI counts them
 
     /// CJK, Hangul, full-width forms and most emoji take two columns.

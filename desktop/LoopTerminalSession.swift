@@ -3,8 +3,11 @@
 // pseudo-terminal the pane's size, what it writes read into the pane's
 // screen (LoopTerminalScreen.swift), and what the person types written back.
 // A new size is set on the terminal and the shell told with SIGWINCH, as a
-// terminal app does; the shell redraws itself. It stops when The Loop's
-// window closes, and can be started again.
+// terminal app does; the shell redraws itself. It starts the first time the
+// pane shows and keeps running while Lasso does, the pane or the window
+// closed or not, so showing the pane again finds the same shell. It ends when
+// Lasso quits; once the person leaves it, Return starts a new one on a clean
+// screen, and nothing else does.
 
 import Darwin
 import Foundation
@@ -14,6 +17,8 @@ final class LoopTerminalSession {
     /// Called on the main thread each time the screen changes.
     var changed: () -> Void = {}
     private(set) var running = false
+    /// Whether a shell has been started at all, so showing the pane again never starts another.
+    private(set) var begun = false
     /// How the shell last ended, while it is not running.
     private(set) var ended: Int32?
 
@@ -35,9 +40,23 @@ final class LoopTerminalSession {
         return carried
     }
 
+    /// The pane is showing: the first time, the shell starts; after that nothing does (the pane's size follows once it settles).
+    func startIfNew(columns: Int, rows: Int) {
+        guard !begun else { return }
+        start(columns: columns, rows: rows)
+    }
+
+    /// The person asked for a new shell after the last one ended: it starts on a clean screen.
+    func restart(columns: Int, rows: Int) {
+        guard !running else { return }
+        screen.beginAfresh()
+        start(columns: columns, rows: rows)
+    }
+
     /// Starts the shell in a terminal of this size; nothing if it is already running.
     func start(columns: Int, rows: Int) {
         guard !running else { return }
+        begun = true
         screen.resize(columns: columns, rows: rows)
         guard let command = Self.command() else {
             say("The lasso command is not in this copy of Lasso.")
@@ -131,7 +150,7 @@ final class LoopTerminalSession {
         changed()
     }
 
-    /// Ends the shell, as closing a terminal window does.
+    /// Ends the shell, as closing a terminal window does; Lasso does when it quits.
     func stop() {
         guard running, let process else { return }
         kill(process.processIdentifier, SIGHUP)
@@ -151,7 +170,8 @@ final class LoopTerminalSession {
 
     /// A line of the pane's own, in grey, below what the shell wrote.
     private func say(_ words: String) {
-        screen.feed("\r\n\u{1B}[0m\u{1B}[2m\(words)\u{1B}[0m\r\n")
+        screen.moveBelowContent()
+        screen.feed("\u{1B}[0m\u{1B}[2m\(words)\u{1B}[0m\r\n")
         changed()
     }
 }

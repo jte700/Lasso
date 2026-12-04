@@ -639,6 +639,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         LassoTransientUI.shared.stop()
+        // The Loop's lasso shell outlives its window, not Lasso.
+        if loopLoaded { loop.store.terminal.stop() }
         workspaceTimer?.invalidate()
         assistPermissionTimer?.invalidate()
         stopProgressPolling()
