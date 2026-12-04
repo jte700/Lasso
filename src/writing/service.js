@@ -14,12 +14,18 @@
 //   { type: 'done', cited }                                       the answer is complete
 //   { type: 'error', message, code }                              it could not be written, or was stopped
 //
-// ChatGPT is the one writer so far (codex.js).
+// ChatGPT writes through Codex (codex.js), Claude through Claude Code
+// (claude.js) and GitHub Copilot through the Copilot CLI (copilot.js), each
+// signed in with the person's own account, so Lasso holds no key and pays for
+// nothing. A writer is offered only when its tool is on this computer.
 
 import path from 'node:path';
 import { HttpError } from '../history/errors.js';
 import { CitedText } from './cited-text.js';
+import { ClaudeWriter } from './claude.js';
 import { CodexAppServer, WriterError } from './codex.js';
+import { CopilotWriter } from './copilot.js';
+import { WriterToolEndpoint } from './tool-endpoint.js';
 import { WritingSources, WRITING_TOOLS } from './source-tools.js';
 
 export const LONGEST_PROMPT = 4000;
@@ -46,28 +52,37 @@ export class WritingService {
   constructor({ workspace, dependencies, config }) {
     this.workspace = workspace;
     this.dependencies = dependencies;
-    this.codex = new CodexAppServer({ codexPath: config.codexPath, model: config.writerModel, effort: config.writerEffort,
-      workingDirectory: path.join(config.dataDir, 'derived', 'writing') });
+    const workingDirectory = path.join(config.dataDir, 'derived', 'writing');
+    this.codex = new CodexAppServer({ codexPath: config.codexPath, model: config.writerModel, effort: config.writerEffort, workingDirectory });
+    // Lasso's lookups for writers that reach them over HTTP; the route is in http/writing-routes.js.
+    this.toolEndpoint = new WriterToolEndpoint();
+    this.claude = new ClaudeWriter({ claudePath: config.claudePath, model: config.claudeWriterModel, effort: config.writerEffort,
+      workingDirectory, endpoint: this.toolEndpoint, origin: () => `http://127.0.0.1:${config.port}` });
+    this.copilot = new CopilotWriter({ copilotPath: config.copilotPath, model: config.copilotWriterModel, workingDirectory,
+      endpoint: this.toolEndpoint, origin: () => `http://127.0.0.1:${config.port}` });
+    this.writers = [{ id: 'chatgpt', name: 'ChatGPT', engine: this.codex }, { id: 'claude', name: 'Claude', engine: this.claude },
+      { id: 'copilot', name: 'Copilot', engine: this.copilot }];
     this.writing = null;
   }
 
   /** The writers ⌥Tab offers, and whether each can be used on this computer. */
   agents() {
-    return [{ id: 'chatgpt', name: 'ChatGPT', available: this.codex.installed }];
+    return this.writers.map(({ id, name, engine }) => ({ id, name, available: engine.installed }));
   }
 
+  /** The writer known by `id`, with the engine it writes through. */
   requireAgent(id) {
-    const agent = this.agents().find((candidate) => candidate.id === id);
-    if (!agent) throw new HttpError(404, 'That writer is not one Lasso knows.');
-    return agent;
+    const writer = this.writers.find((candidate) => candidate.id === id);
+    if (!writer) throw new HttpError(404, 'That writer is not one Lasso knows.');
+    return writer;
   }
 
   /** Starts the writer and checks it is signed in, so the first prompt does not wait for either. */
   async prepare(agentId) {
-    this.requireAgent(agentId);
-    await this.codex.ready();
-    this.codex.restAfterUse();
-    return { ready: true, plan: this.codex.account?.planType ?? null };
+    const { engine } = this.requireAgent(agentId);
+    await engine.ready();
+    engine.restAfterUse();
+    return { ready: true, plan: engine.plan };
   }
 
   /**
@@ -76,7 +91,7 @@ export class WritingService {
    * `error` event.
    */
   async write({ agent, prompt, onlyProjectId = null }, emit, signal) {
-    this.requireAgent(agent);
+    const writer = this.requireAgent(agent);
     this.writing?.abort();
     const mine = new AbortController();
     this.writing = mine;
@@ -100,13 +115,13 @@ export class WritingService {
     };
     try {
       // A writer that is missing or signed out is said before anything is looked up.
-      await this.codex.ready();
+      await writer.engine.ready();
       // Lasso looks up the prompt's own words first, so the writer starts with what the files say.
       const first = sources.firstSearch(prompt);
       if (first) emit({ type: 'status', status: 'searching', detail: first.query });
       const request = first ? `${prompt}\n\n---\nLasso has already searched the user's files for ${first.text}\n\n`
         + 'Search again or open a file if this does not cover the request.' : prompt;
-      await this.codex.write({
+      await writer.engine.write({
         instructions: WRITER_INSTRUCTIONS, tools: WRITING_TOOLS, prompt: request, signal: mine.signal,
         onText: (delta) => deliver(answer.push(delta)),
         onTool: (name, input) => emit(name === 'lasso_open' ? { type: 'status', status: 'reading', detail: sources.source(input?.source)?.path ?? '' }
@@ -122,7 +137,7 @@ export class WritingService {
     } catch (error) {
       const known = error instanceof WriterError;
       emit({ type: 'error', code: known ? error.code : 'writer-failed',
-        message: known ? error.message : `ChatGPT could not write this: ${error.message}` });
+        message: known ? error.message : `${writer.name} could not write this: ${error.message}` });
     } finally {
       signal?.removeEventListener('abort', stopped);
       if (this.writing === mine) this.writing = null;
@@ -158,6 +173,6 @@ export class WritingService {
 
   close() {
     this.writing?.abort();
-    this.codex.close();
+    for (const { engine } of this.writers) engine.close();
   }
 }

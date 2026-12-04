@@ -8,7 +8,8 @@ import path from 'node:path';
 import { BoundedCache } from '../cache.js';
 import { HttpError } from '../history/errors.js';
 import { isWholeFile } from '../dependencies/file-reference.js';
-import { isCodeType } from '../history/file-types.js';
+import { keyLinesInFile } from '../sharing/key-lines.js';
+import { offeredShareScopes } from '../sharing/object-share.js';
 import { activityScore, addCounts, EMPTY_COUNTS, latestTime, normalizedActivity } from './activity.js';
 import { changeDetail } from './change-detail.js';
 import { recentHistory } from './history.js';
@@ -248,8 +249,8 @@ export class LoopService {
       name: path.posix.basename(file.path),
       kind: sourceKind(file.path, file.fileType),
       fileType: file.fileType,
-      // Code is sent as a copy of the file, never as a Lasso share link.
-      shareable: !isCodeType(file.fileType),
+      // Whether Lasso makes a share link for it at all.
+      shareable: offeredShareScopes(file.path).length > 0,
       size: file.size,
       contentHash: file.contentHash,
       modifiedAt: iso(file.mtimeMs),
@@ -365,18 +366,19 @@ export class LoopService {
     return { fileId: file.projectFileId, visits: row.visit_count, lastVisitedAt: iso(row.last_visited_at_ms) };
   }
 
-  /** The indexed object that stands for a whole file, which a share link pins. */
+  /**
+   * The indexed object that stands for a whole file, which a share link pins,
+   * and the lines of the file that look like a key, for the share card to warn of.
+   */
   shareTarget(input) {
     const { project, file } = this.currentFile(input);
-    if (isCodeType(file.fileType)) {
-      throw new HttpError(422, 'Lasso doesn’t make share links for code files. Use Send a Copy to send the file itself.');
-    }
     const objects = this.terminal.graph.namedObjects(project.id)
       .filter((object) => object.path === file.path && (!object.projectId || object.projectId === project.id));
     const chosen = objects.find(isWholeFile) ?? objects[0];
     if (!chosen) throw new HttpError(404, 'Lasso hasn’t indexed anything in this file, so it can’t make a share link for it.');
     return { projectId: project.id, objectId: chosen.id, versionId: chosen.versionId ?? null,
-      label: chosen.name ?? chosen.label ?? file.path, path: file.path };
+      label: chosen.name ?? chosen.label ?? file.path, path: file.path,
+      keyLines: keyLinesInFile(file.path, this.timeline.blobs.get(file.contentHash)) };
   }
 
   /**

@@ -180,7 +180,7 @@ function renderFullDocument(document, redactions, requireRedacted = false) {
     }).join('')}</div>`;
   }
   if (document?.kind === 'text' && document.blocks?.length) {
-    const lines = document.format === 'lines' ? ' document-lines' : '';
+    const lines = document.format === 'lines' ? ` document-lines${document.layout === 'code' ? ' document-code' : ''}` : '';
     return `<div class="full-document document-text${lines}">${document.blocks.map((block, index) => {
       const mask = findRedaction(redactions, 'BLOCK', { block: index });
       return `<div class="document-block">${maskedValue(block, mask)}</div>`;

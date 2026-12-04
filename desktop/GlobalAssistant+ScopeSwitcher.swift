@@ -45,6 +45,7 @@ extension GlobalAssistant {
         }
         let index = sourceScope.chosenIndex
         switcher.open(sourceScope.entries[index], index: index, isCurrent: true, writerIndex: writer.choice.chosenIndex)
+        refreshWriters()
         if let known { switcher.present(at: known) }
         // Read where the caret is now; the pill moves there if it has moved.
         AccessibilityWork.queue.async {

@@ -186,7 +186,8 @@ extension ShareComposerView {
         drawSymbol("lock.shield", in: NSRect(x: 18, y: centerY - 8, width: 16, height: 16), fraction: 0.8,
                    color: .secondaryLabelColor)
         let availability = localOnly ? "Only on this Mac. Email recipients need hosted sharing." : "Uploads to \(shareHost). \(detail)"
-        let message = notice ?? availability
+        let warning = notice == nil ? keyWarning : nil
+        let message = notice ?? warning ?? availability
         let font = NSFont.systemFont(ofSize: 11)
         let textWidth = max(0, cancelButtonRect.minX - 56)
         let paragraph = NSMutableParagraphStyle()
@@ -198,7 +199,7 @@ extension ShareComposerView {
         let noteHeight: CGFloat = 14
         let top = centerY - (height + 2 + noteHeight) / 2
         drawText(message, in: NSRect(x: 42, y: top, width: textWidth, height: height),
-                 font: font, color: notice == nil ? .secondaryLabelColor : .systemRed, wrap: true)
+                 font: font, color: notice != nil ? .systemRed : warning != nil ? .systemOrange : .secondaryLabelColor, wrap: true)
         drawText(Self.linkLifetimeNote, in: NSRect(x: 42, y: top + height + 2, width: textWidth, height: noteHeight),
                  font: .systemFont(ofSize: 10.5), color: .secondaryLabelColor)
 
@@ -207,6 +208,26 @@ extension ShareComposerView {
         let title = copyState == .copied ? "Link copied" : isCopying ? "Copying…" : actionTitle
         drawButton(title, in: actionButtonRect, prominent: true, enabled: enabled,
                    confirmed: copyState == .copied, showsShortcut: !isCopying)
+    }
+
+    /// Which lines look like a key, password or token, in place of where the share goes, until they are covered.
+    var keyWarning: String? {
+        guard let document = fullDocument, !document.keyLines.isEmpty else { return nil }
+        let lines = document.keyLines
+        switch scope {
+        case .redacted:
+            // Only code's sections are its lines one for one; elsewhere the person checks.
+            guard document.codeLayout else {
+                return ShareKeyWarning.text(lines).map { $0 + (lines.count == 1 ? " Check it is covered." : " Check they are covered.") }
+            }
+            let covered = Set(masks.values.compactMap { $0.kind == "BLOCK" ? $0.block : nil })
+            let left = ShareKeyWarning.uncovered(lines, coveredSections: covered)
+            return ShareKeyWarning.text(left).map { $0 + (left.count == 1 ? " Click it to cover it." : " Click them to cover them.") }
+        // A cited part is only the lines the writing names.
+        case .indexed: return nil
+        case .document, .marked:
+            return ShareKeyWarning.text(lines).map { $0 + " Choose Redacted to cover \(lines.count == 1 ? "it" : "them")." }
+        }
     }
 
     /// The raised segment of a segmented control: white in light, a lifted grey in dark.

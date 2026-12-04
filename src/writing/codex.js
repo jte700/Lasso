@@ -38,7 +38,7 @@ export class WriterError extends Error {
   }
 }
 
-const runnable = (file) => {
+export const runnable = (file) => {
   try { fs.accessSync(file, fs.constants.X_OK); return fs.statSync(file).isFile(); } catch { return false; }
 };
 
@@ -90,6 +90,11 @@ export class CodexAppServer {
   /** Whether a Codex to run was found; nothing is started. */
   get installed() {
     return this.located() !== null;
+  }
+
+  /** The ChatGPT plan the account is on, once signed in. */
+  get plan() {
+    return this.account?.planType ?? null;
   }
 
   /** The running app server, started and signed in to if it is not yet. */

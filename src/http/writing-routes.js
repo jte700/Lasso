@@ -1,14 +1,21 @@
 // AI writers: which there are, starting one ahead of its first prompt, and
 // a prompt answered as a stream of events, one JSON object a line, so the
 // apps write the words as they arrive. Closing the connection stops the writer.
+// Writers that take their tools over HTTP reach Lasso's lookups here too,
+// at an address lent to one run (writing/tool-endpoint.js).
 
 import { HttpError } from '../history/errors.js';
 import { LONGEST_PROMPT } from '../writing/service.js';
 import { WriterError } from '../writing/codex.js';
+import { TOOL_PATH } from '../writing/tool-endpoint.js';
 import { match, readJson, sendJson } from './responses.js';
 
 /** Answers the request when it is one of these routes; whether it did. */
 export async function writingRoutes({ request, response, pathname, writing }) {
+  if (pathname.startsWith(TOOL_PATH)) {
+    await writerTools({ request, response, token: pathname.slice(TOOL_PATH.length), endpoint: writing.toolEndpoint });
+    return true;
+  }
   if (request.method === 'GET' && pathname === '/api/writing/agents') {
     sendJson(response, 200, { agents: writing.agents() });
     return true;
@@ -39,4 +46,18 @@ export async function writingRoutes({ request, response, pathname, writing }) {
   finished = true;
   response.end();
   return true;
+}
+
+/** One MCP message from a writer to the tools lent to its run. */
+async function writerTools({ request, response, token, endpoint }) {
+  if (!endpoint.isOpen(token)) throw new HttpError(404, 'No writer is using this address.');
+  if (request.method === 'DELETE') { response.writeHead(204).end(); return; }
+  if (request.method !== 'POST') {
+    // Nothing is ever streamed to a writer unasked.
+    response.writeHead(405, { allow: 'POST, DELETE' }).end();
+    return;
+  }
+  const reply = await endpoint.answer(token, await readJson(request));
+  if (reply) sendJson(response, 200, reply);
+  else response.writeHead(202).end();
 }

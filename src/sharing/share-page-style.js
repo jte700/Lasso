@@ -78,6 +78,7 @@ export const RECIPIENT_STYLE = `
   .shared-recipient .full-document.document-text{gap:0;padding:20px 26px}
   .shared-recipient .full-document .document-block{padding:8px 0;border:0;background:transparent;font-size:14px;line-height:1.65}
   .shared-recipient .full-document.document-lines .document-block{padding:1px 0;font-size:12px;line-height:1.5}
+  .shared-recipient .full-document.document-code .document-block{padding:0;min-height:1.5em;white-space:pre-wrap;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
   .shared-recipient .full-document.markdown-document{padding:24px 28px;font-size:14px;line-height:1.65}
   .shared-recipient .drawing-document{padding:0}
   .shared-recipient .drawing-document .model-plan{border:0;border-radius:0}

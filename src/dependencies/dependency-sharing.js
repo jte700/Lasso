@@ -10,7 +10,6 @@ import { originalFindingSentence } from './completion.js';
 import { shareExpiry } from '../sharing/expiry.js';
 import { drawingContext } from './drawing-objects.js';
 import { spreadsheetLayout, tabularLayout } from './tabular.js';
-import { isCodePath } from '../history/file-types.js';
 import { id, now } from './basics.js';
 import { semanticDependencySource } from './row-field-match.js';
 
@@ -61,9 +60,6 @@ export const dependencySharingMethods = {
       return this.dependencyShareSettings(dependencyId);
     }
     if (!['CONTEXT', 'FULL'].includes(scope)) throw new HttpError(400, 'Share scope must be private, cited context, or full source.');
-    if (isCodePath(semanticDependencySource(this.getDependency(dependencyId)).path)) {
-      throw new HttpError(422, 'Lasso doesn’t make share links for code files. Send a copy of the file instead.');
-    }
     const timestamp = now();
     const token = crypto.randomBytes(24).toString('base64url');
     const parsedRadius = Number(input.contextRadius);

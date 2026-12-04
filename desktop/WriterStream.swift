@@ -67,6 +67,18 @@ final class WriterStream: NSObject, URLSessionDataDelegate {
         }.resume()
     }
 
+    /// The ids of the writers whose tools the server found on this Mac; nil, on the main thread, when it could not say.
+    static func installed(serverURL: URL, completion: @escaping (Set<String>?) -> Void) {
+        var request = URLRequest(url: serverURL.appendingPathComponent("api/writing/agents"))
+        request.timeoutInterval = 5
+        URLSession.shared.dataTask(with: request) { data, response, _ in
+            let answer = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+            let agents = (response as? HTTPURLResponse)?.statusCode == 200 ? answer?["agents"] as? [[String: Any]] : nil
+            let installed = agents.map { Set($0.filter { $0["available"] as? Bool == true }.compactMap { $0["id"] as? String }) }
+            DispatchQueue.main.async { completion(installed) }
+        }.resume()
+    }
+
     static func event(_ line: Data) -> Event? {
         guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               let type = object["type"] as? String else { return nil }

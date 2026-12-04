@@ -80,6 +80,12 @@ export function createConfig(overrides = {}) {
     codexPath: overrides.codexPath ?? null,
     writerModel: overrides.writerModel ?? process.env.LASSO_WRITER_MODEL ?? null,
     writerEffort: overrides.writerEffort ?? process.env.LASSO_WRITER_EFFORT ?? 'low',
+    // Claude Code, which Claude writes through, found on its own when unset, and the model it is asked for.
+    claudePath: overrides.claudePath ?? null,
+    claudeWriterModel: overrides.claudeWriterModel ?? process.env.LASSO_CLAUDE_WRITER_MODEL ?? 'sonnet',
+    // GitHub's Copilot CLI, which Copilot writes through, and the model it is asked for (none: Copilot picks from the person's plan).
+    copilotPath: overrides.copilotPath ?? null,
+    copilotWriterModel: overrides.copilotWriterModel ?? process.env.LASSO_COPILOT_WRITER_MODEL ?? null,
     // Raw copies of compressed blobs, for readers that are handed a path.
     rawBlobCacheDir: overrides.rawBlobCacheDir ?? path.join(dataDir, 'derived', 'raw-blobs'),
     // Compressing (zstd) text versions that no folder holds any longer, in

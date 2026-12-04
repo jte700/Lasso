@@ -52,6 +52,9 @@ struct LassoSymbol: View {
         } else if let provider = ConnectorLogo.provider(inSymbol: name) {
             // A cloud drive's logo keeps its own colours, whatever the tint around it.
             ConnectorLogoView(provider: provider, size: size * Self.mascotScale)
+        } else if let writer = WriterLogo.writer(inSymbol: name) {
+            // An AI writer's own logo, from its app.
+            WriterLogoView(writer: writer, size: size * Self.mascotScale, weight: weight)
         } else {
             Image(systemName: name).font(.system(size: size, weight: weight))
         }

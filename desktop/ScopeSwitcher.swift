@@ -277,6 +277,12 @@ final class ScopeSwitcherController {
         watchForClicksElsewhere()
     }
 
+    /// The writer the second row will show, after the writers offered changed under it.
+    func resetWriter(index: Int) {
+        guard isOpen, row == .folders else { return }
+        shownWriterIndex = index
+    }
+
     /// Rolls the row shown to `entry`, from below when going forward.
     func roll(to entry: SourceScopeEntry, index: Int, forward: Bool, isCurrent: Bool) {
         guard isOpen else { return }

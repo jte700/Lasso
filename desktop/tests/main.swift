@@ -6812,6 +6812,17 @@ do {
     check(choice.choose(at: 1) && choice.writer == .chatGPT && !choice.choose(at: 1), "Return on ChatGPT chooses it, once")
     check(WriterChoice(chosenId: "chatgpt").writer == .chatGPT, "the choice is kept between launches")
     check(WriterChoice(chosenId: "someone-else").writer == nil, "a writer no longer offered reads as None")
+    check(choice.entries == [.none, .chatGPT, .claude, .copilot], "until the server has said, every writer Lasso knows is offered")
+    var onlyClaude = WriterChoice(chosenId: "chatgpt")
+    check(onlyClaude.offer(installed: ["claude"]) && onlyClaude.entries == [.none, .claude] && !onlyClaude.offer(installed: ["claude"]),
+          "only the writers this Mac has are offered")
+    check(onlyClaude.writer == nil && onlyClaude.chosenIndex == 0, "a chosen writer this Mac lacks reads as None")
+    check(onlyClaude.offer(installed: ["chatgpt", "claude"]) && onlyClaude.writer == .chatGPT, "and is chosen again once it is here")
+    check(WriterAgent.claude.symbol == "ai:claude" && WriterLogo.writer(inSymbol: WriterAgent.chatGPT.symbol) == "chatgpt",
+          "each writer is drawn with its own logo")
+    let copilotMark = CopilotMark().path(in: CGRect(x: 0, y: 0, width: 48, height: 48)).boundingRect
+    check(copilotMark.minX >= 0 && copilotMark.maxX <= 48.5 && copilotMark.width > 40 && copilotMark.height > 30,
+          "Copilot's logo fills the square it is drawn in")
     check(WriterAgent.chatGPT.scopeEntry.title == "ChatGPT" && WriterAgent.chatGPT.scopeEntry.projectId == nil,
           "the switcher draws a writer as it draws a folder")
 
