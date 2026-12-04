@@ -25,6 +25,8 @@ function writeCells(file, bytes, edits) {
 }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
+/** How pressing a review asked for by name can be. */
+const PRIORITIES = ['low', 'medium', 'high'];
 /** A name from an address, as the Invite People component makes one: "dana.kim@studio.co" is Dana Kim. */
 export function nameFromEmail(email) {
   return email.split('@')[0].split(/[._-]+/).filter(Boolean).map((part) => part[0].toUpperCase() + part.slice(1)).join(' ');
@@ -44,14 +46,14 @@ export class ReviewService {
     this.reviews = new FolderReview({ db: this.db, timeline, records: this.records });
   }
 
-  /** The switched-on folders, each with how much is waiting in its review. */
+  /** The switched-on folders, each with how much is waiting in its review and which files (the first that a review lists). */
   folders(viewerId) {
     return this.db.prepare(`SELECT id FROM projects WHERE workspace_active = 1 AND current_snapshot_id IS NOT NULL ORDER BY name COLLATE NOCASE`)
       .all().map(({ id }) => {
         const summary = this.reviews.summary(id, viewerId);
         return { directoryId: id, name: summary.name, state: summary.state, files: summary.files.length + summary.moreFiles,
           openThreads: summary.files.reduce((sum, file) => sum + file.openThreads, 0), pendingComments: summary.pendingComments,
-          people: summary.people, at: summary.current.at };
+          people: summary.people, at: summary.current.at, paths: summary.files.map((file) => file.path) };
       });
   }
 
@@ -210,8 +212,9 @@ export class ReviewService {
   // MARK: Reviews asked for by name
 
   /** Asks for a review of files by name: a title, a note, and reviewers, who are recorded only. */
-  request(projectId, { title = '', note = '', paths = [], reviewers = [] } = {}, actorInput) {
+  request(projectId, { title = '', note = '', priority = 'medium', paths = [], reviewers = [] } = {}, actorInput) {
     const project = this.timeline.getProject(projectId);
+    if (!PRIORITIES.includes(priority)) throw new HttpError(400, 'Priority is low, medium or high.');
     const files = [...new Set(Array.isArray(paths) ? paths.filter((item) => typeof item === 'string' && item) : [])];
     if (!files.length) throw new HttpError(400, 'Choose a file to review.');
     for (const filePath of files) {
@@ -226,15 +229,15 @@ export class ReviewService {
     }
     const actor = this.records.actor(actorInput);
     const requestId = this.records.createRequest(projectId, { title: String(title ?? '').trim().slice(0, 200),
-      note: String(note ?? '').trim().slice(0, 4000), paths: files, reviewers: people }, actor);
+      note: String(note ?? '').trim().slice(0, 4000), priority, paths: files, reviewers: people }, actor);
     return { review: this.requestSummary(requestId, actor.id) };
   }
 
-  /** The reviews asked for in switched-on folders, each with how much is in it. */
+  /** The reviews asked for in switched-on folders, each with how much is in it, which files, how pressing it is and who asked. */
   requests() {
     return this.records.requests().map((request) => ({ id: request.id, directoryId: request.projectId, number: request.number,
       title: request.title, state: request.approved ? 'approved' : 'open', files: request.paths.length, reviewers: request.reviewers,
-      at: request.at }));
+      at: request.at, paths: [...request.paths], priority: request.priority, requestedBy: request.requestedBy }));
   }
 
   requestSummary(requestId, viewerId) {

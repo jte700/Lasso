@@ -91,6 +91,7 @@ export function openDatabase(config) {
     // Adds columns, which cannot be added twice; its tables come in the same transaction.
     36: () => columnsOf('ai_marks').has('recorded_by_name'),
     37: () => columnsOf('ai_spans').has('unseen_json'),
+    38: () => columnsOf('review_requests').has('priority'),
   };
 
   // Two branches shipped different migration 018s. A store from the Windows

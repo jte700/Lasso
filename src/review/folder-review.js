@@ -200,7 +200,7 @@ export class FolderReview {
       .filter((comment) => comment.pending && comment.author.id === viewerId).length;
     return {
       directoryId: projectId, name: project.name,
-      requestId: request.id, number: request.number, title: request.title, note: request.note, reviewers: request.reviewers,
+      requestId: request.id, number: request.number, title: request.title, note: request.note, priority: request.priority, reviewers: request.reviewers,
       requestedBy: request.requestedBy, requestedAt: request.at,
       state: request.approved ? 'approved' : 'open',
       base: { version: range.base.version, at: range.base.at, approvedBy: range.base.approval?.by ?? null },
