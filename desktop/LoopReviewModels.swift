@@ -36,6 +36,10 @@ struct LoopReviewFolder: Decodable, Identifiable, Equatable {
     let openThreads: Int
     let pendingComments: Int
     let people: [LoopReviewActor]
+    /// The files edited since the folder was last approved, the first that its review lists.
+    var paths: [String]? = nil
+    /// When the folder last changed.
+    var at: Date? = nil
     var id: String { directoryId }
 }
 
@@ -142,6 +146,25 @@ struct LoopReviewRequest: Decodable, Identifiable, Equatable {
     let state: String
     let files: Int
     let reviewers: [LoopReviewer]
+    /// Its files, in the order they were chosen.
+    var paths: [String]? = nil
+    /// When it was asked for.
+    var at: Date? = nil
+    /// low, medium or high.
+    var priority: String? = nil
+    /// Who asked for it.
+    var requestedBy: LoopReviewActor? = nil
+}
+
+/// How pressing a review asked for by name is, chosen when it is asked for.
+enum LoopReviewPriority: String, CaseIterable, Identifiable {
+    case low, medium, high
+
+    var id: String { rawValue }
+    var title: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+
+    /// A review asked for before priorities were kept is medium, as the server stores it.
+    init(_ saved: String?) { self = Self(rawValue: saved ?? "") ?? .medium }
 }
 
 struct LoopReviewComment: Decodable, Equatable, Identifiable {

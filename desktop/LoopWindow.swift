@@ -85,6 +85,8 @@ final class LoopWindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         store.stopRefreshing()
+        // The shell ends with the window, as a terminal window's does.
+        store.terminal.stop()
         onClose?()
     }
 }

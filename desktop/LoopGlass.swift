@@ -1,7 +1,6 @@
-// Where The Loop uses the system's materials. The whole window is the
-// system's translucent sidebar material, with the desktop showing through, and
-// the sidebar sits straight on it as part of the window; the page is a solid
-// rounded panel set into it. On macOS 26 the controls in column headers are
+// Where The Loop uses the system's materials. The sidebar is a column of
+// Liquid Glass with the desktop showing through (LoopSidebarGlass in
+// LoopSidebarWorkspaces.swift); the page sits flush beside it on near black. On macOS 26 the controls in column headers are
 // Liquid Glass; earlier systems get the bordered controls they always had.
 
 import Cocoa
@@ -20,9 +19,9 @@ enum LoopGlass {
     static let panelInset: CGFloat = 8
     static let panelRadius: CGFloat = 14
 
-    /// A clear window lets the material show the desktop behind it; on macOS
-    /// 26 an empty unified toolbar moves the window's buttons in from the
-    /// corner, level with the page's title.
+    /// A clear window lets the sidebar's glass show the desktop; on macOS 26
+    /// an empty unified toolbar moves the window's buttons in from the corner,
+    /// level with the page's title, as Up's sit.
     static func prepare(_ window: NSWindow) {
         window.isOpaque = false
         window.backgroundColor = .clear
@@ -35,12 +34,11 @@ enum LoopGlass {
     }
 }
 
-/// The window's ground wherever the page's panel is not: the system's
-/// sidebar material, the desktop blurred and tinted through it, so the
-/// sidebar reads as part of the window.
+/// The window's ground under everything: clear, so the sidebar's glass shows
+/// the desktop; the page draws its own near black.
 struct LoopWindowBackdrop: View {
     var body: some View {
-        LoopVisualEffect(material: .sidebar)
+        Color.clear
     }
 }
 

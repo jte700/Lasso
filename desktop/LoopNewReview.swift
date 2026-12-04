@@ -1,6 +1,6 @@
 // A new review, put together over the Review Changes page in two steps on
 // one card: Add Reviewers (LoopInvitePeople), then the request itself, its
-// title, folder, files and a note, as a pull request is written. The card
+// title, priority (LoopPriority.swift), folder, files and a note, as a pull request is written. The card
 // grows from one step to the next on the component's soft spring. Create
 // Review asks for it and opens it as the review card. Reviewers are recorded
 // only; nothing is sent to them.
@@ -18,6 +18,7 @@ struct LoopNewReviewOverlay: View {
     @State private var people: [LoopInvitee] = []
     @State private var title = ""
     @State private var note = ""
+    @State private var priority = LoopReviewPriority.medium
     @State private var folder: String?
     @State private var chosen: [String] = []
     @State private var search = ""
@@ -102,6 +103,12 @@ struct LoopNewReviewOverlay: View {
             }
             reviewersLine
             field("Title", text: $title, prompt: "What should be looked at, e.g. Check the Q3 figures")
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Priority").font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink3)
+                LoopPriorityPicker(priority: $priority)
+            }
+            // Its menu drops over the fields below.
+            .zIndex(1)
             if folders.count > 1 { folderPicker }
             filePicker
             field("Note", text: $note, prompt: "Anything reviewers should know (optional)", lines: 2...5)
@@ -232,7 +239,7 @@ struct LoopNewReviewOverlay: View {
     private func create() {
         guard let folder, !chosen.isEmpty, !creating else { return }
         creating = true
-        model.createRequest(folder: folder, title: title, note: note, paths: chosen, reviewers: people) { _ in
+        model.createRequest(folder: folder, title: title, note: note, priority: priority, paths: chosen, reviewers: people) { _ in
             creating = false
         }
     }
