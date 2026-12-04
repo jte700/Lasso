@@ -45,6 +45,7 @@ struct LoopActivityPage: View {
                                             pull: pull, read: store.loadError == nil ? store.overview.generatedAt : nil,
                                             relaid: { laidOut = Date() }, layouts: kind != .changes) {
                                 if kind == .links { linkTabs }
+                                if kind == .changes, store.changesBy != nil { editorChip }
                             }
                             .padding(.top, -8)
                             LoopPullList(pull: pull) {
@@ -81,6 +82,9 @@ struct LoopActivityPage: View {
                     }
                     .overlay(alignment: .top) { newChangesPill(proxy) }
                     .animation(LoopLook.spring, value: waitingChanges.count)
+                    // A change chosen from a directory's preview in the sidebar opens in place.
+                    .onAppear { focusChange(proxy) }
+                    .onChange(of: store.changeFocus) { _ in focusChange(proxy) }
                 }
                 LoopFileDrawer(store: store, actions: actions, width: geometry.size.width)
             }
@@ -166,9 +170,44 @@ struct LoopActivityPage: View {
         return folder.isEmpty ? "Top of the directory" : folder
     }
 
-    /// The changes the search keeps, newest first.
+    /// The changes the search keeps, and the editor chosen in the sidebar, newest first.
     private var changeEntries: [LoopHistoryEntry] {
-        store.overview.history.filter { matches($0.path ?? store.directoryName($0.directoryId)) }
+        let editor = store.changesBy
+        return store.overview.history.filter { entry in
+            matches(entry.path ?? store.directoryName(entry.directoryId))
+                && (editor == nil || LoopSidebarActivity.editorID(entry) == editor)
+        }
+    }
+
+    /// Whose changes the log lists, from the sidebar's Editors, with a button to list everyone's again.
+    private var editorChip: some View {
+        let editor = store.activity.editor(store.changesBy)
+        return Button { withAnimation(LoopLook.spring) { store.changesBy = nil } } label: {
+            HStack(spacing: 7) {
+                if let editor { LoopFaceView(face: LoopFace(editor), size: 16) }
+                Text("By \(editor?.name ?? "one editor")").font(LoopLook.font(13, .medium)).foregroundStyle(LoopLook.ink)
+                LoopLucideIcon(icon: .x, size: 12, color: LoopLook.ink3)
+            }
+            .padding(.leading, 8)
+            .padding(.trailing, 10)
+            .frame(height: 30)
+            .background(Capsule().fill(LoopLook.raise))
+            .overlay(Capsule().strokeBorder(LoopLook.line, lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("List everyone\u{2019}s changes")
+    }
+
+    /// Opens the change the sidebar asked for: listed, chosen, opened and scrolled to.
+    private func focusChange(_ proxy: ScrollViewProxy) {
+        guard kind == .changes, let id = store.changeFocus else { return }
+        store.changeFocus = nil
+        guard store.overview.history.contains(where: { $0.id == id }) else { return }
+        feed.takeIn(store.overview.history)
+        chosen = id
+        withAnimation(LoopLook.spring) { expanded = id }
+        DispatchQueue.main.async { withAnimation(LoopLook.spring) { proxy.scrollTo(id, anchor: .top) } }
     }
 
     /// The ones the log lists; the rest wait behind the pill until taken in.
@@ -198,7 +237,8 @@ struct LoopActivityPage: View {
     /// The log draws its own rows; the list is only asked for its words when there are none.
     private var changes: Content {
         let count = shownChanges.count
-        return Content(items: [], caption: "\(count == 1 ? "1 change" : "\(count.formatted()) changes") \u{00B7} last two weeks",
+        let by = store.activity.editor(store.changesBy).map { " by \($0.name)" } ?? ""
+        return Content(items: [], caption: "\(LoopSidebarActivity.changes(count))\(by) \u{00B7} last two weeks",
                        columns: LoopListColumns(status: "Change", detail: "What changed", when: "When"),
                        empty: ("clock", store.searchText.isEmpty ? "No Changes" : "No Matches",
                                "Edits, new files and removals from the last two weeks appear here."),

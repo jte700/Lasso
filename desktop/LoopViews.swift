@@ -180,9 +180,15 @@ struct LoopRootView: View {
     @ObservedObject var store: LoopStore
     let actions: LoopActions
     @FocusState private var searchFocused: Bool
-    @AppStorage("LoopSidebarWidth") private var sidebarWidth = 260.0
+    @AppStorage("LoopSidebarWidth") private var sidebarWidth = 264.0
+    /// Whether the lasso terminal shows beside the page, and how wide.
+    @AppStorage("LoopTerminalOpen") private var terminalOpen = false
+    @AppStorage("LoopTerminalWidth") private var terminalWidth = 520.0
     private static let shortcuts: [LoopStore.Section] = [.sources, .changes, .reviews, .links, .review, .network]
-    private static let sidebarWidths = 200.0...380.0
+    /// The sidebar's usual width, between Up's and Orca's.
+    private static let sidebarWidth = 264.0
+    /// Narrower than this, the sidebar's chips and names crowd each other out.
+    private static let sidebarWidths = 240.0...420.0
 
     var body: some View {
         let opening = store.isOpening
@@ -197,6 +203,13 @@ struct LoopRootView: View {
                 .animation(.easeOut(duration: 0.7), value: opening)
                 .allowsHitTesting(!opening)
                 .accessibilityHidden(opening)
+            // A review's card, out from the sidebar's edge beside the button the pointer rests on.
+            if !store.sidebarHidden && !opening {
+                LoopReviewPeekLayer(store: store, peek: store.peek, edge: shownSidebarWidth) { mark in
+                    store.section = .reviews
+                    if let request = mark.requestId { store.reviews.choose(request: request) } else { store.reviews.choose(folder: mark.directoryId) }
+                }
+            }
             // A source's share dialog, over the whole window.
             if let source = store.sharing {
                 LoopShareFlow(store: store, source: source)
@@ -209,9 +222,13 @@ struct LoopRootView: View {
         }
         // Everything runs up under the window's buttons, the opening card's dim included.
         .ignoresSafeArea()
+        // Where the sidebar's review buttons say they sit, for their card to come out beside them.
+        .coordinateSpace(name: LoopReviewPeek.space)
         .loopDark()
         .frame(minWidth: 860, minHeight: 520)
         .background { shortcuts }
+        // A width kept from before the sidebar's least grew is set back to the usual, so dragging starts from it.
+        .onAppear { if sidebarWidth < Self.sidebarWidths.lowerBound { sidebarWidth = Self.sidebarWidth } }
         .alert("Something Didn\u{2019}t Work", isPresented: Binding(get: { store.actionError != nil },
                                                                  set: { if !$0 { store.actionError = nil } })) {
             Button("OK", role: .cancel) {}
@@ -220,46 +237,51 @@ struct LoopRootView: View {
         }
     }
 
-    /// The window as one surface: its material runs through the sidebar and
-    /// the top row, and the page is a solid rounded panel set into it.
+    /// The window as Up's and Orca's: the sidebar a column of Liquid Glass from
+    /// top to bottom with the desktop showing through, and the page flush
+    /// beside it on near black, its title row starting with the sidebar button.
     private var library: some View {
-        let panel = RoundedRectangle(cornerRadius: LoopGlass.panelRadius, style: .continuous)
-        return ZStack(alignment: .topLeading) {
-            HStack(spacing: 0) {
-                if !store.sidebarHidden {
-                    LoopSidebar(store: store, actions: actions, search: $searchFocused)
-                        .frame(width: sidebarWidth)
-                        .transition(.move(edge: .leading))
-                    LoopColumnDivider(width: $sidebarWidth, range: Self.sidebarWidths, showsLine: false)
-                }
-                VStack(spacing: 0) {
-                    // Above the page: a page's scroll view reaches up under this row
-                    // (it extends into the window's title bar area), and would
-                    // otherwise take the bell's clicks.
-                    LoopTitleRow(store: store, leading: store.sidebarHidden ? Self.windowButtons : 0)
-                        .zIndex(1)
-                    page
-                        .background(LoopTheme.surface)
-                        .clipShape(panel)
-                        .overlay(panel.strokeBorder(Color.white.opacity(0.06), lineWidth: 1))
-                        .padding(.leading, store.sidebarHidden ? LoopGlass.panelInset : 0)
-                        .padding([.trailing, .bottom], LoopGlass.panelInset)
-                }
+        HStack(spacing: 0) {
+            if !store.sidebarHidden {
+                LoopSidebar(store: store, reviews: store.reviews, actions: actions, search: $searchFocused)
+                    .frame(width: shownSidebarWidth)
+                    .transition(.move(edge: .leading))
+                LoopColumnDivider(width: $sidebarWidth, range: Self.sidebarWidths, showsLine: false)
             }
-            // Beside the window's own buttons, the one that hides and shows the sidebar.
-            Button(action: toggleSidebar) {
-                LoopLucideIcon(icon: .panelLeft, color: LoopTreeStyle.restInk)
+            VStack(spacing: 0) {
+                // Above the page: a page's scroll view reaches up under this row
+                // (it extends into the window's title bar area), and would
+                // otherwise take the bell's clicks.
+                LoopTitleRow(store: store, leading: store.sidebarHidden ? Self.windowButtons : 0,
+                             sidebarHidden: store.sidebarHidden, toggleSidebar: toggleSidebar,
+                             terminalOpen: terminalOpen, toggleTerminal: toggleTerminal)
+                    .zIndex(1)
+                page
             }
-            .buttonStyle(LoopSidebarIconStyle())
-            .help(store.sidebarHidden ? "Show Sidebar (\u{2303}\u{2318}S)" : "Hide Sidebar (\u{2303}\u{2318}S)")
-            .accessibilityLabel(store.sidebarHidden ? "Show Sidebar" : "Hide Sidebar")
-            .padding(.leading, LoopGlass.isAvailable ? 84 : 74)
-            .frame(height: LoopTheme.titlebarHeight)
+            .background(LoopTheme.surface)
+            // The lasso shell beside the page, its width the person's to drag.
+            if terminalOpen {
+                LoopColumnDivider(width: $terminalWidth, range: Self.terminalWidths, leftward: true)
+                LoopTerminalPane(session: store.terminal, close: toggleTerminal)
+                    .frame(width: min(max(terminalWidth, Self.terminalWidths.lowerBound), Self.terminalWidths.upperBound))
+                    .transition(.move(edge: .trailing))
+            }
         }
     }
 
+    private static let terminalWidths = 340.0...960.0
+
+    private func toggleTerminal() {
+        withAnimation(.easeInOut(duration: 0.2)) { terminalOpen.toggle() }
+    }
+
+    /// The sidebar's width as drawn: a width kept from before the sidebar's least grew opens at the usual width.
+    private var shownSidebarWidth: CGFloat {
+        sidebarWidth < Self.sidebarWidths.lowerBound ? Self.sidebarWidth : min(sidebarWidth, Self.sidebarWidths.upperBound)
+    }
+
     /// Room the window's buttons and the sidebar button take at the top left.
-    private static var windowButtons: CGFloat { LoopGlass.isAvailable ? 118 : 108 }
+    private static var windowButtons: CGFloat { LoopGlass.isAvailable ? 84 : 76 }
 
     /// What the chosen view shows beside the sidebar: sources, directories,
     /// changes, links and review items as pages of one kind of list, and the
@@ -315,6 +337,11 @@ struct LoopRootView: View {
                 LoopHiddenShortcut(key: KeyEquivalent(Character("\(index + 1)"))) { store.section = section }
             }
             LoopHiddenShortcut(key: "s", modifiers: [.command, .control], action: toggleSidebar)
+            // Control-` shows and hides the lasso terminal, as in code editors.
+            LoopHiddenShortcut(key: "`", modifiers: .control, action: toggleTerminal)
+            // Command-[ and Command-] go back and forward through the views shown, as the sidebar's arrows do.
+            LoopHiddenShortcut(key: "[") { store.goBack() }
+            LoopHiddenShortcut(key: "]") { store.goForward() }
             LoopHiddenShortcut(key: "f", action: find)
         }
     }

@@ -305,6 +305,38 @@ test('narrowing the window leaves one prompt box, with no old borders behind it'
   assert.equal(tops.length, 1, `one prompt box, not old borders too:\n${after.join('\n')}`);
 });
 
+for (const [gone, endTerminal] of [
+  ['its input ends', (input) => input.end()],
+  ['reading it fails', (input) => input.destroy(Object.assign(new Error('read EIO'), { code: 'EIO' }))],
+]) {
+  test(`the shell leaves when its terminal goes away (${gone}), as when the app holding it quits`, async (t) => {
+    // Arrange
+    const library = buildLibrary(t);
+    await library.close();
+    const screen = new Screen({ columns: 100 });
+    let writesAfterEnd = 0;
+    let ended = false;
+    const output = { columns: 100, isTTY: true, write: (chunk) => { if (ended) writesAfterEnd += 1; else screen.write(chunk); }, on() {} };
+    const input = new PassThrough();
+    const finished = runShell({ dataDir: library.dataDir, cwd: library.sandbox, paint: createPainter('truecolor'), version: '9.9.9',
+      intro: false, input, output, historyFile: path.join(library.sandbox, 'history') });
+    const started = Date.now();
+    while (!screen.text().includes('for commands')) {
+      if (Date.now() - started > 15_000) assert.fail(`never showed the prompt:\n${screen.text()}`);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+
+    // Act
+    ended = true;
+    endTerminal(input);
+    const code = await Promise.race([finished, new Promise((resolve) => setTimeout(() => resolve('still running'), 5_000))]);
+
+    // Assert
+    assert.equal(code, 0);
+    assert.equal(writesAfterEnd, 0, 'nothing is written to a terminal that is gone');
+  });
+}
+
 test('the line editor moves and deletes by word and walks history, keeping the line being typed', () => {
   // Arrange
   const editor = new LineEditor({ history: ['log', 'blame model.csv'] });

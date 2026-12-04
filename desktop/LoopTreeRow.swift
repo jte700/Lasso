@@ -1,40 +1,85 @@
-// The rows of The Loop's sidebar, drawn as a file tree after BeUI's motion
-// file tree: rows in muted ink that brighten under the pointer, one pill that
-// glides from row to row after the pointer, chevrons and folder icons that
-// turn on springs, guide lines down each open folder, and rows that drop into
-// place when a folder opens while the rows below slide to make room.
+// The rows of The Loop's sidebar: near-white words on the glass that
+// brighten under the pointer, one pill that glides from row to row after the
+// pointer (BeUI's motion file tree), and rows that drop into place when a
+// section opens.
 
 import Cocoa
 import SwiftUI
 
 enum LoopTreeStyle {
-    static let rowHeight: CGFloat = 30
-    /// Each level of the tree sits this much further in.
+    // The sidebar's look: Orca's structure in the measures of its live copy on
+    // orca.dev, drawn in the manner of Up.computer's sidebar: Liquid Glass with
+    // the desktop showing through, the system's face at 14 points in near
+    // white, grey section names with their chevron after them, small colour
+    // tags before each directory, and a row of icons at the foot.
+
+    /// Under the glass, when Reduce Transparency is on or before macOS 26: a solid charcoal.
+    static let ground = Color(white: 0.13)
+    /// A dark wash over the glass, so near-white words stay steady on any desktop.
+    static let glassWash = Color.black.opacity(0.26)
+    /// The column's edge against the page.
+    static let hairline = Color.white.opacity(0.08)
+    static func font(_ size: CGFloat = 14, _ weight: Font.Weight = .regular) -> Font { .system(size: size, weight: weight) }
+    static let navTracking: CGFloat = -0.1
+    static let tracking: CGFloat = 0
+
+    /// Words chosen or under the pointer.
+    static let ink = Color.white.opacity(0.96)
+    /// Rows' words at rest: near white, as Up's.
+    static let restInk = Color.white.opacity(0.88)
+    /// Section names, as Up's Bots and Threads.
+    static let quietInk = Color.white.opacity(0.52)
+    /// A directory's name.
+    static let titleInk = Color.white.opacity(0.9)
+    /// The lines under a directory's row.
+    static let secondaryInk = Color.white.opacity(0.62)
+    /// Rows' icons.
+    static let iconInk = Color.white.opacity(0.8)
+    /// The foot's icons and small buttons.
+    static let toolInk = Color.white.opacity(0.7)
+    /// Ages and counts.
+    static let dimInk = Color.white.opacity(0.45)
+    /// Something under way, Orca's amber.
+    static let busy = Color(red: 245 / 255, green: 166 / 255, blue: 35 / 255)
+    /// Something done or approved, Up's green.
+    static let done = Color(red: 82 / 255, green: 210 / 255, blue: 146 / 255)
+    /// A review waiting.
+    static let review = Color(red: 142 / 255, green: 197 / 255, blue: 244 / 255)
+    /// Lucide's strokes for the rows' icons, on their 24-point grid.
+    static let iconStroke: CGFloat = 1.6
+    static let toolStroke: CGFloat = 1.8
+    /// The chosen directory's card, as Orca's chosen workspace, a little lighter on the glass.
+    static let cardFill = Color.white.opacity(0.08)
+    static let edge = Color.white.opacity(0.17)
+
+    /// A row, Up's 34 points.
+    static let rowHeight: CGFloat = 34
+    /// How far rows and cards sit in from the sidebar's edges.
+    static let margin: CGFloat = 8
+    /// Each level sits this much further in.
     static let indent: CGFloat = 18
-    /// Room before a top-level row's chevron.
-    static let lead: CGFloat = 8
-    /// The chevron's and the icon's square.
-    static let slot: CGFloat = 16
-    static let gap: CGFloat = 8
-    /// The chosen row: a darker well in the window's material.
-    static let fill = Color.black.opacity(0.28)
-    /// A chosen row second to a file chosen below it.
-    static let quietFill = Color.black.opacity(0.14)
+    /// Room inside a row before its icon.
+    static let lead: CGFloat = 7
+    /// The icon's square.
+    static let slot: CGFloat = 18
+    static let gap: CGFloat = 9
+    /// Where a row's words begin, from the row's edge: under them sit the lines of a chosen directory.
+    static var textStart: CGFloat { lead + slot + gap }
+    /// A chosen row.
+    static let fill = Color.white.opacity(0.1)
+    static let quietFill = Color.white.opacity(0.05)
     /// The pill under the pointer.
     static let hoverFill = Color.white.opacity(0.06)
-    /// Words at rest, a little quieter than chosen ones.
-    static let restInk = LoopLook.rgb(0xF6F4EC, 0.8)
-    /// Content trading places: a chevron turning, a folder opening.
+    /// Content trading places: a chevron turning.
     static let swap = Animation.spring(response: 0.22, dampingFraction: 0.94)
     /// Rows sliding to make room, and the pill gliding between rows.
     static let layout = Animation.spring(response: 0.26, dampingFraction: 1)
-    /// A row dropping into place, and a guide line drawing down.
+    /// A row dropping into place.
     static let enter = Animation.timingCurve(0.16, 1, 0.3, 1, duration: 0.22)
     static let draw = Animation.timingCurve(0.16, 1, 0.3, 1, duration: 0.3)
-    /// Rows shown this soon after a folder opened drop in; others are simply there.
+    /// Rows shown this soon after a section opened drop in; others are simply there.
     static let freshness: TimeInterval = 0.45
 
-    /// Where the guide line for a level runs: under that level's chevron.
     static func guide(_ level: Int) -> CGFloat { lead + slot / 2 + CGFloat(level) * indent }
 }
 
@@ -86,6 +131,8 @@ struct LoopTreeRow<ID: Hashable, Icon: View, Trailing: View>: View {
     var chosen = false
     /// Chosen, but second to a file chosen below it.
     var quiet = false
+    /// Whether a chosen row draws its own well; a directory's is drawn around it and what it tells.
+    var well = true
     /// When rows were last shown or hidden under a folder, and where this one sits among them.
     var entered = Date.distantPast
     var position = 0
@@ -107,15 +154,16 @@ struct LoopTreeRow<ID: Hashable, Icon: View, Trailing: View>: View {
             icon(lit).frame(width: LoopTreeStyle.slot, height: LoopTreeStyle.slot)
                 .padding(.trailing, chevron ? 0 : 2)
             Text(title)
-                .font(LoopLook.font(13.5, chosen && !quiet ? .medium : .regular))
-                .foregroundStyle(lit ? LoopTheme.ink : LoopTreeStyle.restInk)
+                .font(LoopTreeStyle.font(14))
+                .tracking(LoopTreeStyle.navTracking)
+                .foregroundStyle(lit ? LoopTreeStyle.ink : LoopTreeStyle.restInk)
                 .lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 4)
             trailing
         }
         .animation(.easeOut(duration: 0.15), value: lit)
         .padding(.leading, LoopTreeStyle.lead + CGFloat(depth) * LoopTreeStyle.indent)
-        .padding(.trailing, 8)
+        .padding(.trailing, LoopTreeStyle.lead)
         .frame(maxWidth: .infinity, minHeight: LoopTreeStyle.rowHeight, maxHeight: LoopTreeStyle.rowHeight)
         .background { ground }
         .contentShape(Rectangle())
@@ -129,7 +177,7 @@ struct LoopTreeRow<ID: Hashable, Icon: View, Trailing: View>: View {
             click((NSApp.currentEvent?.clickCount ?? 1) >= 2)
         }
         .modifier(LoopTreeEnter(entered: entered, position: position))
-        .padding(.horizontal, 10)
+        .padding(.horizontal, LoopTreeStyle.margin)
         .id(id)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
@@ -141,8 +189,8 @@ struct LoopTreeRow<ID: Hashable, Icon: View, Trailing: View>: View {
     /// a guide line for each folder it is inside.
     private var ground: some View {
         ZStack(alignment: .leading) {
-            if chosen {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+            if chosen && well {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .fill(quiet ? LoopTreeStyle.quietFill : LoopTreeStyle.fill)
             }
             if let tree {
@@ -155,16 +203,30 @@ struct LoopTreeRow<ID: Hashable, Icon: View, Trailing: View>: View {
     }
 }
 
+/// The chosen directory's card, as Orca's chosen workspace: white at 10%
+/// with a plain edge at 24%, rounded at 10 points.
+struct LoopTreeWell: View {
+    var quiet = false
+    var radius: CGFloat = 10
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .fill(LoopTreeStyle.cardFill.opacity(quiet ? 0.6 : 1))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(LoopTreeStyle.edge.opacity(quiet ? 0.6 : 1), lineWidth: 1))
+    }
+}
+
 /// The pill under the pointer's row. Only the row it is on draws it, so it
-/// glides from row to row as one.
-private struct LoopTreePill: View {
+/// glides from row to row as one; a directory's preview line joins in.
+struct LoopTreePill: View {
     @ObservedObject var hover: LoopTreeHover
     let id: AnyHashable
     let space: Namespace.ID
 
     var body: some View {
         if hover.row == id {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(LoopTreeStyle.hoverFill)
                 .matchedGeometryEffect(id: "loop-tree-pill", in: space)
                 .transition(.opacity)
@@ -174,7 +236,7 @@ private struct LoopTreePill: View {
 
 /// The lines down the left of a row, one under each folder it is inside,
 /// which join from row to row into one line per open folder.
-private struct LoopTreeGuides: View {
+struct LoopTreeGuides: View {
     let depth: Int
     @State private var drawn: Bool
     private let entered: Date
@@ -240,7 +302,8 @@ struct LoopTreeChevron: View {
 
     var body: some View {
         Button { turn?() } label: {
-            LoopLucideIcon(icon: .chevronRight, size: 14, color: LoopTheme.tertiaryInk)
+            LoopLucideIcon(icon: .chevronRight, size: 12, color: LoopTreeStyle.quietInk)
+                .environment(\.loopIconStroke, 2.2)
                 .rotationEffect(.degrees(open ? 90 : 0))
                 .animation(LoopTreeStyle.swap, value: open)
                 .frame(width: LoopTreeStyle.slot, height: LoopTreeStyle.slot)

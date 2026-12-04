@@ -5753,6 +5753,197 @@ do {
           "selected lines are named the way they are written")
 }
 
+// MARK: The Loop's sidebar at a glance
+
+do {
+    func change(_ id: String, _ directory: String, _ at: String, _ change: String = "edited", file: String? = nil,
+                actor: String, type: String, source: String = "WATCHER") -> String {
+        let path = file.map { "\"\($0).md\"" } ?? "null"
+        let fileId = file.map { "\"\($0)\"" } ?? "null"
+        return """
+        {"id": "\(id)", "directoryId": "\(directory)", "at": "\(at)", "change": "\(change)", "path": \(path),
+         "previousPath": null, "fileId": \(fileId), "fileCount": 3, "source": "\(source)",
+         "actor": {"name": "\(actor)", "type": "\(type)"}}
+        """
+    }
+    func link(_ id: String, _ directory: String, status: String, drifted: Bool) -> String {
+        """
+        {"id": "\(id)", "kind": "OBJECT", "token": "t\(id)", "url": "http://127.0.0.1:4319/d/t\(id)", "directoryId": "\(directory)",
+         "path": "a.md", "fileId": "f1", "name": "a.md", "locator": null, "scope": "DOCUMENT", "status": "\(status)",
+         "drifted": \(drifted), "createdAt": "2026-11-20T10:00:00.000Z", "expiresAt": null, "revokedAt": null}
+        """
+    }
+    let json = """
+    {"generatedAt": "2026-11-24T12:00:00.000Z", "truncated": false, "directories": [], "sources": [], "historyTruncated": false,
+     "history": [\(change("h1", "d1", "2026-11-24T11:58:00.000Z", file: "methods", actor: "Claude", type: "AI_AGENT")),
+                 \(change("h2", "d1", "2026-11-24T10:00:00.000Z", file: "budget", actor: "Desktop", type: "HUMAN_SELF")),
+                 \(change("h3", "d2", "2026-11-24T09:00:00.000Z", file: "notes", actor: "Desktop", type: "HUMAN_SELF")),
+                 \(change("h4", "d3", "2026-11-24T11:59:00.000Z", "directory-added", actor: "Desktop", type: "HUMAN_SELF",
+                          source: "IMPORT")),
+                 \(change("h5", "d2", "2026-11-24T11:00:00.000Z", file: "notes", actor: "Lasso", type: "SYSTEM", source: "REINDEX"))],
+     "links": {"outgoing": [\(link("l1", "d1", status: "active", drifted: false)), \(link("l2", "d1", status: "active", drifted: true)),
+                            \(link("l3", "d2", status: "expired", drifted: false))],
+               "received": []},
+     "review": [{"id": "r1", "kind": "changed", "title": "Linked value changed", "directoryId": "d2", "path": "notes.md",
+                 "fileId": "notes", "documents": [], "detail": "Changed."}],
+     "network": {"edges": []}}
+    """
+    let at = { (text: String) in ISO8601DateFormatter().date(from: text)! }
+    let now = at("2026-11-24T12:00:00Z")
+    if let overview = try? LoopOverview.decode(Data(json.utf8)) {
+        let activity = LoopSidebarActivity(overview)
+        check(activity.latest["d1"]?.id == "h1" && activity.latest["d2"]?.id == "h3" && activity.latest["d3"] == nil
+              && activity.newest == at("2026-11-24T11:59:00Z") && activity.changeCount == 5,
+              "a directory's newest change leaves out its first reading and Lasso's rereading, which still count as the library's newest")
+        check(activity.editors.map(\.id) == ["agent:claude", "self"] && activity.editors[1].changes == 2
+              && activity.editors[1].name == LoopReviewWords.myName && activity.editors[0].isAI,
+              "Editors lists Claude and this Mac's person by their own name, the most recent first, and not Lasso")
+        check(activity.allLinks == LoopSidebarActivity.Links(working: 1, drifted: 1) && activity.links["d1"]?.live == 2
+              && activity.links["d2"] == nil,
+              "links count as working or changed since shared, per directory, and stopped ones not at all")
+        check(activity.waiting == ["d2": 1] && activity.waitingFiles == ["notes"], "Needs Review items are counted by directory and file")
+        check(activity.preview(for: "d1", now: now)?.id == "h1" && activity.preview(for: "d1", now: now.addingTimeInterval(86_400)) == nil
+              && activity.recentChange(to: "methods", now: now)?.id == "h1",
+              "a directory's newest change shows under it for a day")
+        let age = { (seconds: TimeInterval) in LoopSidebarActivity.age(now.addingTimeInterval(-seconds), now: now) }
+        check(age(30) == "now" && age(240) == "4m" && age(3 * 3600) == "3h" && age(2 * 86_400) == "2d" && age(21 * 86_400) == "3w"
+              && LoopSidebarActivity.age(nil) == "",
+              "a sidebar row ends with how long ago, in a few letters")
+        check(LoopSidebarActivity.isLive(now.addingTimeInterval(-300), now: now)
+              && !LoopSidebarActivity.isLive(now.addingTimeInterval(-660), now: now),
+              "a change under ten minutes old counts as happening now")
+        check(overview.history.map(LoopSidebarActivity.editorID) == ["agent:claude", "self", "self", "self", "lasso"],
+              "Recent Changes lists one editor's changes by the key the sidebar gives them")
+        check(LoopMonogram.letters("Site Survey") == "SS" && LoopMonogram.letters("Thesis") == "TH"
+              && LoopMonogram.letters("lab-notes 2026") == "LN" && LoopMonogram.letters("Q3") == "Q3",
+              "a directory's tag is the first letters of its first two words, or its first two letters")
+        let reviewsJSON = """
+        {"folders": [{"directoryId": "d1", "name": "Thesis", "state": "open", "files": 2, "openThreads": 0, "pendingComments": 0,
+                      "people": [], "paths": ["chapters/02-methods.md", "results.csv"]},
+                     {"directoryId": "d2", "name": "Notes", "state": "approved", "files": 0, "openThreads": 0, "pendingComments": 0,
+                      "people": [], "paths": []}],
+         "requests": [{"id": "r2", "directoryId": "d1", "number": 2, "title": "", "state": "open", "files": 1, "reviewers": [],
+                       "paths": ["chapters/drafts/03-results.md"]},
+                      {"id": "r1", "directoryId": "d1", "number": 1, "title": "Methods for Dr. Okafor", "state": "open", "files": 2,
+                       "reviewers": [{"name": "Amara Okafor", "email": "amara@example.edu"}], "at": "2026-11-30T12:00:00.000Z",
+                       "paths": ["chapters/02-methods.md", "appendix/table.csv"], "priority": "high",
+                       "requestedBy": {"id": "human:dana", "name": "Dana Walker", "type": "HUMAN_COLLABORATOR"}},
+                      {"id": "r0", "directoryId": "d1", "number": 0, "title": "Old", "state": "approved", "files": 1, "reviewers": [],
+                       "paths": ["results.csv"]}]}
+        """
+        struct ReviewLists: Decodable { let folders: [LoopReviewFolder]; let requests: [LoopReviewRequest] }
+        if let lists = try? LoopOverview.decoder().decode(ReviewLists.self, from: Data(reviewsJSON.utf8)) {
+            let marks = LoopReviewMarks(folders: lists.folders, requests: lists.requests)
+            check(marks.marks(in: "d1").map(\.id) == ["edits:d1", "request:r1", "request:r2"]
+                  && marks.marks(in: "d1").map(\.colorIndex) == [0, 1, 2] && marks.marks(in: "d2").isEmpty,
+                  "a directory's reviews are its own edits first, then those asked for by number, each with its own colour; approved ones are left out")
+            check(marks.marks(for: "chapters/02-methods.md", in: "d1").map(\.id) == ["edits:d1", "request:r1"]
+                  && marks.marks(for: "results.csv", in: "d1").map(\.id) == ["edits:d1"]
+                  && marks.marks(within: "chapters", in: "d1").map(\.id) == ["edits:d1", "request:r1", "request:r2"]
+                  && marks.marks(within: "appendix", in: "d1").map(\.id) == ["request:r1"],
+                  "a file shows every review that holds it, and a folder every review with a file inside it")
+            check(marks.marks(in: "d1")[2].title == "Review 2" && marks.marks(in: "d1")[1].requestId == "r1",
+                  "a review asked for with no title is called by its number")
+            check(marks.marks(in: "d1")[1].priority == .high && marks.marks(in: "d1")[1].requestedBy?.name == "Dana Walker"
+                  && marks.marks(in: "d1")[2].priority == .medium && marks.marks(in: "d1")[0].priority == nil,
+                  "a review asked for carries its priority and who asked, medium when none was kept; a folder's own review has none")
+        } else {
+            check(false, "the review lists decode with their files")
+        }
+        let tree = LoopReviewTree.rows(["results.csv", "chapters/02-methods.md", "chapters/drafts/03-results.md", "appendix/table.csv"])
+        check(tree.map { "\($0.depth) \($0.name)\($0.isFolder ? "/" : "")\($0.isLast ? " last" : "")" }
+              == ["0 appendix/", "1 table.csv last", "0 chapters/", "1 drafts/", "2 03-results.md last", "1 02-methods.md last",
+                  "0 results.csv last"]
+              && tree[4].continues == [true, true] && tree[1].continues == [true],
+              "a review's files lay out as a tree, folders first, with the lines that run past each row")
+        check(LoopAgentAvatar.all.allSatisfy { LoopAgentAvatar.problem(with: $0.definition) == nil }
+              && Set(LoopAgentAvatar.all.map(\.id)).count == LoopAgentAvatar.all.count
+              && LoopAgentAvatar.all.allSatisfy { $0.definition.body.path.hasPrefix(LoopAgentAvatar.hat) },
+              "every agent's face is a valid avatar definition, its own shape under the one Lasso hat")
+        if let json = try? JSONEncoder().encode(LoopAgentAvatar.mapper.definition),
+           let back = try? JSONDecoder().decode(LoopAvatarDefinition.self, from: json) {
+            check(back == LoopAgentAvatar.mapper.definition, "an agent's face reads back as the same definition from its JSON")
+        } else {
+            check(false, "an agent's face writes out as JSON")
+        }
+    } else {
+        check(false, "the sidebar's overview decodes")
+    }
+}
+
+// MARK: The Loop's terminal screen
+
+do {
+    let screen = LoopTerminalScreen(columns: 10, rows: 3)
+    screen.feed("hello\r\nworld")
+    check(screen.lines() == ["hello", "world", ""] && screen.cursor.row == 1 && screen.cursor.column == 5,
+          "the terminal writes text and goes to the next row on a line feed")
+
+    let redraw = LoopTerminalScreen(columns: 20, rows: 4)
+    redraw.feed("> draft\r\nhint\u{1B}[1A\r\u{1B}[0J> final")
+    check(redraw.lines() == ["> final", "", "", ""], "a redraw moves up, clears to the end and writes over, as the lasso shell's live area does")
+
+    let scrolled = LoopTerminalScreen(columns: 10, rows: 3)
+    scrolled.feed("1\r\n2\r\n3\r\n4\r\n5")
+    check(scrolled.history.count == 2 && scrolled.lines() == ["3", "4", "5"], "rows that scroll off the top are kept above the screen")
+
+    let wrapped = LoopTerminalScreen(columns: 5, rows: 3)
+    wrapped.feed("abcdefg")
+    check(wrapped.lines() == ["abcde", "fg", ""], "text at the edge wraps onto the next row")
+
+    let painted = LoopTerminalScreen(columns: 10, rows: 2)
+    painted.feed("\u{1B}[1;38;2;142;197;244mA\u{1B}[0;2;38;5;196mB\u{1B}[0mC")
+    let cells = painted.screen[0]
+    check(cells[0].style.foreground == .rgb(142, 197, 244) && cells[0].style.bold
+          && cells[1].style.foreground == .palette(196) && cells[1].style.dim && cells[2].style == LoopTerminalStyle(),
+          "colours in full, from the 256, bold and dim are read and reset")
+
+    let wide = LoopTerminalScreen(columns: 10, rows: 2)
+    wide.feed("\u{754C}a\u{1F600}")
+    check(wide.screen[0][0].wide && wide.screen[0][1].text.isEmpty && wide.screen[0][2].text == "a"
+          && wide.screen[0][3].wide && wide.cursor.column == 5,
+          "CJK and emoji take two columns, as the CLI counts them")
+
+    let narrowed = LoopTerminalScreen(columns: 10, rows: 3)
+    narrowed.feed("0123456789")
+    narrowed.resize(columns: 5, rows: 3)
+    check(narrowed.lines() == ["01234", "56789", ""] && narrowed.columns == 5,
+          "narrowing the pane wraps a long row onto the rows below, as Terminal.app does")
+
+    let modes = LoopTerminalScreen(columns: 10, rows: 2)
+    var answered = ""
+    modes.reply = { answered += $0 }
+    modes.feed("ab\u{1B}[?25l\u{1B}[?2004h\u{1B}[?2026h\u{1B}[6n")
+    check(!modes.cursorShown && modes.bracketedPaste && modes.holding && answered == "\u{1B}[1;3R",
+          "the cursor hides, pastes are marked, redraws are held, and where the caret is is answered")
+
+    let split = LoopTerminalScreen(columns: 10, rows: 2)
+    let bytes = Array("caf\u{E9}!".utf8)
+    split.feed(Data(bytes.prefix(4)))
+    split.feed(Data(bytes.suffix(from: 4)))
+    check(split.lines()[0] == "caf\u{E9}!", "a character whose bytes arrive in two reads is read whole")
+
+    let boxed = LoopTerminalScreen(columns: 12, rows: 6)
+    boxed.feed("\u{256D}\u{2500}\u{2500}\u{256E}\r\n\u{2502} >\u{2502}\r\n\u{2570}\u{2500}\u{2500}\u{256F}\u{1B}[2A\r\u{1B}[3C")
+    boxed.moveBelowContent()
+    boxed.feed("ended")
+    check(boxed.lines()[2] == "\u{2570}\u{2500}\u{2500}\u{256F}" && boxed.lines()[3] == "ended",
+          "the pane's own line goes below what the shell drew, never over its prompt box")
+
+    let full = LoopTerminalScreen(columns: 8, rows: 2)
+    full.feed("one\r\ntwo")
+    full.moveBelowContent()
+    full.feed("x")
+    check(full.lines() == ["two", "x"] && full.history.count == 1, "below a full screen, the rows scroll up to make room")
+
+    let again = LoopTerminalScreen(columns: 10, rows: 4)
+    again.feed("old\r\nshell\u{1B}[?25l\u{1B}[?2004h")
+    again.beginAfresh()
+    check(again.lines() == ["", "", "", ""] && again.history.map { $0.map(\.text).joined() } == ["old", "shell"]
+          && again.cursor.row == 0 && again.cursorShown && !again.bracketedPaste,
+          "a new shell starts on a clean screen, the last one's rows kept above it and its modes cleared")
+}
+
 // MARK: Recent Changes as an audit log
 
 do {

@@ -9,6 +9,8 @@ enum LoopLucide: String {
     case layers, history, link, triangleAlert, network, folder, folderOpen, chevronRight, circlePlus, settings, file
     case search, plus, panelLeft
     case share, eyeOff, highlighter, clock, x, mail, fileText, fileDiff
+    case users, pin, listFilter, folderPlus, server, refreshCw, plug, circleCheck
+    case arrowLeft, arrowRight, slidersHorizontal, circleHelp, bell, progress, squareTerminal
 
     /// The icon's shapes as SVG path data on Lucide's 24 by 24 grid.
     var paths: [String] {
@@ -66,6 +68,42 @@ enum LoopLucide: String {
             return ["M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z", "M14 2v4a2 2 0 0 0 2 2h4"]
         case .fileDiff:
             return ["M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z", "M9 10h6", "M12 13V7", "M9 17h6"]
+        case .users:
+            return ["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2", Self.circle(9, 7, 4),
+                    "M22 21v-2a4 4 0 0 0-3-3.87", "M16 3.13a4 4 0 0 1 0 7.75"]
+        case .listFilter:
+            return ["M3 6h18", "M7 12h10", "M10 18h4"]
+        case .folderPlus:
+            return ["M12 10v6", "M9 13h6",
+                    "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"]
+        case .server:
+            return [Self.rect(2, 2, 20, 8, 2), Self.rect(2, 14, 20, 8, 2), "M6 6h.01", "M6 18h.01"]
+        case .refreshCw:
+            return ["M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8", "M21 3v5h-5",
+                    "M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16", "M8 16H3v5"]
+        case .plug:
+            return ["M12 22v-5", "M9 8V2", "M15 8V2", "M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"]
+        case .circleCheck:
+            return [Self.circle(12, 12, 10), "m9 12 2 2 4-4"]
+        case .squareTerminal:
+            return ["m7 11 2-2-2-2", "M11 13h4", Self.rect(3, 3, 18, 18, 2)]
+        case .arrowLeft:
+            return ["m12 19-7-7 7-7", "M19 12H5"]
+        case .arrowRight:
+            return ["M5 12h14", "m12 5 7 7-7 7"]
+        case .slidersHorizontal:
+            return ["M21 4h-7", "M10 4H3", "M21 12h-9", "M8 12H3", "M21 20h-5", "M12 20H3", "M14 2v4", "M8 10v4", "M16 18v4"]
+        case .circleHelp:
+            return [Self.circle(12, 12, 10), "M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3", "M12 17h.01"]
+        case .bell:
+            return ["M10.268 21a2 2 0 0 0 3.464 0",
+                    "M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"]
+        case .progress:
+            // A clock at twelve, as Orca marks its In progress group.
+            return [Self.circle(12, 12, 10), "M12 7v5"]
+        case .pin:
+            return ["M12 17v5",
+                    "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"]
         }
     }
 
@@ -81,15 +119,17 @@ enum LoopLucide: String {
     }
 }
 
-/// A Lucide icon, stroked as Lucide strokes it.
+/// A Lucide icon, stroked as Lucide strokes it: 2 points on its 24-point grid,
+/// or what `loopIconStroke` says, such as the sidebar's finer line.
 struct LoopLucideIcon: View {
     let icon: LoopLucide
     var size: CGFloat = 16
     var color: Color
+    @Environment(\.loopIconStroke) private var stroke
 
     var body: some View {
         LoopSVGShape(paths: icon.paths)
-            .stroke(color, style: StrokeStyle(lineWidth: 2 * size / 24, lineCap: .round, lineJoin: .round))
+            .stroke(color, style: StrokeStyle(lineWidth: stroke * size / 24, lineCap: .round, lineJoin: .round))
             .frame(width: size, height: size)
     }
 }
@@ -238,5 +278,17 @@ enum LoopSVGPath {
                           control2: CGPoint(x: b.x - k * tb.x, y: b.y - k * tb.y))
             t += step
         }
+    }
+}
+
+struct LoopIconStrokeKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 2
+}
+
+extension EnvironmentValues {
+    /// How wide Lucide's icons are stroked, on their 24-point grid.
+    var loopIconStroke: CGFloat {
+        get { self[LoopIconStrokeKey.self] }
+        set { self[LoopIconStrokeKey.self] = newValue }
     }
 }

@@ -126,13 +126,14 @@ final class LoopReviewModel: ObservableObject {
     }
 
     /// Asks for the review the draft describes, then opens it.
-    func createRequest(folder: String, title: String, note: String, paths: [String], reviewers: [LoopInvitee], done: @escaping (Bool) -> Void) {
+    func createRequest(folder: String, title: String, note: String, priority: LoopReviewPriority = .medium, paths: [String],
+                       reviewers: [LoopInvitee], done: @escaping (Bool) -> Void) {
         guard let serverURL else { return done(false) }
         var request = URLRequest(url: serverURL.appendingPathComponent("api/reviews/\(folder)/requests"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "title": title, "note": note, "paths": paths, "actor": Self.me,
+            "title": title, "note": note, "priority": priority.rawValue, "paths": paths, "actor": Self.me,
             "reviewers": reviewers.map { ["email": $0.email, "name": $0.name] },
         ] as [String: Any])
         session.dataTask(with: request) { [weak self] data, response, error in
@@ -143,7 +144,8 @@ final class LoopReviewModel: ObservableObject {
                 if let review, let id = review.requestId {
                     self.requests.insert(LoopReviewRequest(id: id, directoryId: review.directoryId, number: review.number ?? 0,
                                                             title: review.title ?? "", state: review.state, files: review.files.count,
-                                                            reviewers: review.reviewers ?? []), at: 0)
+                                                            reviewers: review.reviewers ?? [], paths: review.files.map(\.path),
+                                                            priority: priority.rawValue), at: 0)
                     withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { self.draft = nil }
                     self.choose(request: id)
                     self.refresh()
