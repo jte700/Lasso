@@ -9,7 +9,7 @@ import { extractDrawingDocument } from '../dependencies/drawing-extraction.js';
 import { tabularLayout } from '../dependencies/service.js';
 import { parseDelimited } from '../history/diff.js';
 import { MARKDOWN_LAYOUT, isMarkdownPath, markdownBlocks, markdownPlainText } from './markdown.js';
-import { LINE_LAYOUT, fullTextLayout } from './text-layout.js';
+import { CODE_LAYOUT, LINE_LAYOUT, fullTextLayout } from './text-layout.js';
 import { deckSummary, isPresentationPath, presentationOutline, readPresentation, slideAtLine } from '../dependencies/presentation-extraction.js';
 import { isCodePath } from '../history/file-types.js';
 import { buildLandXmlPreview, isLandXmlFile } from './landxml-preview.js';
@@ -558,6 +558,10 @@ export function buildFullShareDocument(file, { visualPdf = false, structuredLayo
       const blocks = file.content.toString('utf8').split(/\r\n?|\n/)
         .map((line) => line.trimEnd()).filter(Boolean);
       return blocks.length ? { kind: 'text', format: 'lines', layout: LINE_LAYOUT, blocks } : null;
+    }
+    if (layout === CODE_LAYOUT) {
+      const blocks = file.content.toString('utf8').replace(/\s+$/, '').split(/\r\n?|\n/).map((line) => line.trimEnd());
+      return blocks.some(Boolean) ? { kind: 'text', format: 'lines', layout: CODE_LAYOUT, blocks } : null;
     }
     if (['.xlsx', '.xls'].includes(extension)) {
       const sheets = extractSpreadsheetTables(file.content).map((sheet) => ({

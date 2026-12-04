@@ -12,6 +12,8 @@ struct LoopShareTarget: Equatable {
     let versionId: String?
     let label: String
     let path: String
+    /// Lines that look like a key, password or token, for the share card to warn of.
+    var keyLines: [ShareKeyLine] = []
 }
 
 final class LoopStore: ObservableObject {
@@ -697,7 +699,8 @@ final class LoopStore: ObservableObject {
             if let target, let projectId = target["projectId"] as? String, let objectId = target["objectId"] as? String {
                 result = .success(LoopShareTarget(projectId: projectId, objectId: objectId,
                                                    versionId: target["versionId"] as? String,
-                                                   label: target["label"] as? String ?? source.name, path: source.path))
+                                                   label: target["label"] as? String ?? source.name, path: source.path,
+                                                   keyLines: ShareKeyLine.list(target["keyLines"])))
             } else {
                 result = .failure(Self.failure(WorkspaceAPI.errorMessage(data: data, response: response, error: error)))
             }

@@ -124,7 +124,7 @@ test('after a code file is accepted, "line N" offers that line and Tab inserts i
   assert.deepEqual(line.dependencyCandidate.anchor, { kind: 'line-range', lineStart: 4, lineEnd: 4 });
   assert.equal(line.shareable, undefined);
   assert.equal(line.verbatim, true, 'code goes in exactly as written, never typed key by key');
-  assert.equal(line.dependencyCandidate.shareable, false, 'code is never offered as a share link');
+  assert.equal(line.dependencyCandidate.shareable, true, 'code is offered as a share link');
   assert.equal(one.workspaceHeading, 'Line 4 of server.js');
   assert.equal(one.sourceContext.source.id, file.id);
   const block = range.workspaceCompletions[0];
@@ -275,7 +275,7 @@ test('a line that is not there, blank or still being typed offers nothing else',
   assert.equal(huge.notice, 'server.js has 11 lines.');
 });
 
-test('a linked line follows its line number through edits, and code is never shared', async (t) => {
+test('a linked line follows its line number through edits, and code is shared like any text', async (t) => {
   // Arrange
   const { app, root, projectId } = await project(t);
   app.server.listen(0, '127.0.0.1');
@@ -298,12 +298,43 @@ test('a linked line follows its line number through edits, and code is never sha
   assert.equal(preview.preview.location, 'Lines 4–5');
   assert.deepEqual(preview.preview.lines.filter((entry) => entry.cited).map((entry) => entry.lineNumber), [4, 5]);
   assert.deepEqual(preview.preview.openAt, { line: 4 });
-  assert.deepEqual(preview.shareScopes, []);
-  assert.equal(shared.status, 422);
-  assert.equal(inspector.headers.get('x-lasso-shareable'), '0');
-  assert.doesNotMatch(await inspector.text(), /data-action="share"/);
-  assert.equal(loop.shareable, false);
-  assert.throws(() => app.loop.shareTarget({ directoryId: projectId, path: 'src/server.js' }), /code files/);
+  assert.deepEqual(preview.shareScopes, ['DOCUMENT', 'INDEXED', 'REDACTED']);
+  assert.equal(shared.status, 201);
+  assert.equal(inspector.headers.get('x-lasso-shareable'), '1');
+  assert.match(await inspector.text(), /data-action="share"/);
+  assert.equal(loop.shareable, true);
+  assert.equal(app.loop.shareTarget({ directoryId: projectId, path: 'src/server.js' }).path, 'src/server.js');
   assert.equal(after.valueText, 'export function start(port) {\n  const server = http.createServer(handle);',
     'a later reading of the file records the same lines again');
+});
+
+test('a redacted code file keeps every line, its indentation and blank lines, with one line covered', async (t) => {
+  // Arrange
+  const { app, projectId } = await project(t);
+  app.server.listen(0, '127.0.0.1');
+  await new Promise((resolve) => app.server.once('listening', resolve));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  const target = app.loop.shareTarget({ directoryId: projectId, path: 'src/routes.py' });
+  const covered = ROUTES.split('\n').indexOf('    record = ORDERS.get(order_id)');
+
+  // Act
+  const document = (await (await fetch(`${base}/api/dependency-objects/${target.objectId}/document?version=${target.versionId}`)).json()).document;
+  const response = await fetch(`${base}/api/projects/${projectId}/object-shares`, { method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ objectId: target.objectId, versionId: target.versionId, actor, accessScope: 'REDACTED',
+      redactions: [{ kind: 'BLOCK', block: covered, effect: 'BLANK' }] }) });
+  const { share } = await response.json();
+  const page = await (await fetch(`${base}/d/${share.token}`)).text();
+  const download = await (await fetch(`${base}/d/${share.token}/excerpt`)).text();
+
+  // Assert
+  assert.equal(response.status, 201);
+  assert.equal(document.format, 'lines');
+  assert.equal(document.layout, 'code');
+  assert.deepEqual(document.blocks, ROUTES.replace(/\n+$/, '').split('\n'), 'every line, blank ones included');
+  assert.equal(share.redactions[0].layout, 'code');
+  assert.match(page, /document-lines document-code/);
+  assert.match(page, /        return jsonify\(error=&quot;not found&quot;\), 404/, 'indentation reaches the recipient');
+  assert.doesNotMatch(page, /ORDERS\.get/);
+  assert.equal(download, ROUTES.replace('    record = ORDERS.get(order_id)', '[Redacted]').replace(/\n+$/, '\n'));
 });

@@ -2,7 +2,8 @@
 // the person chose: a spotlight falls on two phones; Lasso's 3D mascot pops
 // onto each, hearts drift up from them, and a glowing link appears between
 // them, leaving a few rays and a sparkle. It plays once as the step opens and
-// then breathes gently.
+// then holds still: a clock left running redraws the whole window every frame,
+// which took most of a core and made the dialog lag.
 
 import Cocoa
 import SwiftUI
@@ -21,16 +22,23 @@ enum LoopShareLook {
     static let chip = Color.white.opacity(0.08)
     static let button = LoopLook.rgb(0xF2F3FF)
     static let onButton = LoopLook.rgb(0x15174A)
+    /// A warning's amber, as Redacted's dot.
+    static let warning = LoopLook.rgb(0xFFC56B)
 }
 
 struct LoopShareScene: View {
     @State private var start = Date()
+    /// Set once the intro has played; the clock stops and the last frame stays.
+    @State private var played = false
     private let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     static let size = CGSize(width: 440, height: 230)
+    /// Seconds the intro takes: the last heart has risen and the badge's glow has gone by then.
+    static let introLength = 3.0
 
     var body: some View {
-        TimelineView(.animation(paused: still)) { context in
-            let time = LoopDemoTime(t: still ? 4 : context.date.timeIntervalSince(start), loop: .infinity)
+        TimelineView(.animation(paused: still || played)) { context in
+            let elapsed = still || played ? Self.introLength : context.date.timeIntervalSince(start)
+            let time = LoopDemoTime(t: elapsed, loop: .infinity)
             ZStack(alignment: .topLeading) {
                 spotlight
                 phone(lean: -13).position(x: 150, y: 150)
@@ -52,6 +60,10 @@ struct LoopShareScene: View {
         .frame(width: Self.size.width, height: Self.size.height)
         .clipped()
         .accessibilityHidden(true)
+        .task {
+            guard (try? await Task.sleep(nanoseconds: UInt64(Self.introLength * 1_000_000_000))) != nil else { return }
+            played = true
+        }
     }
 
     /// A cone of cool light from the top, and a lighter band where the phones stand.

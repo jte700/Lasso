@@ -84,7 +84,7 @@ extension GlobalAssistant {
         offeredAtAcceptance = view.suggestions
         guard suggestion.isShareable else {
             flash([suggestion.objectId == nil ? "This suggestion has no linkable source."
-                   : "Lasso doesn\u{2019}t make share links for code. Tab inserts it as text."])
+                   : "Lasso can\u{2019}t make a share link for this source. Tab inserts it as text."])
             return
         }
         beginShare(suggestion)

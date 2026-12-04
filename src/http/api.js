@@ -10,6 +10,7 @@ import { buildModelPreview } from '../dependencies/model-preview.js';
 import { citedPartModel } from '../sharing/cited-part.js';
 import { buildShareDownload, downloadDisposition } from '../sharing/share-download.js';
 import { conversionFormat, convertedShareDownload, shareConversions } from '../sharing/share-conversion.js';
+import { keyLinesInFile } from '../sharing/key-lines.js';
 import { buildPagePdf, slideCount, slidePicture } from '../sharing/document-pages.js';
 import { isMarkablePath } from '../sharing/markup.js';
 import { offeredShareScopes } from '../sharing/object-share.js';
@@ -268,8 +269,10 @@ export function createRequestHandler(timeline, rfi, dependencies, config, object
         const resolved = objectShares.describe(localObjectDocumentParameters[0], versionId, { snapshotId: askedSnapshotId });
         if (resolved.status !== 'OK') throw new HttpError(404, 'Indexed object not found.');
         let document = null;
+        let keyLines = [];
         try {
           const file = timeline.snapshotFile(resolved.internal.snapshotId, resolved.internal.filePath);
+          keyLines = file ? keyLinesInFile(file.path, timeline.blobs.get(file.contentHash)) : [];
           document = buildFullShareDocument(
             file ? { path: file.path, content: timeline.blobs.get(file.contentHash) } : null, { visualPdf: true });
           if (document?.kind === 'pdf') {
@@ -282,6 +285,8 @@ export function createRequestHandler(timeline, rfi, dependencies, config, object
         return sendJson(response, 200, {
           source: resolved.source, path: resolved.internal.filePath, document,
           shareScopes: offeredShareScopes(resolved.internal.filePath, resolved.source.anchor),
+          // Lines that look like a key, password or token, for the share editor to warn of.
+          keyLines,
         });
       }
 

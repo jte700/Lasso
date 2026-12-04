@@ -117,10 +117,10 @@ test('one slide exported alone keeps only that slide and what it needs', () => {
   for (const number of [1, 3, 4]) assert.equal(readPresentation(singleSlidePresentation(original, number)).slideCount, 1);
 });
 
-test('a deck is shared whole, as one slide or marked up, and code never', () => {
+test('a deck is shared whole, as one slide or marked up, and code like other text', () => {
   assert.deepEqual(offeredShareScopes('Deck.pptx', { kind: 'text-excerpt', slideNumber: 2 }), ['DOCUMENT', 'INDEXED', 'MARKED']);
   assert.deepEqual(offeredShareScopes('Deck.pptx', null), ['DOCUMENT', 'MARKED'], 'the whole deck names no slide');
-  assert.deepEqual(offeredShareScopes('src/server.js', { kind: 'line-range' }), []);
+  assert.deepEqual(offeredShareScopes('src/server.js', { kind: 'line-range' }), ['DOCUMENT', 'INDEXED', 'REDACTED']);
   assert.deepEqual(offeredShareScopes('Budget.xlsx', {}), ['DOCUMENT', 'INDEXED', 'REDACTED'], 'a workbook has no pages to draw on');
   assert.deepEqual(offeredShareScopes('Memo.docx', {}), ['DOCUMENT', 'REDACTED', 'MARKED']);
   assert.deepEqual(offeredShareScopes('Plan.PDF', {}), ['DOCUMENT', 'REDACTED', 'MARKED']);

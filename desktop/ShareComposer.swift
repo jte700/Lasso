@@ -45,8 +45,12 @@ struct ShareFullDocument {
     var model: AssistModelPreview? = nil
     var pdf: AssistPDFPreview? = nil
     var unavailableReason: String? = nil
-    /// XML reads as one section per source line, drawn like code.
+    /// XML and code read as one section per source line, drawn in a code font.
     var lineLayout = false
+    /// Code: one section per source line, blank lines included, so section = line - 1.
+    var codeLayout = false
+    /// Lines that look like a key, password or token.
+    var keyLines: [ShareKeyLine] = []
 
     static func parse(_ data: Data) -> ShareFullDocument? {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -74,6 +78,8 @@ struct ShareFullDocument {
         }
         result.unavailableReason = document["reason"] as? String
         result.lineLayout = document["format"] as? String == "lines"
+        result.codeLayout = document["layout"] as? String == "code"
+        result.keyLines = ShareKeyLine.list(root["keyLines"])
         return result
     }
 }

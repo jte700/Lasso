@@ -255,7 +255,7 @@ extension AssistBoxView {
         }
     }
 
-    /// False for a suggestion from code, which is never shared with a link.
+    /// False for a suggestion whose source Lasso makes no share link for.
     var selectedSuggestionIsShareable: Bool {
         !suggestions.indices.contains(selected) || suggestions[selected].shareable
     }

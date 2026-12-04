@@ -143,6 +143,7 @@ struct LoopShareFlow: View {
                 if way != next { configuration = nil }
                 way = next
             }))
+            keyWarningLine
             Button(action: next) {
                 Text("Next").frame(maxWidth: .infinity)
             }
@@ -160,6 +161,37 @@ struct LoopShareFlow: View {
         withAnimation(.spring(response: 0.5, dampingFraction: 0.86)) { step = .send }
     }
 
+    /// Says which lines look like a key, password or token, unless they are covered.
+    @ViewBuilder private var keyWarningLine: some View {
+        if let keyWarning {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                LoopLucideIcon(icon: .triangleAlert, size: 13, color: LoopShareLook.warning)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
+                Text(keyWarning)
+                    .font(LoopLook.font(12.5, .medium)).foregroundStyle(LoopShareLook.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 6)
+            .padding(.top, 4)
+            .transition(.opacity)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    /// A warning only: whole is still offered. A redacted code file is checked
+    /// against what was covered, since its sections are its lines one for one.
+    private var keyWarning: String? {
+        guard let lines = target?.keyLines, !lines.isEmpty else { return nil }
+        guard way == .redacted else {
+            return ShareKeyWarning.text(lines).map { $0 + (lines.count == 1 ? " Redacted covers it first." : " Redacted covers them first.") }
+        }
+        guard source.isCode, let configuration else { return nil }
+        let covered = Set(configuration.redactions.compactMap { $0.kind == "BLOCK" ? $0.block : nil })
+        let left = ShareKeyWarning.uncovered(lines, coveredSections: covered)
+        return ShareKeyWarning.text(left).map { $0 + (left.count == 1 ? " It isn\u{2019}t covered." : " They aren\u{2019}t covered.") }
+    }
+
     // MARK: Sending
 
     private var sendBody: some View {
@@ -174,6 +206,7 @@ struct LoopShareFlow: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 8)
             chip
+            keyWarningLine
             addresses.padding(.top, 8)
             Button(action: send) {
                 HStack(spacing: 8) {

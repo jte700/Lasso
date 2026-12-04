@@ -79,7 +79,7 @@ struct LoopSource: Decodable, Identifiable, Equatable {
     let activity: Double
     /// How Lasso read it: "code", "presentation", "pdf" and so on.
     var fileType: String? = nil
-    /// False for code, which is sent as a copy of the file, never as a share link.
+    /// False for a file Lasso makes no share link for.
     var shareable: Bool? = nil
 
     var canShareLink: Bool { shareable ?? true }
