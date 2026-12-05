@@ -85,8 +85,43 @@ final class LoopStore: ObservableObject {
             termsCache.removeAll()
             localURLs.removeAll()
             clearLists()
+            activity = LoopSidebarActivity(overview)
         }
     }
+    /// The views shown before this one, and those gone back from, for the sidebar's arrows.
+    @Published private(set) var backward: [Section] = []
+    @Published private(set) var forward: [Section] = []
+    private var travelling = false
+    var canGoBack: Bool { !backward.isEmpty }
+    var canGoForward: Bool { !forward.isEmpty }
+
+    /// Shows the view shown before this one, as a browser's back.
+    func goBack() {
+        guard let previous = backward.popLast() else { return }
+        if let section { forward.append(section) }
+        travel(to: previous)
+    }
+
+    /// Shows again the view gone back from.
+    func goForward() {
+        guard let next = forward.popLast() else { return }
+        if let section { backward.append(section) }
+        travel(to: next)
+    }
+
+    private func travel(to section: Section) {
+        travelling = true
+        // A directory removed since is passed over for the sources.
+        if case .directory(let id) = section, directory(id) == nil { self.section = .sources } else { self.section = section }
+        travelling = false
+    }
+
+    /// Which review's card is out beside the sidebar.
+    let peek = LoopReviewPeek()
+    /// The lasso shell in the terminal pane, started when the pane first shows.
+    let terminal = LoopTerminalSession()
+    /// What the sidebar tells at a glance, worked out once per read of the library.
+    private(set) var activity = LoopSidebarActivity.empty
     /// Whether each file is on this Mac, asked of the disk once per read of
     /// the library rather than for every row on every redraw.
     private var localURLs: [String: URL?] = [:]
@@ -115,6 +150,14 @@ final class LoopStore: ObservableObject {
             defaults.set(section?.saved, forKey: Self.sectionKey)
             // A new view starts with nothing chosen, as Mail does on another mailbox.
             if section != oldValue { selectedSourceID = nil; selectionNote = nil; reviewFocus = nil }
+            // Each view shown goes on the way back, unless the arrows themselves moved.
+            if section != oldValue, !travelling, let oldValue {
+                backward.append(oldValue)
+                if backward.count > 50 { backward.removeFirst() }
+                forward.removeAll()
+            }
+            // Recent Changes, left, lists everyone's changes when it is next shown.
+            if section != .changes { changesBy = nil }
         }
     }
     @Published var selectedSourceID: String? {
@@ -133,6 +176,10 @@ final class LoopStore: ObservableObject {
     }
     /// Which of the item's links is in view, when it has several.
     @Published var focusedLinkID: String?
+    /// The person or AI Recent Changes lists the changes of, chosen in the sidebar's Editors; nil lists everyone's.
+    @Published var changesBy: String?
+    /// A change to open in Recent Changes, chosen from a directory's preview in the sidebar; taken once it is shown.
+    @Published var changeFocus: String?
     var focusedLink: LoopReviewLink? { reviewFocus?.links.first { $0.id == focusedLinkID } }
     /// What the right side says when the selected row has no file to show,
     /// such as a change that removed one.

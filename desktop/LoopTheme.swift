@@ -48,6 +48,7 @@ enum LoopTheme {
     /// The column headers' height: the window's buttons sit halfway down the sidebar's.
     static let headerHeight: CGFloat = 52
     /// The title bar band at the top of the sidebar, where the window's buttons are.
+    /// The title strip: an empty unified toolbar's height on macOS 26.
     static var titlebarHeight: CGFloat { LoopGlass.isAvailable ? 52 : 38 }
 }
 
@@ -128,11 +129,17 @@ struct LoopColumnDivider: View {
     let range: ClosedRange<Double>
     /// Off beside the floating glass sidebar, whose own edge parts the columns.
     var showsLine = true
+    /// For a column to its right, which widens as the divider moves left.
+    var leftward = false
     @State private var start: Double?
 
     var body: some View {
         LoopHairline(vertical: true)
             .opacity(showsLine ? 1 : 0)
+            // The window is clear for the sidebar's glass, so a line between
+            // two solid columns is drawn on the page's own ground; on its own,
+            // half-clear, it would show the desktop through.
+            .background(showsLine ? LoopTheme.surface : .clear)
             .overlay {
                 Color.clear
                     .frame(width: 9)
@@ -144,7 +151,8 @@ struct LoopColumnDivider: View {
                         .onChanged { value in
                             let origin = start ?? width
                             start = origin
-                            width = min(range.upperBound, max(range.lowerBound, origin + value.translation.width))
+                            let moved = leftward ? -value.translation.width : value.translation.width
+                            width = min(range.upperBound, max(range.lowerBound, origin + moved))
                         }
                         .onEnded { _ in start = nil })
             }

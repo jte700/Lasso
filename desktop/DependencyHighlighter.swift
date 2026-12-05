@@ -20,8 +20,8 @@ final class DependencyHighlighter {
     }
     var onInspect: ((DependencyReference, CGRect) -> Void)?
 
-    private let reader = HighlightReader()
-    private let store: DependencyReferenceStore
+    let reader = HighlightReader()
+    let store: DependencyReferenceStore
     private let view = OverlayView()
     private lazy var panel = OverlayPanel(view: view)
     private var currentContext: HostContext?
@@ -40,7 +40,10 @@ final class DependencyHighlighter {
     /// is deleted only when its text stays missing from the editor where it
     /// last resolved.
     private var lastResolvedElement: [String: AXUIElement] = [:]
-    private var missingSince: [String: Date] = [:]
+    var missingSince: [String: Date] = [:]
+    /// Links whose words left their document a moment ago, kept briefly so a
+    /// cut can still carry them to where it is pasted (ReferencePasteWatch.swift).
+    var recentlyGone: [(reference: DependencyReference, missingSince: Date)] = []
     private static let deletionGrace: TimeInterval = 2
     private var reads = CoalescingGate()
     /// Changes whenever the overlay is hidden, so a read that began before
@@ -200,7 +203,7 @@ final class DependencyHighlighter {
         return id
     }
 
-    private func storeVerifiedInsertion(id: String, objectId: String, versionId: String?, snapshotId: String?,
+    func storeVerifiedInsertion(id: String, objectId: String, versionId: String?, snapshotId: String?,
                                         projectId: String?, label: String,
                                         valueText: String?, sourcePath: String, sourceLocation: String,
                                         anchor: TextAnchor, context: HostContext, videoTime: Double? = nil,
@@ -429,6 +432,7 @@ final class DependencyHighlighter {
                         missingSince[reference.id] = since
                         guard Date().timeIntervalSince(since) >= Self.deletionGrace else { continue }
                         store.remove(id: reference.id)   // no ghost highlights
+                        noteGone(reference, missingSince: since)
                         lastResolvedElement[reference.id] = nil
                         missingSince[reference.id] = nil
                     } else if reference.state != .unresolved {
@@ -748,7 +752,7 @@ final class HighlightReader {
         }
     }
 
-    private let adapter = AccessibilityTextAdapter()
+    let adapter = AccessibilityTextAdapter()
     private let resolutions = TextAnchorResolutionCache()
     private var geometry = HighlightGeometryCache()
     private var observer: AXObserver?

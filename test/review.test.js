@@ -402,6 +402,40 @@ test('A review asked for by name lists its files, reviewers and note, and approv
   assert.equal(undone.state, 'open');
 });
 
+test('The review lists name the files each review holds and when it was asked for, so each can be shown beside its files', (t) => {
+  // Arrange
+  const { reviews, id, save } = folder(t);
+  save('crew.csv', 'Name,Hours\nAda,9\nBo,6\n');
+  reviews.request(id, { title: 'Delays', paths: ['backoff.ts', 'crew.csv'], reviewers: [{ email: 'sam@acme.io' }] }, me);
+
+  // Act
+  const [folderReview] = reviews.folders(me.id);
+  const [asked] = reviews.requests(me.id);
+
+  // Assert
+  assert.deepEqual(folderReview.paths, ['crew.csv'], 'the folder\'s own review names the file edited since it was approved');
+  assert.deepEqual(asked.paths, ['backoff.ts', 'crew.csv'], 'a review asked for by name names its files in the order chosen');
+  assert.equal(asked.files, 2, 'the count is still given');
+  assert.ok(Date.parse(asked.at) > 0, 'it says when it was asked for');
+});
+
+test('A review asked for keeps the priority it was given, medium when none was, and the list says who asked for it', (t) => {
+  // Arrange
+  const { app, reviews, id } = folder(t);
+  reviews.request(id, { title: 'Delays', paths: ['backoff.ts'], priority: 'high' }, dana);
+  reviews.request(id, { title: 'Crew', paths: ['crew.csv'] }, me);
+
+  // Act
+  const listed = reviews.requests(me.id).sort((a, b) => a.title.localeCompare(b.title));
+  const unknown = () => reviews.request(id, { paths: ['crew.csv'], priority: 'whenever' }, me);
+
+  // Assert
+  assert.deepEqual(listed.map((item) => [item.title, item.priority, item.requestedBy.name]),
+    [['Crew', 'medium', app.authorship.identity.settings().name], ['Delays', 'high', 'Dana Walker']]);
+  assert.equal(reviews.requestSummary(listed[1].id, me.id).priority, 'high', 'a review read on its own says its priority too');
+  assert.throws(unknown, /Priority is low, medium or high/);
+});
+
 test('A review request needs a file in its folder, and a reviewer needs an email address', (t) => {
   // Arrange
   const { reviews, id } = folder(t);

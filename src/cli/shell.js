@@ -76,6 +76,7 @@ class Shell {
     this.output.write(`${move.hide}\u001b[?2004h`);
     this.exitPromise = new Promise((resolve) => { this.resolveExit = resolve; });
     const restore = () => this.output.write(`${move.show}\u001b[?2004l`);
+    this.restoreOnExit = restore;
     process.once('exit', restore);
     this.output.on('resize', () => this.render());
 
@@ -154,6 +155,22 @@ class Shell {
       dataDir: hello?.dataDir ?? this.resolvedDataDir ?? this.dataDir, version: this.version,
       loading, error, frame, spinner: SPINNER_FRAMES[this.frame++ % SPINNER_FRAMES.length],
     });
+  }
+
+  /**
+   * The terminal went away (its window closed, or the app holding it quit
+   * without a word, as a pseudo-terminal's app does): leave quietly, writing
+   * nothing, since there is nothing left to write to.
+   */
+  async hangUp() {
+    if (this.closed) return;
+    clearInterval(this.ticker);
+    this.stopWatching(false);
+    this.closed = true;
+    if (this.restoreOnExit) process.removeListener('exit', this.restoreOnExit);
+    saveHistory(this.editor.history, this.historyFile);
+    await this.backend.close().catch(() => {});
+    this.resolveExit(0);
   }
 
   async exit(code = 0) {
@@ -395,6 +412,9 @@ class Shell {
     readline.emitKeypressEvents(this.input);
     if (this.input.isTTY) this.input.setRawMode(true);
     this.input.resume();
+    const hangUp = () => this.hangUp();
+    this.input.once('end', hangUp);
+    this.input.once('error', hangUp);
     this.input.on('keypress', (sequence, key = {}) => {
       try {
         this.key(sequence, key);

@@ -500,7 +500,7 @@ final class AccessibilityTextAdapter: HostTextAdapter {
         return NSAttributedString(string: text)
     }
 
-    private func selectedTextRange(_ element: AXUIElement) -> NSRange? {
+    func selectedTextRange(_ element: AXUIElement) -> NSRange? {
         guard let value = attribute(element, kAXSelectedTextRangeAttribute as String),
               CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
         var range = CFRange()

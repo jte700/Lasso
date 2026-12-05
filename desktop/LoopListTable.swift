@@ -492,10 +492,25 @@ struct LoopTitleRow: View {
     @ObservedObject var store: LoopStore
     /// Room on the left for the window's buttons, when no sidebar sits under them.
     var leading: CGFloat = 0
+    var sidebarHidden = false
+    /// Hides and shows the sidebar, from the button at the row's start, as Up's.
+    var toggleSidebar: (() -> Void)? = nil
+    var terminalOpen = false
+    /// Shows and hides the lasso terminal beside the page.
+    var toggleTerminal: (() -> Void)? = nil
 
     var body: some View {
-        HStack(spacing: 10) {
-            icon
+        HStack(spacing: 8) {
+            if let toggleSidebar {
+                Button(action: toggleSidebar) {
+                    LoopLucideIcon(icon: .panelLeft, size: 16, color: LoopTheme.secondaryInk)
+                        .environment(\.loopIconStroke, 1.7)
+                }
+                .buttonStyle(LoopSidebarToolStyle())
+                .help(sidebarHidden ? "Show Sidebar (\u{2303}\u{2318}S)" : "Hide Sidebar (\u{2303}\u{2318}S)")
+                .accessibilityLabel(sidebarHidden ? "Show Sidebar" : "Hide Sidebar")
+                Text("/").foregroundStyle(LoopTheme.tertiaryInk).font(LoopTreeStyle.font(14))
+            }
             HStack(spacing: 8) {
                 ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                     if index > 0 { Text("/").foregroundStyle(LoopTheme.tertiaryInk) }
@@ -506,28 +521,25 @@ struct LoopTitleRow: View {
                     }
                 }
             }
-            .font(LoopLook.font(15, .medium))
+            .font(LoopTreeStyle.font(14))
             .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
+            if let toggleTerminal {
+                Button(action: toggleTerminal) {
+                    LoopLucideIcon(icon: .squareTerminal, size: 16, color: terminalOpen ? LoopTheme.ink : LoopTheme.secondaryInk)
+                        .environment(\.loopIconStroke, 1.7)
+                }
+                .buttonStyle(LoopSidebarToolStyle())
+                .help(terminalOpen ? "Hide the lasso terminal (\u{2303}`)" : "Open the lasso terminal beside the page (\u{2303}`)")
+                .accessibilityLabel(terminalOpen ? "Hide Terminal" : "Show Terminal")
+            }
             LoopNotificationBell(store: store, reviews: store.reviews)
-                .scaleEffect(0.84)
+                .scaleEffect(0.72)
         }
-        .padding(.leading, leading + 14)
+        .padding(.leading, leading + 12)
         .padding(.trailing, 10)
         .frame(height: LoopTheme.titlebarHeight)
         .background(LoopWindowDragArea())
-    }
-
-    @ViewBuilder private var icon: some View {
-        switch store.section ?? .sources {
-        case .sources: LoopLucideIcon(icon: .layers, color: LoopTheme.secondaryInk)
-        case .changes: LoopLucideIcon(icon: .history, color: LoopTheme.secondaryInk)
-        case .links: LoopLucideIcon(icon: .link, color: LoopTheme.secondaryInk)
-        case .review: LoopLucideIcon(icon: .triangleAlert, color: LoopTheme.secondaryInk)
-        case .reviews: LoopLucideIcon(icon: .fileDiff, color: LoopTheme.secondaryInk)
-        case .network: LoopLucideIcon(icon: .network, color: LoopTheme.secondaryInk)
-        case .directory(let id): LoopLucideIcon(icon: .folder, color: store.directory(id)?.color ?? LoopTheme.secondaryInk)
-        }
     }
 
     private var steps: [LoopBreadcrumb.Step] {

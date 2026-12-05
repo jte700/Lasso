@@ -91,6 +91,7 @@ final class LoopWindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         store.stopRefreshing()
+        // The lasso shell keeps running, so the terminal pane finds it again when the window comes back.
         onClose?()
     }
 }

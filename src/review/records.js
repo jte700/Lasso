@@ -173,14 +173,14 @@ export class ReviewRecords {
 
   // MARK: Reviews asked for by name
 
-  /** A review asked for: its title, note, files and reviewers, numbered within its folder. */
-  createRequest(projectId, { title, note, paths, reviewers }, actorInput) {
+  /** A review asked for: its title, note, priority, files and reviewers, numbered within its folder. */
+  createRequest(projectId, { title, note, priority = 'medium', paths, reviewers }, actorInput) {
     const actor = this.actor(actorInput);
     const requestId = id();
     transaction(this.db, () => {
       const number = (this.db.prepare('SELECT MAX(number) AS last FROM review_requests WHERE project_id = ?').get(projectId)?.last ?? 0) + 1;
-      this.db.prepare(`INSERT INTO review_requests(id, project_id, number, title, note, requested_by_actor_id, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)`).run(requestId, projectId, number, title || `Review ${number}`, note || null, actor.id, now());
+      this.db.prepare(`INSERT INTO review_requests(id, project_id, number, title, note, priority, requested_by_actor_id, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(requestId, projectId, number, title || `Review ${number}`, note || null, priority, actor.id, now());
       paths.forEach((path, position) => this.db.prepare('INSERT OR IGNORE INTO review_request_files(request_id, path, position) VALUES (?, ?, ?)')
         .run(requestId, path, position));
       reviewers.forEach((reviewer, position) => this.db.prepare(`INSERT OR IGNORE INTO review_request_reviewers(request_id, email, name, position)
@@ -197,7 +197,7 @@ export class ReviewRecords {
       WHERE r.id = ?`).get(requestId);
     if (!row) throw new HttpError(404, 'That review is gone.');
     return {
-      id: row.id, projectId: row.project_id, number: row.number, title: row.title, note: row.note, at: row.created_at,
+      id: row.id, projectId: row.project_id, number: row.number, title: row.title, note: row.note, priority: row.priority, at: row.created_at,
       requestedBy: actorOf(row, 'by'),
       approved: row.approved_at ? { at: row.approved_at, by: actorOf(row, 'approver') } : null,
       paths: this.db.prepare('SELECT path FROM review_request_files WHERE request_id = ? ORDER BY position').all(requestId).map((file) => file.path),
