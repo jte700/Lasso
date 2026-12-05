@@ -16,10 +16,23 @@ const HEADERS = {
   'x-content-type-options': 'nosniff',
   'x-robots-tag': 'noindex, nofollow, noarchive',
   // Even a modified client cannot publish active content on the marketing origin.
-  'content-security-policy': "sandbox allow-same-origin allow-downloads; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+  'content-security-policy': "sandbox allow-same-origin allow-downloads; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; font-src data:; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
 };
 const json = (status, value) => new Response(JSON.stringify(value), { status, headers: { ...HEADERS, 'content-type': 'application/json' } });
-const unavailable = status => new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Share unavailable · Lasso</title><body><h1>This share is unavailable</h1><p>The link is invalid, expired, or has been revoked. Ask the sender for a new link.</p></body></html>', {
+// Lasso's recipient look: the app icon on a near-black page with warm white type, a warm paper in light mode.
+const UNAVAILABLE_PAGE = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+  + '<link rel="icon" href="/assets/img/app-icon.svg" type="image/svg+xml"><title>Share unavailable · Lasso</title><style>'
+  + ':root{color-scheme:light dark;--canvas:#f6f5f0;--text:rgba(11,11,10,.9);--text2:rgba(11,11,10,.62);--line:rgba(11,11,10,.1)}'
+  + '@media(prefers-color-scheme:dark){:root{--canvas:#0b0b0a;--text:#f6f4ec;--text2:rgba(246,244,236,.64);--line:rgba(246,244,236,.1)}}'
+  + 'body{margin:0;min-height:100vh;background:var(--canvas);color:var(--text);font:13.5px/1.5 Figtree,-apple-system,BlinkMacSystemFont,system-ui,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}'
+  + 'header{display:flex;min-height:52px;align-items:center;gap:9px;padding:8px 24px;border-bottom:1px solid var(--line);font-size:15px;font-weight:600;letter-spacing:-.025em}'
+  + 'header span{margin-left:2px;padding-left:10px;border-left:1px solid var(--line);color:var(--text2);font-size:12.5px;font-weight:500;letter-spacing:-.005em}'
+  + 'img{display:block;border-radius:22.5%;box-shadow:0 0 0 1px var(--line)}main{display:grid;justify-items:center;gap:8px;max-width:420px;margin:0 auto;padding:clamp(56px,16vh,140px) 24px 48px;text-align:center}'
+  + 'main img{margin-bottom:12px;box-shadow:0 0 0 1px var(--line),0 14px 34px -14px rgba(0,0,0,.55)}h1{margin:0;font-size:21px;font-weight:600;letter-spacing:-.025em}p{margin:0;color:var(--text2);text-wrap:pretty}'
+  + '</style></head><body><header><img src="/assets/img/app-icon.svg" width="24" height="24" alt="">Lasso<span>Shared source</span></header>'
+  + '<main><img src="/assets/img/app-icon.svg" width="64" height="64" alt=""><h1>This share is unavailable</h1>'
+  + '<p>The link is invalid, expired, or has been revoked. Ask the sender for a new link.</p></main></body></html>';
+const unavailable = status => new Response(UNAVAILABLE_PAGE, {
   status, headers: { ...HEADERS, 'content-type': 'text/html; charset=utf-8' },
 });
 

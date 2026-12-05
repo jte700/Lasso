@@ -55,7 +55,7 @@ export function sendJson(response, status, value) {
 // Recipient pages run no script and load nothing from elsewhere. If shared
 // text ever escaped its escaping, the browser would still refuse to run it.
 export const SHARE_PAGE_HEADERS = {
-  'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; font-src data:; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'x-content-type-options': 'nosniff',
 };
 
