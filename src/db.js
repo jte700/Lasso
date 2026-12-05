@@ -17,7 +17,8 @@ export function openDatabase(config) {
   // A large index write grows the write-ahead log, and SQLite keeps the file
   // at its largest size unless told otherwise. One re-read left it at 650 MB.
   db.exec(`PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;
-    PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}; PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
+    PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}; PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};
+    PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;`);
 
   const hasMigrations = db
     .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'")
@@ -202,6 +203,7 @@ export function openDatabase(config) {
   // memory, never in SQL, so its index only stored the text a second time.
   // Dropped here rather than in a migration, which replaying 001 would undo.
   db.exec('DROP INDEX IF EXISTS snapshot_files_path_idx; DROP INDEX IF EXISTS scientific_object_search_idx;');
+  db.exec('PRAGMA optimize');
 
   return db;
 }
@@ -228,7 +230,9 @@ function allowMarkedShares(db) {
       INSERT INTO object_share_grants_rebuilt (${columns}) SELECT ${columns} FROM object_share_grants;
       DROP TABLE object_share_grants;
       ALTER TABLE object_share_grants_rebuilt RENAME TO object_share_grants;
-      CREATE INDEX IF NOT EXISTS object_share_grant_object_idx ON object_share_grants(object_id, revoked_at, created_at DESC);`));
+      CREATE INDEX IF NOT EXISTS object_share_grant_object_idx ON object_share_grants(object_id, revoked_at, created_at DESC);
+      CREATE INDEX IF NOT EXISTS object_share_grants_project_created_idx ON object_share_grants(project_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS object_share_grants_revoked_idx ON object_share_grants(revoked_at);`));
   } finally {
     db.exec('PRAGMA foreign_keys = ON');
   }

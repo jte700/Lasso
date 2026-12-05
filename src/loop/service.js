@@ -25,6 +25,8 @@ const MAX_FILE_VERSIONS = 20;
 
 /** Files listed in one read. Past this the window says the list is partial. */
 export const MAX_LOOP_SOURCES = 25_000;
+/** Needs Review items sent inline in /api/loop; the rest page through /api/loop/review. */
+export const MAX_LOOP_REVIEW = 500;
 /** Visits closer together than this count once, as recommendation usage does. */
 export const VISIT_SESSION_MS = 30 * 60 * 1000;
 // Share links expire and the history window moves, so a read is rebuilt at
@@ -32,6 +34,38 @@ export const VISIT_SESSION_MS = 30 * 60 * 1000;
 const REFRESH_BUCKET_MS = 10 * 60 * 1000;
 const MAX_OUTGOING_LINKS = 300;
 const MAX_RECEIVED_LINKS = 300;
+
+/** Allocates `total` source slots fairly across `directories` so one huge folder cannot starve the rest. */
+export function fairDirectoryBudgets(directories, total = MAX_LOOP_SOURCES) {
+  const counts = directories.map((directory) => Math.max(0, directory.fileCount ?? 0));
+  const sum = counts.reduce((acc, n) => acc + n, 0);
+  if (sum <= total || !directories.length) return counts.map(() => total);
+  const budgets = new Array(directories.length).fill(0);
+  let remaining = total;
+  let active = directories.map((_, index) => index).filter((index) => counts[index] > 0);
+  while (remaining > 0 && active.length > 0) {
+    const share = Math.max(1, Math.floor(remaining / active.length));
+    const nextActive = [];
+    for (const index of active) {
+      if (remaining <= 0) break;
+      const need = counts[index] - budgets[index];
+      const give = Math.min(need, share, remaining);
+      budgets[index] += give;
+      remaining -= give;
+      if (budgets[index] < counts[index]) nextActive.push(index);
+    }
+    if (nextActive.length === active.length && remaining < active.length) {
+      for (const index of nextActive) {
+        if (remaining <= 0) break;
+        budgets[index] += 1;
+        remaining -= 1;
+      }
+      break;
+    }
+    active = nextActive;
+  }
+  return budgets;
+}
 
 /** What a link carries, as the card names it: the value, else its label, else the words linked. */
 const linkedWords = (dependency) => dependency.source?.valueText || dependency.source?.label || dependency.spanText || null;
@@ -54,7 +88,10 @@ export class LoopService {
     // What a text file links to and names never changes for the same bytes.
     this.texts = new BoundedCache({ maxEntries: 50_000 });
     // Creation dates per directory version; reading them stats every file.
-    this.births = new BoundedCache({ maxEntries: 64 });
+    this.births = new BoundedCache({ maxEntries: 1_024 });
+    this.folderBirths = new BoundedCache({ maxEntries: 1_024 });
+    this.lastActiveReview = [];
+    this.lastDismissedReview = [];
     /**
      * How a directory's current copy of a worksheet shows `value` in the cell
      * `anchor` names ("18,400"), or null; one format per file, whichever
@@ -81,7 +118,9 @@ export class LoopService {
   current() {
     const key = this.revisionKey();
     if (this.cache?.key !== key) {
-      this.cache = { key, value: this.build(), tag: `"${crypto.createHash('sha256').update(key).digest('base64url').slice(0, 24)}"` };
+      const value = this.build();
+      const json = Buffer.from(JSON.stringify(value));
+      this.cache = { key, value, json, tag: `"${crypto.createHash('sha256').update(key).digest('base64url').slice(0, 24)}"` };
     }
     return this.cache;
   }
@@ -94,22 +133,185 @@ export class LoopService {
       (SELECT COUNT(*) || ':' || COALESCE(MAX(revoked_at), '') FROM object_share_grants) AS shares,
       (SELECT COUNT(*) || ':' || COALESCE(MAX(revoked_at), '') FROM dependency_share_grants) AS dependency_shares,
       (SELECT COUNT(*) FROM claim_dependency_versions) AS links,
-      (SELECT COUNT(*) || ':' || COALESCE(MAX(detected_at), '') FROM index_failures WHERE resolved_at IS NULL) AS failures
+      (SELECT COUNT(*) || ':' || COALESCE(MAX(detected_at), '') FROM index_failures WHERE resolved_at IS NULL) AS failures,
+      (SELECT COUNT(*) || ':' || COALESCE(MAX(dismissed_at), '') FROM loop_dismissed_notifications) AS dismissed
     `).get();
     return [this.started, this.workspace.revision(), ...Object.values(signature),
       Math.floor(this.now() / REFRESH_BUCKET_MS)].join('#');
+  }
+
+  dismissedMap() {
+    return new Map(this.db.prepare('SELECT item_id, fingerprint FROM loop_dismissed_notifications')
+      .all().map((row) => [row.item_id, row.fingerprint]));
+  }
+
+  dismissNotifications(input) {
+    const raw = Array.isArray(input?.items) ? input.items
+      : Array.isArray(input?.itemIds) ? input.itemIds.map((id) => ({ id }))
+      : typeof input?.itemId === 'string' ? [{ id: input.itemId, fingerprint: input.fingerprint }] : [];
+    const items = raw
+      .map((entry) => (typeof entry === 'string' ? { id: entry, fingerprint: '' }
+        : { id: entry?.id, fingerprint: typeof entry?.fingerprint === 'string' ? entry.fingerprint : '' }))
+      .filter((entry) => typeof entry.id === 'string' && entry.id.length > 0 && entry.id.length <= 512);
+    if (!items.length) throw new HttpError(400, 'Choose one or more notifications to dismiss.');
+    const timestamp = new Date(this.now()).toISOString();
+    const stmt = this.db.prepare(`INSERT INTO loop_dismissed_notifications (item_id, fingerprint, dismissed_at)
+      VALUES (?, ?, ?) ON CONFLICT(item_id) DO UPDATE SET fingerprint = excluded.fingerprint, dismissed_at = excluded.dismissed_at`);
+    for (const item of items) stmt.run(item.id, item.fingerprint, timestamp);
+    this.cache = null;
+    return { dismissed: items.length };
+  }
+
+  restoreNotifications(input = {}) {
+    if (input?.all) {
+      const result = this.db.prepare('DELETE FROM loop_dismissed_notifications').run();
+      this.cache = null;
+      return { restored: Number(result.changes) };
+    }
+    const ids = Array.isArray(input?.itemIds) ? input.itemIds
+      : typeof input?.itemId === 'string' ? [input.itemId] : [];
+    const valid = ids.filter((id) => typeof id === 'string' && id.length > 0 && id.length <= 512);
+    if (!valid.length) throw new HttpError(400, 'Choose one or more dismissed notifications to restore.');
+    const stmt = this.db.prepare('DELETE FROM loop_dismissed_notifications WHERE item_id = ?');
+    let restored = 0;
+    for (const id of valid) restored += Number(stmt.run(id).changes);
+    this.cache = null;
+    return { restored };
+  }
+
+  reviewPage({ offset = 0, limit = 100, kind = null, query = '', includeDismissed = false } = {}) {
+    this.current();
+    const start = Math.max(0, Number.isFinite(Number(offset)) ? Math.trunc(Number(offset)) : 0);
+    const pageLimit = Math.min(500, Math.max(1, Number.isFinite(Number(limit)) ? Math.trunc(Number(limit)) : 100));
+    const q = String(query ?? '').trim().toLowerCase();
+    const pool = includeDismissed ? [...this.lastActiveReview, ...this.lastDismissedReview] : this.lastActiveReview;
+    const filtered = pool.filter((item) => {
+      if (kind && item.kind !== kind) return false;
+      if (!q) return true;
+      return (item.path ?? '').toLowerCase().includes(q)
+        || (item.title ?? '').toLowerCase().includes(q)
+        || (item.detail ?? '').toLowerCase().includes(q);
+    });
+    const items = filtered.slice(start, start + pageLimit);
+    return { items, total: filtered.length, offset: start, limit: pageLimit,
+      hasMore: start + items.length < filtered.length,
+      dismissedCount: this.lastDismissedReview.length };
+  }
+
+  /** Lightweight summary payload (directories + counts) with its own ETag. */
+  summary() {
+    const { value, tag } = this.current();
+    if (!this.cache.summaryJson) {
+      const payload = {
+        generatedAt: value.generatedAt,
+        directories: value.directories,
+        counts: {
+          sources: value.sources.length,
+          sourcesTruncated: value.sourcesTruncated,
+          review: value.review.length,
+          reviewTotal: value.reviewTotal ?? value.review.length,
+          reviewTruncated: Boolean(value.reviewTruncated),
+          dismissedReview: value.dismissedReviewCount ?? 0,
+          history: value.history.length,
+          outgoing: value.links?.outgoing?.length ?? 0,
+          received: value.links?.received?.length ?? 0,
+          edges: value.network?.edges?.length ?? 0,
+        },
+      };
+      this.cache.summaryJson = Buffer.from(JSON.stringify(payload));
+      this.cache.summaryTag = `"s-${tag.slice(1, -1)}"`;
+    }
+    return { json: this.cache.summaryJson, tag: this.cache.summaryTag };
+  }
+
+  /** Paginated sources slice, optionally scoped to one directory and search query. */
+  sourcesPage({ directory = null, query = '', offset = 0, limit = 100 } = {}) {
+    const { value } = this.current();
+    const start = Math.max(0, Number.isFinite(Number(offset)) ? Math.trunc(Number(offset)) : 0);
+    const pageLimit = Math.min(500, Math.max(1, Number.isFinite(Number(limit)) ? Math.trunc(Number(limit)) : 100));
+    const q = String(query ?? '').trim().toLowerCase();
+    let pool = value.sources;
+    if (directory) {
+      const dir = value.directories.find((entry) => entry.id === directory);
+      // If this directory's files were truncated in the global 25k overview, read its full manifest directly.
+      if (dir && dir.listedCount < dir.fileCount) {
+        const listedById = new Map(value.sources.filter((s) => s.directoryId === directory).map((s) => [s.id, s]));
+        const { listed } = this.filesOf(dir, Number.MAX_SAFE_INTEGER);
+        pool = listed.map((file) => listedById.get(file.id) ?? {
+          ...file, lastUsedAt: null, counts: EMPTY_COUNTS, activeShares: 0, activity: 0,
+        });
+      } else {
+        pool = value.sources.filter((source) => source.directoryId === directory);
+      }
+    }
+    const filtered = q ? pool.filter((source) => (source.name ?? '').toLowerCase().includes(q)
+      || (source.path ?? '').toLowerCase().includes(q)) : pool;
+    const items = filtered.slice(start, start + pageLimit);
+    return { items, total: filtered.length, offset: start, limit: pageLimit, hasMore: start + items.length < filtered.length };
+  }
+
+  /** Paginated Recent Changes history slice. */
+  historyPage({ directory = null, offset = 0, limit = 50 } = {}) {
+    const { value } = this.current();
+    const start = Math.max(0, Number.isFinite(Number(offset)) ? Math.trunc(Number(offset)) : 0);
+    const pageLimit = Math.min(500, Math.max(1, Number.isFinite(Number(limit)) ? Math.trunc(Number(limit)) : 50));
+    const pool = directory ? value.history.filter((entry) => entry.directoryId === directory) : value.history;
+    const items = pool.slice(start, start + pageLimit);
+    return { items, total: pool.length, offset: start, limit: pageLimit, hasMore: start + items.length < pool.length };
+  }
+
+  /** Paginated outgoing shares or received links slice. */
+  linksPage({ tab = 'outgoing', offset = 0, limit = 100 } = {}) {
+    const { value } = this.current();
+    const start = Math.max(0, Number.isFinite(Number(offset)) ? Math.trunc(Number(offset)) : 0);
+    const pageLimit = Math.min(500, Math.max(1, Number.isFinite(Number(limit)) ? Math.trunc(Number(limit)) : 100));
+    const pool = tab === 'received' ? (value.links?.received ?? []) : (value.links?.outgoing ?? []);
+    const items = pool.slice(start, start + pageLimit);
+    return { tab: tab === 'received' ? 'received' : 'outgoing', items, total: pool.length,
+      offset: start, limit: pageLimit, hasMore: start + items.length < pool.length };
+  }
+
+  /** Scoped network payload (single directory or top connected files). */
+  networkView({ directory = null, maxFiles = 80 } = {}) {
+    const { value } = this.current();
+    const cap = Math.min(500, Math.max(10, Number.isFinite(Number(maxFiles)) ? Math.trunc(Number(maxFiles)) : 80));
+    const directories = directory ? value.directories.filter((entry) => entry.id === directory) : value.directories;
+    const dirIds = new Set(directories.map((entry) => entry.id));
+    const candidateSources = directory
+      ? value.sources.filter((source) => dirIds.has(source.directoryId))
+      : value.sources;
+    const candidateIds = new Set(candidateSources.map((source) => source.id));
+    const allEdges = value.network?.edges ?? [];
+    const scopedEdges = allEdges.filter((edge) => candidateIds.has(edge.a) && candidateIds.has(edge.b));
+    const connected = new Set();
+    for (const edge of scopedEdges) { connected.add(edge.a); connected.add(edge.b); }
+    const picked = (connected.size ? candidateSources.filter((s) => connected.has(s.id)) : candidateSources)
+      .sort((a, b) => b.activity - a.activity)
+      .slice(0, cap);
+    const pickedIds = new Set(picked.map((source) => source.id));
+    return {
+      directories,
+      sources: picked,
+      edges: scopedEdges.filter((edge) => pickedIds.has(edge.a) && pickedIds.has(edge.b)),
+      truncated: candidateSources.length > picked.length,
+    };
   }
 
   build() {
     const now = this.now();
     const state = this.workspace.state();
     const directories = this.directoryRows(state);
-    let budget = MAX_LOOP_SOURCES;
+    const budgets = fairDirectoryBudgets(directories, MAX_LOOP_SOURCES);
+    let remaining = MAX_LOOP_SOURCES;
+    let truncated = false;
     const files = [];
-    for (const directory of directories) {
-      const listed = this.filesOf(directory, budget);
+    for (let index = 0; index < directories.length; index += 1) {
+      const directory = directories[index];
+      const cap = Math.min(budgets[index], remaining);
+      const { listed, hadMore } = this.filesOf(directory, cap);
       files.push(...listed);
-      budget -= listed.length;
+      remaining -= listed.length;
+      if (hadMore) truncated = true;
     }
     const fileIds = new Set(files.map((file) => file.id));
     const byPath = new Map(files.map((file) => [`${file.directoryId}\u0000${file.path}`, file]));
@@ -183,24 +385,40 @@ export class LoopService {
       };
     });
 
-    const review = [
+    const allReview = [
       ...directoryReviewItems(directories),
       ...linkReviewItems(dependencies, fileIdAt, this.shownValue),
       ...directories.filter((directory) => directory.active && directory.available)
         .flatMap((directory) => readingReviewItems(directory.id, this.terminal.indexing.failures(directory.id), fileIdAt)),
       ...shareReviewItems(outgoing),
     ];
+    const dismissed = this.dismissedMap();
+    const activeReview = [];
+    const dismissedReview = [];
+    for (const item of allReview) {
+      const fingerprint = dismissed.get(item.id);
+      if (fingerprint !== undefined && (fingerprint === '' || fingerprint === (item.detail ?? ''))) {
+        dismissedReview.push({ ...item, dismissed: true });
+      } else {
+        activeReview.push(item);
+      }
+    }
+    this.lastActiveReview = activeReview;
+    this.lastDismissedReview = dismissedReview;
 
     const history = recentHistory(this.db, directories.map((directory) => directory.id), now, { shown: this.shownValue });
     return {
       generatedAt: new Date(now).toISOString(),
-      truncated: budget <= 0,
+      truncated: truncated || remaining <= 0,
       directories: summarized,
       sources,
       history: history.entries.map((entry) => ({ ...entry, fileId: fileIds.has(entry.fileId) ? entry.fileId : null })),
       historyTruncated: history.truncated,
       links: { outgoing: outgoing.slice(0, MAX_OUTGOING_LINKS), received: received.slice(0, MAX_RECEIVED_LINKS) },
-      review,
+      review: activeReview.slice(0, MAX_LOOP_REVIEW),
+      reviewTotal: activeReview.length,
+      reviewTruncated: activeReview.length > MAX_LOOP_REVIEW,
+      dismissedReviewCount: dismissedReview.length,
       network: { edges: network.edges() },
     };
   }
@@ -233,16 +451,24 @@ export class LoopService {
 
   folderBirth(directory) {
     if (!directory.available || directory.availability === 'offline') return null;
-    try { return iso(fs.statSync(directory.rootPath).birthtimeMs); } catch { return null; }
+    const key = `${directory.id}:${directory.rootPath}`;
+    const cached = this.folderBirths.get(key);
+    if (cached !== undefined) return cached;
+    let birth = null;
+    try { birth = iso(fs.statSync(directory.rootPath).birthtimeMs); } catch { birth = null; }
+    this.folderBirths.set(key, birth);
+    return birth;
   }
 
   filesOf(directory, budget) {
-    if (budget <= 0) return [];
-    const files = this.timeline.snapshotFiles(directory.snapshotId).slice(0, budget);
+    if (budget <= 0) return { listed: [], hadMore: (directory.fileCount ?? 0) > 0 };
+    const all = this.timeline.snapshotFiles(directory.snapshotId);
+    const hadMore = all.length > budget;
+    const files = hadMore ? all.slice(0, budget) : all;
     const firstSeen = new Map(this.db.prepare('SELECT id, created_at FROM project_files WHERE project_id = ?')
       .all(directory.id).map((row) => [row.id, row.created_at]));
     const births = this.birthTimes(directory, files);
-    return files.map((file) => ({
+    const listed = files.map((file) => ({
       id: file.projectFileId,
       directoryId: directory.id,
       path: file.path,
@@ -257,6 +483,7 @@ export class LoopService {
       // When the file was made, where the disk says; otherwise when Lasso first saw it.
       createdAt: births.get(file.path) ?? firstSeen.get(file.projectFileId) ?? null,
     }));
+    return { listed, hadMore };
   }
 
   birthTimes(directory, files) {
@@ -294,7 +521,9 @@ export class LoopService {
   /** Share links made from this Mac, newest first, each tied to its file. */
   outgoingLinks(directories, fileIdAt) {
     const base = this.objectShares?.baseUrl().replace(/\/+$/, '') ?? '';
-    return directories.flatMap((directory) => this.terminal.graph.shares(directory.id, { includeRevoked: true, includeExpired: true })
+    return directories.flatMap((directory) => this.terminal.graph.shares(directory.id, {
+      includeRevoked: true, includeExpired: true, limit: MAX_OUTGOING_LINKS,
+    })
       .map((share) => ({
         id: share.id, token: share.token, kind: share.kind,
         url: share.url.startsWith('/') ? `${base}${share.url}` : share.url,
@@ -372,8 +601,8 @@ export class LoopService {
    */
   shareTarget(input) {
     const { project, file } = this.currentFile(input);
-    const objects = this.terminal.graph.namedObjects(project.id)
-      .filter((object) => object.path === file.path && (!object.projectId || object.projectId === project.id));
+    const rows = this.timeline.objectVersions.forPath(project.currentSnapshotId, file.path);
+    const objects = rows.map((row) => this.dependencies.mappedObject(row, project.currentSnapshotId));
     const chosen = objects.find(isWholeFile) ?? objects[0];
     if (!chosen) throw new HttpError(404, 'Lasso hasn’t indexed anything in this file, so it can’t make a share link for it.');
     return { projectId: project.id, objectId: chosen.id, versionId: chosen.versionId ?? null,

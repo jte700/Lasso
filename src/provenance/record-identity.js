@@ -10,6 +10,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { openSecretJson, sealSecretJson } from '../secrets.js';
 
 const FOLDER = 'ai-record';
 const KEY_FILE = 'identity.json';
@@ -50,6 +51,7 @@ function accountName() {
 export class RecordIdentity {
   /** `dataDir` is the library; nothing is written there until a record is signed or a choice is saved. */
   constructor({ dataDir }) {
+    this.dataDir = dataDir || null;
     this.folder = dataDir ? path.join(dataDir, FOLDER) : null;
     this.cachedKey = undefined;
     this.cachedName = null;
@@ -57,14 +59,20 @@ export class RecordIdentity {
 
   read(name) {
     if (!this.folder) return null;
-    try { return JSON.parse(fs.readFileSync(path.join(this.folder, name), 'utf8')); } catch { return null; }
+    try {
+      const raw = fs.readFileSync(path.join(this.folder, name), 'utf8');
+      return name === KEY_FILE ? openSecretJson(this.dataDir, raw) : JSON.parse(raw);
+    } catch { return null; }
   }
 
   write(name, value, mode = 0o644) {
     fs.mkdirSync(this.folder, { recursive: true });
     const target = path.join(this.folder, name);
     const temporary = `${target}.${process.pid}.tmp`;
-    fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode });
+    const serialized = name === KEY_FILE
+      ? sealSecretJson(this.dataDir, value)
+      : `${JSON.stringify(value, null, 2)}\n`;
+    fs.writeFileSync(temporary, serialized, { mode });
     fs.renameSync(temporary, target);
   }
 

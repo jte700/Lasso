@@ -103,7 +103,7 @@ private struct LoopChangeBody: View {
     @State private var showsRecalculated = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        LazyVStack(alignment: .leading, spacing: 0) {
             if let lines = detail.lines, !lines.hunks.isEmpty {
                 caption(LoopChangeWords.lineSummary(lines), counts: (lines.added, lines.removed))
                 LoopDiffLines(lines: lines, code: detail.isCode)
@@ -227,11 +227,12 @@ private struct LoopRecalculatedFold: View {
 private struct LoopDiffLines: View {
     let lines: LoopChangeDetail.Lines
     let code: Bool
+    @State private var marksByHunk: [Int: [Int: [NSRange]]] = [:]
 
     var body: some View {
         let widest = lines.hunks.flatMap(\.lines).flatMap { [$0.before ?? 0, $0.after ?? 0] }.max() ?? 0
         let gutter = CGFloat(String(widest).count) * 8 + 16
-        VStack(alignment: .leading, spacing: 0) {
+        LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(Array(lines.hunks.enumerated()), id: \.offset) { index, hunk in
                 if index > 0 {
                     Text("\u{22EF}").font(LoopLook.font(13)).foregroundStyle(LoopLook.ink3)
@@ -240,7 +241,7 @@ private struct LoopDiffLines: View {
                         .frame(height: 26)
                         .background(LoopLook.rgb(0x000000, 0.18))
                 }
-                let marks = LoopChangeWords.changedWords(in: hunk.lines)
+                let marks = marksByHunk[index] ?? [:]
                 ForEach(Array(hunk.lines.enumerated()), id: \.offset) { offset, line in
                     LoopDiffLine(line: line, marks: marks[offset] ?? [], gutter: gutter, code: code)
                 }
@@ -249,6 +250,19 @@ private struct LoopDiffLines: View {
         .padding(.vertical, 8)
         .overlay(alignment: .top) { LoopLook.line2.frame(height: 1) }
         .textSelection(.enabled)
+        .onAppear(perform: computeMarks)
+        .onChange(of: lines) { _ in computeMarks() }
+    }
+
+    private func computeMarks() {
+        let hunks = lines.hunks
+        DispatchQueue.global(qos: .userInitiated).async {
+            var computed: [Int: [Int: [NSRange]]] = [:]
+            for (index, hunk) in hunks.enumerated() {
+                computed[index] = LoopChangeWords.changedWords(in: hunk.lines)
+            }
+            DispatchQueue.main.async { marksByHunk = computed }
+        }
     }
 }
 
@@ -313,7 +327,7 @@ private struct LoopDiffTable: View {
     let table: LoopChangeDetail.Table
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(Array(table.cells.enumerated()), id: \.offset) { _, cell in
                 LoopDiffValueRow(kind: "modified", place: LoopChangeWords.row(cell.row), label: cell.column,
                                   before: cell.before, after: cell.after, code: false)

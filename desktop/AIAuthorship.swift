@@ -253,7 +253,7 @@ enum AIAuthorshipClient {
         guard let url = components?.url else { completion(nil); return }
         var request = URLRequest(url: url)
         request.timeoutInterval = 4
-        URLSession.shared.dataTask(with: request) { data, response, _ in
+        LocalAPIAuth.dataTask(with: request) { data, response, _ in
             let answer = (response as? HTTPURLResponse)?.statusCode == 200 ? data.flatMap { AIAuthorshipAnswer.parse($0, path: path) } : nil
             DispatchQueue.main.async { completion(answer) }
         }.resume()
@@ -266,7 +266,7 @@ enum AIAuthorshipClient {
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: body.compactMapValues { $0 })
         request.timeoutInterval = 6
-        URLSession.shared.dataTask(with: request) { data, response, _ in
+        LocalAPIAuth.dataTask(with: request) { data, response, _ in
             let root = data.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
             let id = (response as? HTTPURLResponse)?.statusCode == 201 ? (root?["mark"] as? [String: Any])?["id"] as? String : nil
             DispatchQueue.main.async { completion?(id) }
@@ -318,7 +318,7 @@ struct AIRecordSettings: Equatable {
             request.setValue("application/json", forHTTPHeaderField: "content-type")
             request.httpBody = try? JSONSerialization.data(withJSONObject: changes)
         }
-        URLSession.shared.dataTask(with: request) { data, response, _ in
+        LocalAPIAuth.dataTask(with: request) { data, response, _ in
             let root = data.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
             let settings = (response as? HTTPURLResponse)?.statusCode == 200 ? root.flatMap(AIRecordSettings.init(json:)) : nil
             DispatchQueue.main.async { completion(settings) }

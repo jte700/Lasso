@@ -86,29 +86,60 @@ function place(folder, { known, kept, content, relative, taken }) {
   return changed;
 }
 
+const DOWNLOAD_CONCURRENCY = 5;
+
 /**
  * Brings the folder in line with `items`. `previous` is what the last sync
  * wrote, by item id; the result is what this one wrote and how many files changed.
  */
-export async function writeItems({ folder, items, previous, providerName, onProgress = () => {}, keepMissing = false }) {
+export async function writeItems({ folder, items, previous, providerName, onProgress = () => {}, keepMissing = false,
+  incremental = false, deletedIds = [] }) {
   const files = {};
   const taken = new Set();
+  const removedIds = new Set(deletedIds);
   // Each old path stays its item's until that item has been written.
   const owners = new Map(items.filter((item) => previous[item.id]?.path)
     .map((item) => [key(previous[item.id].path), item.id]));
+  if (incremental) {
+    for (const [itemId, known] of Object.entries(previous)) {
+      if (known?.path && !removedIds.has(itemId) && !owners.has(key(known.path))) {
+        owners.set(key(known.path), itemId);
+      }
+    }
+  }
   let changed = 0;
   const here = (known) => Boolean(known?.path && fs.existsSync(path.join(folder, known.path)));
   const keepCopy = (itemId, known) => {
     // The app would not send this item, or it cannot be written: a copy already here stays.
     if (here(known) && !taken.has(key(known.path))) { files[itemId] = known; taken.add(key(known.path)); }
   };
-  const downloads = items.filter((item) => item.kind === 'file' && !(item.unchanged && here(previous[item.id]))).length;
+
+  // Pre-fetch changed/new file items concurrently (bounded pool) while keeping
+  // path resolution and filesystem placement strictly deterministic below.
+  const keptFlags = items.map((item) => Boolean(item.unchanged && here(previous[item.id])));
+  const downloadIndexes = [];
+  for (let index = 0; index < items.length; index += 1) {
+    if (!keptFlags[index] && items[index].kind === 'file') downloadIndexes.push(index);
+  }
+  const contents = new Array(items.length).fill(null);
   let downloaded = 0;
-  for (const item of items) {
+  if (downloadIndexes.length) {
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(DOWNLOAD_CONCURRENCY, downloadIndexes.length) }, async () => {
+      while (cursor < downloadIndexes.length) {
+        const idx = downloadIndexes[cursor++];
+        contents[idx] = await contentOf(items[idx], providerName);
+        onProgress(++downloaded / downloadIndexes.length);
+      }
+    });
+    await Promise.all(workers);
+  }
+
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index];
     const known = previous[item.id];
-    const kept = Boolean(item.unchanged && here(known));
-    const content = kept ? null : await contentOf(item, providerName);
-    if (item.kind === 'file' && !kept) onProgress(++downloaded / downloads);
+    const kept = keptFlags[index];
+    const content = kept ? null : (item.kind === 'file' ? contents[index] : await contentOf(item, providerName));
     if (!kept && content == null) { keepCopy(item.id, known); continue; }
     const relative = freePath(item, known, taken, owners);
     try {
@@ -126,6 +157,14 @@ export async function writeItems({ folder, items, previous, providerName, onProg
   }
   for (const [itemId, known] of Object.entries(previous)) {
     if (files[itemId] || taken.has(key(known.path))) continue;
+    if (incremental) {
+      if (removedIds.has(itemId)) {
+        if (removeFile(folder, known.path)) changed++;
+      } else {
+        keepCopy(itemId, known);
+      }
+      continue;
+    }
     if (keepMissing) { keepCopy(itemId, known); continue; }
     if (removeFile(folder, known.path)) changed++;
   }

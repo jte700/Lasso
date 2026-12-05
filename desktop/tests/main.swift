@@ -6769,7 +6769,11 @@ do {
           "a fresh Tab moves down the list, ⇧Tab up")
     check(key(returnKey, [], listing) == .swallow(.scopeChoose) && key(escape, [], listing) == .swallow(.scopeCancel),
           "Return keeps the folder highlighted and Escape the one chosen before")
-    check(key(0, [], listing) == .pass(.scopeTypedOn), "a letter typed closes the list and goes on to the app")
+    check(key(0, [], listing) == .pass(.scopeTypedOn), "a non-character key closes the list and goes on to the app")
+    check(KeyRouter.decide(keyCode: 0, flags: [], synthetic: false, state: listing, characters: "f") == .swallow(.scopeFilterAppend("f")),
+          "typing a letter while the folder list is open filters the list in place")
+    check(KeyRouter.decide(keyCode: 51, flags: [], synthetic: false, state: listing) == .swallow(.scopeFilterBackspace),
+          "Backspace removes the last filter character while the folder list is open")
 
     let many = (1...12).map { SourceScopeEntry(projectId: "f\($0)", title: "Folder \($0)", symbol: "folder.fill") }
     var crowded = SourceScope()
@@ -6777,11 +6781,57 @@ do {
     check(crowded.listIndexes == Array(0...10), "with ten folders or fewer the list shows All and every one, in the menu's order")
     check(!crowded.listIsTrimmed, "nothing is left out of a list of ten")
     crowded.update(many, uses: ["f9": 4, "f2": 7, "f12": 9, "f5": 4, "f7": 1, "f3": 2])
-    check(crowded.listIndexes == [0, 12, 2, 5, 9, 3], "past ten folders it shows All, then the five used most, most used first; ties keep the menu's order")
-    check(crowded.listIsTrimmed, "a trimmed list says so")
+    check(Array(crowded.listIndexes.prefix(6)) == [0, 12, 2, 5, 9, 3],
+          "past ten folders it leads with All and the most used folders first; ties keep the menu's order")
+    check(crowded.listIndexes.count == 13, "all folders remain scrollable in the list rather than truncating at five")
+    check(crowded.listIsTrimmed, "a long list flags that type-to-filter is available")
+    check(crowded.filteredIndexes(query: "Folder 12") == [12], "type-to-filter finds any folder in a large list")
     crowded.update(many, uses: ["f1": 3])
-    check(crowded.listIndexes == [0, 1, 2, 3, 4, 5], "folders never used fill the five in the menu's order")
-    check(crowded.choose(at: 4) && crowded.listIndexes == [0, 1, 2, 3, 4, 5], "uses alone decide the five, not the choice")
+    check(Array(crowded.listIndexes.prefix(6)) == [0, 1, 2, 3, 4, 5], "folders never used follow in the menu's order")
+    check(crowded.choose(at: 4) && Array(crowded.listIndexes.prefix(6)) == [0, 1, 2, 3, 4, 5], "uses alone decide order, not the choice")
+
+    let huge = (1...200).map { SourceScopeEntry(projectId: "d\($0)", title: "Project \($0)", symbol: "folder.fill") }
+    var massive = SourceScope()
+    massive.update(huge, uses: ["d187": 12])
+    check(massive.listIndexes.count == 201 && massive.listIndexes[1] == 187, "200 folders put the most used first while keeping all 200 scrollable")
+    check(massive.filteredIndexes(query: "187") == [187], "filtering 200 folders jumps directly to the match")
+
+    // Starter mode network layout caps at maxFiles even across 200 directories and ignores orphan directory IDs.
+    let starterDirs = (1...200).map { idx in
+        LoopDirectory(id: "dir\(idx)", name: "Dir \(idx)", rootPath: "/tmp/d\(idx)", kind: "folder", symbol: nil,
+                      provider: nil, cloud: nil, active: true, available: true, offline: false, snapshotId: "s\(idx)",
+                      fileCount: 5, listedCount: 5, issue: nil, createdAt: nil, addedAt: nil, lastEditedAt: nil,
+                      lastUsedAt: nil, activity: 0)
+    }
+    var starterSources = (1...200).flatMap { d in
+        (1...5).map { f in
+            LoopSource(id: "src\(d)-\(f)", directoryId: "dir\(d)", path: "f\(f).txt", name: "f\(f).txt", kind: "text",
+                       size: 10, contentHash: nil, modifiedAt: nil, createdAt: nil, lastUsedAt: nil,
+                       counts: .none, activeShares: 0, activity: 0)
+        }
+    }
+    starterSources.append(LoopSource(id: "orphan", directoryId: "missing-dir", path: "x.txt", name: "x.txt", kind: "text",
+                                     size: 10, contentHash: nil, modifiedAt: nil, createdAt: nil, lastUsedAt: nil,
+                                     counts: .none, activeShares: 0, activity: 0))
+    let starterOverview = LoopOverview(generatedAt: nil, truncated: false, directories: starterDirs, sources: starterSources,
+                                       history: [], historyTruncated: false, links: LoopLinks(outgoing: [], received: []),
+                                       review: [], network: LoopNetworkData(edges: []))
+    let starterLayout = LoopNetworkLayout.make(starterOverview)
+    let starterFileNodes = starterLayout.nodes.filter { $0.role == .file }
+    check(starterFileNodes.count <= LoopNetworkLayout.maxFiles, "starter network mode caps file nodes at maxFiles even with 200 directories")
+
+    // LoopDirectoryTicks.setAll toggles all folders without unticking connected apps.
+    var ticks = LoopDirectoryTicks()
+    let appDir = LoopDirectory(id: "app1", name: "Mail", rootPath: "/tmp/mail", kind: "app", symbol: nil,
+                               provider: "outlook", cloud: false, active: true, available: true, offline: false,
+                               snapshotId: "sa", fileCount: 1, listedCount: 1, issue: nil, createdAt: nil, addedAt: nil,
+                               lastEditedAt: nil, lastUsedAt: nil, activity: 0)
+    let sampleDirs = Array(starterDirs.prefix(3)) + [appDir]
+    ticks.meet(sampleDirs)
+    ticks.setAll(sampleDirs, ticked: false)
+    check(ticks.count(sampleDirs) == 1 && ticks.isTicked(appDir), "Deselect All unticks folders while leaving connected apps ticked")
+    ticks.setAll(sampleDirs, ticked: true)
+    check(ticks.count(sampleDirs) == 4, "Select All ticks every directory")
 
     let visible = CGRect(x: 0, y: 0, width: 1440, height: 900)
     let size = CGSize(width: 300, height: 44)
@@ -7559,6 +7609,28 @@ do {
     check(TypedAhead.carry(atCaret, inserting: "485,000", typed: "5") == nil
           && TypedAhead.carry(atCaret, inserting: "485,000", typed: " ") == nil,
           "what is written at the caret leaves the list once anything else is typed there")
+}
+
+print("LocalAPIAuth scopes bearer tokens strictly to the configured loopback server")
+do {
+    LocalAPIAuth.configure(port: 4319, token: "test-secret-token")
+    defer { LocalAPIAuth.reset() }
+    let localReq = LocalAPIAuth.authorized(URL(string: "http://127.0.0.1:4319/api/workspace")!)
+    check(localReq.value(forHTTPHeaderField: "Authorization") == "Bearer test-secret-token",
+          "attaches Bearer token to matching loopback host and port")
+    let localhostReq = LocalAPIAuth.authorized(URL(string: "http://localhost:4319/api/loop")!)
+    check(localhostReq.value(forHTTPHeaderField: "Authorization") == "Bearer test-secret-token",
+          "attaches Bearer token to localhost on matching port")
+    let wrongPort = LocalAPIAuth.authorized(URL(string: "http://127.0.0.1:9999/api/workspace")!)
+    check(wrongPort.value(forHTTPHeaderField: "Authorization") == nil,
+          "never sends Bearer token to a different local port")
+    let external = LocalAPIAuth.authorized(URL(string: "https://example.com:4319/api/workspace")!)
+    check(external.value(forHTTPHeaderField: "Authorization") == nil,
+          "never leaks Bearer token to external hosts")
+    var custom = URLRequest(url: URL(string: "http://127.0.0.1:4319/api/drives/sync")!)
+    custom.setValue("Bearer drive-token", forHTTPHeaderField: "Authorization")
+    check(LocalAPIAuth.authorized(custom).value(forHTTPHeaderField: "Authorization") == "Bearer drive-token",
+          "preserves an explicit Authorization header already set on the request")
 }
 
 print(failures == 0 ? "\(checks) checks passed" : "\(failures) of \(checks) checks FAILED")

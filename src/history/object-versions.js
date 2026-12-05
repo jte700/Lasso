@@ -115,13 +115,13 @@ export class ObjectVersionStore {
   constructor(db, files = null, budget = null) {
     this.db = db;
     this.files = files;
-    this.chains = new BoundedCache({ maxEntries: 64, maxWeight: 64 * MAX_INDEX_CHAIN, weight: (chain) => chain.size });
+    this.chains = new BoundedCache({ maxEntries: 512, maxWeight: 512 * MAX_INDEX_CHAIN, weight: (chain) => chain.size });
     // Rows in a set say nothing about the snapshot they were read at, so
     // consecutive snapshots share the rows they carry forward.
-    this.sets = new BoundedCache({ maxEntries: 8, maxWeight: 160_000, weight: (set) => set.rows.length,
+    this.sets = new BoundedCache({ maxEntries: 256, maxWeight: 200_000, weight: (set) => set.rows.length,
       budget, bytes: (set) => set.rows.length * VERSION_ROW_BYTES });
     // How many bases each recent index resolves through.
-    this.depths = new BoundedCache({ maxEntries: 256 });
+    this.depths = new BoundedCache({ maxEntries: 2_048 });
   }
 
   clear() {
@@ -178,6 +178,39 @@ export class ObjectVersionStore {
     const cached = this.sets.get(snapshotId);
     if (cached) return cached.rows.map(({ object_id, project_id, path }) => ({ object_id, project_id, path }));
     return this.db.prepare(RESOLVE_LOCATIONS).all(snapshotId);
+  }
+
+  /** Resolved object version rows for one file path at a snapshot, without hydrating every object in the folder. */
+  forPath(snapshotId, filePath) {
+    const cached = this.sets.get(snapshotId);
+    if (cached) return cached.rows.filter((row) => row.path === filePath);
+    const version = this.snapshotVersion(snapshotId);
+    const rows = this.db.prepare(`
+      ${INDEX_CHAIN},
+      versions AS (
+        SELECT v.object_id, v.id AS version_id, c.depth
+        FROM scientific_object_versions v JOIN chain c ON c.id = v.snapshot_id
+        WHERE v.path = ?
+      ),
+      removals AS (
+        SELECT r.object_id, c.depth
+        FROM snapshot_object_removals r JOIN chain c ON c.id = r.snapshot_id
+      ),
+      latest_version AS (
+        SELECT object_id, MIN(depth) AS depth FROM versions GROUP BY object_id
+      ),
+      latest_removal AS (
+        SELECT object_id, MIN(depth) AS depth FROM removals GROUP BY object_id
+      )
+      SELECT o.project_id, o.object_type, o.object_key, v.*
+      FROM latest_version lv
+      JOIN versions vmatch ON vmatch.object_id = lv.object_id AND vmatch.depth = lv.depth
+      JOIN scientific_object_versions v ON v.id = vmatch.version_id
+      JOIN scientific_objects o ON o.id = v.object_id
+      LEFT JOIN latest_removal lr ON lr.object_id = lv.object_id
+      WHERE lr.depth IS NULL OR lv.depth < lr.depth
+    `).all(snapshotId, filePath);
+    return rows.map((row) => this.rowAtSnapshot(row, snapshotId, version));
   }
 
   /**

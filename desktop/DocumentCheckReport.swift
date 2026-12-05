@@ -283,7 +283,7 @@ enum DocumentCheckClient {
         request.httpBody = try? JSONSerialization.data(withJSONObject: ["paths": paths])
         // A folder of documents is read on the spot.
         request.timeoutInterval = 120
-        URLSession.shared.dataTask(with: request) { data, response, error in
+        LocalAPIAuth.dataTask(with: request) { data, response, error in
             let result = outcome(data: data, status: (response as? HTTPURLResponse)?.statusCode, failed: error != nil)
             DispatchQueue.main.async { completion(result) }
         }.resume()

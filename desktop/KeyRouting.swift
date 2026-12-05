@@ -116,6 +116,10 @@ enum KeyAction: Equatable {
     case scopeCancel
     /// A key typed into the app while the switcher is open closes it, and the key goes on to the app.
     case scopeTypedOn
+    /// Typing while the ⌥Tab folder list is open filters the list in place.
+    case scopeFilterAppend(String)
+    /// Backspace while the ⌥Tab folder list is open deletes the last filter character.
+    case scopeFilterBackspace
     /// Tab on a backslash prompt: it is erased and the chosen writer answers in its place.
     case writePrompt
     /// Escape on a backslash prompt: the pill stays away for the rest of the sentence.
@@ -130,7 +134,7 @@ enum KeyDecision: Equatable {
 }
 
 enum KeyRouter {
-    private static let tab: Int64 = 48, returnKey: Int64 = 36, enter: Int64 = 76, escape: Int64 = 53
+    private static let tab: Int64 = 48, returnKey: Int64 = 36, enter: Int64 = 76, escape: Int64 = 53, deleteKey: Int64 = 51
     private static let z: Int64 = 6
     private static let left: Int64 = 123, right: Int64 = 124, down: Int64 = 125, up: Int64 = 126
     /// What macOS sends for fn+← and fn+→ (and a full keyboard's own Home and End keys).
@@ -144,7 +148,7 @@ enum KeyRouter {
 
     /// `repeated` is a key held down, which macOS sends again and again.
     static func decide(keyCode: Int64, flags: CGEventFlags, synthetic: Bool, repeated: Bool = false,
-                       state: KeyRoutingState) -> KeyDecision {
+                       state: KeyRoutingState, characters: String? = nil) -> KeyDecision {
         // Our own synthesized keys are not the user typing.
         if synthetic || state.isInserting { return .pass(nil) }
         // While a writer answers, its words are the only thing Lasso does in the field:
@@ -154,7 +158,7 @@ enum KeyRouter {
             return keyCode == escape && bare ? .swallow(.stopWriter) : .pass(nil)
         }
         if state.scopeSwitcherOpen {
-            return scopeDecision(keyCode, flags: flags, repeated: repeated, listing: state.scopeListOpen)
+            return scopeDecision(keyCode, flags: flags, repeated: repeated, listing: state.scopeListOpen, characters: characters)
         }
         if state.scopeSwitchAvailable, keyCode == scopeSwitchKey, flags.contains(.maskAlternate),
            flags.intersection([.maskCommand, .maskControl]).isEmpty,
@@ -339,7 +343,8 @@ enum KeyRouter {
     /// both rows show and Escape what was chosen before. Tab held down shows
     /// the folders as a list, where ↑ and ↓ move instead. Shortcuts stay the
     /// app's; anything typed closes the switcher and goes on to the app.
-    private static func scopeDecision(_ keyCode: Int64, flags: CGEventFlags, repeated: Bool, listing: Bool) -> KeyDecision {
+    private static func scopeDecision(_ keyCode: Int64, flags: CGEventFlags, repeated: Bool, listing: Bool,
+                                      characters: String?) -> KeyDecision {
         if flags.contains(.maskCommand) || flags.contains(.maskControl) { return .pass(.scopeCancel) }
         switch keyCode {
         case tab where repeated: return .swallow(.scopeHold)
@@ -348,7 +353,14 @@ enum KeyRouter {
         case up: return .swallow(listing ? .scopeMove(-1) : .scopeRow(-1))
         case returnKey, enter: return .swallow(.scopeChoose)
         case escape: return .swallow(.scopeCancel)
-        default: return .pass(.scopeTypedOn)
+        case deleteKey where listing && !flags.contains(.maskAlternate):
+            return .swallow(.scopeFilterBackspace)
+        default:
+            if listing, !flags.contains(.maskAlternate), let text = characters, !text.isEmpty,
+               text.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) {
+                return .swallow(.scopeFilterAppend(text))
+            }
+            return .pass(.scopeTypedOn)
         }
     }
 
@@ -470,8 +482,17 @@ final class KeyEventTap {
             DispatchQueue.main.async(execute: onDictationShortcut)
         }
         let repeated = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+        let snapshot = state.value
+        var characters: String?
+        if snapshot.scopeSwitcherOpen && snapshot.scopeListOpen {
+            var length = 0
+            var buffer = [UniChar](repeating: 0, count: 4)
+            event.keyboardGetUnicodeString(maxStringLength: 4, actualStringLength: &length, unicodeString: &buffer)
+            if length > 0 { characters = String(utf16CodeUnits: buffer, count: length) }
+        }
         let decision = KeyRouter.decide(
-            keyCode: keyCode, flags: event.flags, synthetic: synthetic, repeated: repeated, state: state.value)
+            keyCode: keyCode, flags: event.flags, synthetic: synthetic, repeated: repeated,
+            state: snapshot, characters: characters)
         switch decision {
         case .pass(let action):
             if !synthetic {

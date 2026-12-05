@@ -157,7 +157,7 @@ final class AppleCalendarBridge {
             request.timeoutInterval = 10 * 60
             request.setValue("application/json", forHTTPHeaderField: "content-type")
             request.httpBody = try? JSONSerialization.data(withJSONObject: ["events": events])
-            URLSession.shared.dataTask(with: request) { data, response, error in
+            LocalAPIAuth.dataTask(with: request) { data, response, error in
                 DispatchQueue.main.async {
                     if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
                         self.lastSync[connectionId] = Date()
@@ -327,7 +327,7 @@ final class ConnectAppsWindowController: NSObject, NSWindowDelegate, WKNavigatio
         self.window = window
         var page = URLComponents(url: serverURL.appendingPathComponent("connect.html"), resolvingAgainstBaseURL: false)
         if let start { page?.queryItems = [URLQueryItem(name: "connect", value: start)] }
-        web.load(URLRequest(url: page?.url ?? serverURL.appendingPathComponent("connect.html")))
+        web.load(LocalAPIAuth.authorized(page?.url ?? serverURL.appendingPathComponent("connect.html")))
         window.center()
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)

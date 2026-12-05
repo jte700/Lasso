@@ -49,12 +49,49 @@ async function followedFolders(library) {
   }
 }
 
+const MAX_HASH_BYTES = 64 * 1024 * 1024;
+
+function resolveSafe(target) {
+  try { return fs.realpathSync(target); } catch { return path.resolve(target); }
+}
+
+function overlapsFollowed(dir, folders) {
+  if (!dir || !folders.length) return false;
+  const resolved = resolveSafe(dir);
+  return folders.some((root) => resolved === root
+    || resolved.startsWith(`${root}${path.sep}`)
+    || root.startsWith(`${resolved}${path.sep}`));
+}
+
 /** A file's text and hash: '' for a file not there yet, null text for one too large or not text. */
 function fileNow(file) {
+  let stat;
+  try { stat = fs.statSync(file); } catch (error) { return error.code === 'ENOENT' ? { text: '', hash: null } : null; }
+  if (!stat.isFile()) return null;
+  // Check size BEFORE reading so large binaries/videos never blow up memory.
+  if (stat.size > LONGEST_FILE) {
+    if (stat.size > MAX_HASH_BYTES) return { text: null, hash: null };
+    try {
+      const fd = fs.openSync(file, 'r');
+      const hasher = crypto.createHash('sha256');
+      const chunk = Buffer.allocUnsafe(64 * 1024);
+      try {
+        let bytesRead;
+        while ((bytesRead = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0) {
+          hasher.update(chunk.subarray(0, bytesRead));
+        }
+      } finally {
+        fs.closeSync(fd);
+      }
+      return { text: null, hash: hasher.digest('hex') };
+    } catch {
+      return { text: null, hash: null };
+    }
+  }
   let bytes;
   try { bytes = fs.readFileSync(file); } catch (error) { return error.code === 'ENOENT' ? { text: '', hash: null } : null; }
   const hash = crypto.createHash('sha256').update(bytes).digest('hex');
-  if (bytes.length > LONGEST_FILE || bytes.subarray(0, 8192).includes(0)) return { text: null, hash };
+  if (bytes.subarray(0, 8192).includes(0)) return { text: null, hash };
   return { text: bytes.toString('utf8'), hash };
 }
 
@@ -90,12 +127,17 @@ export async function spoolLines(input, { library, agent = 'claude', now = new D
   if (!call) return [];
   const model = call.model ?? (call.phase === 'post' ? null : modelOf(call.transcript));
   const base = { v: 1, at: now.toISOString(), agent: creditFor(known, model), tool: HOOK_AGENTS[known].tool, session: call.session };
-  if (call.phase === 'prompt') return [{ ...base, event: 'prompt', prompt: call.prompt.slice(0, 4000), model }];
+  const folders = await followedFolders(library);
+  if (!folders.length) return [];
+  if (call.phase === 'prompt') {
+    if (!overlapsFollowed(call.cwd ?? process.cwd(), folders)) return [];
+    return [{ ...base, event: 'prompt', prompt: call.prompt.slice(0, 4000), model }];
+  }
   if (call.toolName === 'Bash') {
+    if (!overlapsFollowed(call.cwd ?? process.cwd(), folders)) return [];
     return [{ ...base, event: call.phase, key: call.key, toolName: 'Bash', model, cwd: call.cwd ?? null,
       command: call.command == null ? undefined : call.command.slice(0, 4000), startedAt: call.startedAt ?? undefined }];
   }
-  const folders = await followedFolders(library);
   const lines = [];
   for (const named of call.paths) {
     let file = path.resolve(call.cwd ?? process.cwd(), named);

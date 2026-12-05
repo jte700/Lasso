@@ -37,13 +37,25 @@ struct LoopSidebar: View {
     @Namespace private var treeSpace
     /// When a folder last opened or closed, so the rows it shows drop into place.
     @State private var turned = Date.distantPast
+    /// Inline filter for workspaces with many directories.
+    @State private var directoryFilter = ""
+
+    private func matchesFilter(_ directory: LoopDirectory) -> Bool {
+        let query = directoryFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return true }
+        return directory.name.localizedCaseInsensitiveContains(query)
+            || directory.rootPath.localizedCaseInsensitiveContains(query)
+    }
 
     var body: some View {
-        let branches = store.orderedDirectories.map(branch)
+        let visibleDirectories = store.orderedDirectories.filter(matchesFilter)
+        let branches = visibleDirectories.map(branch)
         let shown = Set(branches.flatMap(\.files))
         // A file open in the outline is the one thing chosen; the view it is in turns grey.
         let fileShown = store.selectedSourceID.map(shown.contains) ?? false
         let selection = selection(fileShown: fileShown)
+        let folderBranches = branches.filter { !$0.directory.isApp }
+        let appBranches = branches.filter(\.directory.isApp)
         VStack(spacing: 0) {
             // The window's own buttons, and the one that hides the sidebar, sit in this strip.
             Color.clear.frame(height: LoopTheme.titlebarHeight).background(LoopWindowDragArea())
@@ -53,12 +65,18 @@ struct LoopSidebar: View {
                 searchRow
                 library(selection, quiet: fileShown)
                 LoopSidebarRule()
+                if store.orderedDirectories.count > 10 {
+                    directoryFilterBar
+                }
                 Section {
-                    ForEach(branches.filter { !$0.directory.isApp }, id: \.directory.id) { branch in
+                    ForEach(folderBranches, id: \.directory.id) { branch in
                         outline(branch, selection: selection, fileShown: fileShown)
                     }
                     if store.folders.isEmpty && store.hasLoaded {
                         Text("No work directories yet.").font(LoopTheme.captionFont)
+                            .foregroundStyle(LoopTheme.tertiaryInk).padding(.horizontal, 20).padding(.vertical, 4)
+                    } else if folderBranches.isEmpty && !directoryFilter.isEmpty {
+                        Text("No matching directories.").font(LoopTheme.captionFont)
                             .foregroundStyle(LoopTheme.tertiaryInk).padding(.horizontal, 20).padding(.vertical, 4)
                     }
                 } header: {
@@ -66,9 +84,9 @@ struct LoopSidebar: View {
                         LoopOrderMenu(title: "Sort Directories By", order: $store.directoryOrder)
                     }
                 }
-                if !store.apps.isEmpty {
+                if !appBranches.isEmpty {
                     Section {
-                        ForEach(branches.filter(\.directory.isApp), id: \.directory.id) { branch in
+                        ForEach(appBranches, id: \.directory.id) { branch in
                             outline(branch, selection: selection, fileShown: fileShown)
                         }
                     } header: {
@@ -79,6 +97,27 @@ struct LoopSidebar: View {
             footer
         }
         .environment(\.loopTree, LoopTreeContext(hover: hover, space: treeSpace))
+    }
+
+    private var directoryFilterBar: some View {
+        HStack(spacing: 6) {
+            LoopLucideIcon(icon: .search, size: 12, color: LoopTreeStyle.restInk)
+            TextField("", text: $directoryFilter, prompt: Text("Filter \(store.orderedDirectories.count) directories\u{2026}")
+                .foregroundColor(LoopTreeStyle.restInk))
+                .textFieldStyle(.plain)
+                .font(LoopLook.font(12.5))
+                .foregroundStyle(LoopTheme.ink)
+            if !directoryFilter.isEmpty {
+                Button { directoryFilter = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(LoopTheme.tertiaryInk)
+                }.buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.05)))
+        .padding(.horizontal, 12)
+        .padding(.bottom, 6)
     }
 
     private var showsSources: Bool {
@@ -167,10 +206,16 @@ struct LoopSidebar: View {
     // MARK: Outline
 
     private func branch(_ directory: LoopDirectory) -> LoopBranch {
+        let hasFiles = directory.listedCount > 0 || !store.rawSources(in: directory.id).isEmpty
+        let open = hasFiles && store.isOpen(LoopTree.key(directory: directory.id))
+        // Only build the full nested file tree when a directory is actually expanded.
+        guard open else {
+            return LoopBranch(directory: directory, tree: LoopTree(root: LoopTree.Folder(path: "", name: "", folders: [], files: [])),
+                              open: false, rows: [])
+        }
         let tree = store.tree(in: directory.id)
-        let open = !tree.isEmpty && store.isOpen(LoopTree.key(directory: directory.id))
-        let rows = open ? tree.rows { store.isOpen(LoopTree.key(directory: directory.id, folder: $0)) } : []
-        return LoopBranch(directory: directory, tree: tree, open: open, rows: rows)
+        let rows = tree.rows { store.isOpen(LoopTree.key(directory: directory.id, folder: $0)) }
+        return LoopBranch(directory: directory, tree: tree, open: !tree.isEmpty, rows: rows)
     }
 
     /// A directory's row, and below it, while it is open, its folders and files.
@@ -179,18 +224,19 @@ struct LoopSidebar: View {
         let directory = branch.directory
         let key = LoopTree.key(directory: directory.id)
         let chosen = store.section == .directory(directory.id)
+        let hasChildren = directory.listedCount > 0 || !store.rawSources(in: directory.id).isEmpty
         LoopTreeRow(id: LoopSidebarItem.section(.directory(directory.id)), title: directory.name,
-                     open: branch.tree.isEmpty ? nil : branch.open, chosen: chosen, quiet: chosen && fileShown,
+                     open: hasChildren ? branch.open : nil, chosen: chosen, quiet: chosen && fileShown,
                      click: { _ in
                          // A first click shows the directory and opens it; another closes it, as in the tree.
                          if chosen && !fileShown {
                              toggle(key)
                          } else {
                              choose(.directory(directory.id))
-                             if !branch.open && !branch.tree.isEmpty { toggle(key) }
+                             if !branch.open && hasChildren { toggle(key) }
                          }
                      },
-                     turn: store.canToggleFolders && !branch.tree.isEmpty ? { toggle(key) } : nil) { _ in
+                     turn: store.canToggleFolders && hasChildren ? { toggle(key) } : nil) { _ in
             if directory.isApp {
                 LassoSymbol(name: directory.sidebarSymbol, size: 13.5).foregroundStyle(directory.color)
             } else {

@@ -41,18 +41,40 @@ struct LoopNetworkView: View {
     @State private var settledZoom: CGFloat = 1
     @State private var pan: CGSize = .zero
     @State private var settledPan: CGSize = .zero
+    @State private var showingDirectoryPicker = false
+    @State private var asyncLayout: (key: String, layout: LoopNetworkLayout)?
+
+    private var layoutKey: String {
+        [store.overview.generatedAt.map { "\($0.timeIntervalSince1970)" } ?? "",
+         store.networkDirectory ?? "",
+         "\(store.overview.sources.count)",
+         "\(store.overview.network.edges.count)"].joined(separator: "|")
+    }
+
+    private func computeLayoutAsync(for key: String) {
+        let overview = store.overview
+        let directoryId = store.networkDirectory
+        DispatchQueue.global(qos: .userInitiated).async {
+            let built = LoopNetworkLayout.make(overview, directoryId: directoryId)
+            DispatchQueue.main.async {
+                if layoutKey == key { asyncLayout = (key, built) }
+            }
+        }
+    }
 
     var body: some View {
-        let layout = store.networkLayout()
+        let key = layoutKey
+        let layout = asyncLayout?.key == key ? asyncLayout!.layout : LoopNetworkLayout(nodes: [], lines: [], isStarter: true)
         VStack(alignment: .leading, spacing: 0) {
             heading(layout)
             controls
             Group {
                 if layout.nodes.isEmpty {
-                    LoopEmptyState(symbol: store.hasLoaded ? "point.3.connected.trianglepath.dotted" : "hourglass",
-                                    title: store.hasLoaded ? "Nothing to Connect Yet" : "Gathering Your Sources",
-                                    message: store.hasLoaded ? "Add a work directory and its files appear here."
-                                        : "The Loop is reading Lasso\u{2019}s library.")
+                    let computing = asyncLayout?.key != key && !store.overview.sources.isEmpty
+                    LoopEmptyState(symbol: store.hasLoaded && !computing ? "point.3.connected.trianglepath.dotted" : "hourglass",
+                                    title: computing ? "Laying Out Your Network" : (store.hasLoaded ? "Nothing to Connect Yet" : "Gathering Your Sources"),
+                                    message: computing ? "Mapping how your sources connect." : (store.hasLoaded ? "Add a work directory and its files appear here."
+                                        : "The Loop is reading Lasso\u{2019}s library."))
                 } else {
                     GeometryReader { geometry in
                         ZStack(alignment: .bottom) {
@@ -71,12 +93,16 @@ struct LoopNetworkView: View {
         .padding(.horizontal, 28)
         .padding(.bottom, 28)
         .onChange(of: store.networkDirectory) { _ in resetView() }
+        .onChange(of: key) { next in computeLayoutAsync(for: next) }
         // ⌘Z (Edit > Undo) brings back the whole network in one step, however
         // far a click narrowed it or a pinch or drag moved it.
         .onChange(of: viewpoint) { _ in
             if showsWholeNetwork { forgetWholeNetwork() } else { offerWholeNetwork() }
         }
-        .onAppear { if !showsWholeNetwork { offerWholeNetwork() } }
+        .onAppear {
+            if asyncLayout?.key != key { computeLayoutAsync(for: key) }
+            if !showsWholeNetwork { offerWholeNetwork() }
+        }
         .onDisappear { forgetWholeNetwork() }
     }
 
@@ -138,17 +164,10 @@ struct LoopNetworkView: View {
         .padding(.top, 22)
     }
 
-    /// Every directory, or one and what it connects to, from one capsule.
+    /// Every directory, or one and what it connects to, from a searchable popover.
     private var directoryMenu: some View {
         let chosen = store.directory(store.networkDirectory)
-        return Menu {
-            Picker("Show", selection: $store.networkDirectory) {
-                Text("All directories").tag(String?.none)
-                Divider()
-                ForEach(store.orderedDirectories) { Text($0.name).tag(Optional($0.id)) }
-            }
-            .pickerStyle(.inline)
-        } label: {
+        return Button { showingDirectoryPicker.toggle() } label: {
             LoopHover { hovering in
                 HStack(spacing: 8) {
                     LoopLucideIcon(icon: .folder, size: 14, color: chosen?.color ?? LoopLook.ink2)
@@ -164,9 +183,15 @@ struct LoopNetworkView: View {
                 .contentShape(Capsule())
             }
         }
-        .modifier(LoopPlainMenuStyle())
-        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
         .fixedSize()
+        .popover(isPresented: $showingDirectoryPicker, arrowEdge: .bottom) {
+            LoopDirectoryPickerPopover(title: "Directories", directories: store.orderedDirectories,
+                                       selectedID: store.networkDirectory, includeAll: true) { picked in
+                store.networkDirectory = picked
+                showingDirectoryPicker = false
+            }
+        }
         .help("Show every directory, or one and what it connects to")
     }
 
@@ -189,6 +214,7 @@ struct LoopNetworkView: View {
             labelled: layout.labelledFiles(limit: 10),
             colors: Dictionary(hubs.map { ($0.directoryId, store.directory($0.directoryId)?.color ?? LoopLook.ink2) },
                                uniquingKeysWith: { first, _ in first }))
+        let accessibleLabels = Set(layout.labelledFiles(limit: 5))
         return Canvas { context, canvasSize in
             scene.draw(in: &context, size: canvasSize)
         } symbols: {
@@ -200,7 +226,7 @@ struct LoopNetworkView: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Network of \(layout.nodes.filter { $0.role == .file }.count) files in \(hubs.count) directories")
-        .accessibilityValue(layout.nodes.indices.filter { layout.labelledFiles(limit: 5).contains($0) }
+        .accessibilityValue(layout.nodes.indices.filter { accessibleLabels.contains($0) }
             .map { layout.nodes[$0].label }.joined(separator: ", "))
         .onContinuousHover { phase in
             switch phase {

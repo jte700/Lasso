@@ -124,6 +124,11 @@ struct LoopInvitePeople: View {
                 .frame(height: 44)
                 .padding(.top, 14).padding(.bottom, 16)
             form
+            Text("Reviewers are recorded in this review for local tracking. Lasso doesn\u{2019}t send emails or invitations yet.")
+                .font(LoopLook.font(11.5))
+                .foregroundStyle(LoopLook.ink3)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 10)
         }
         .coordinateSpace(name: "invite")
         .overlay(alignment: .topLeading) { flying }

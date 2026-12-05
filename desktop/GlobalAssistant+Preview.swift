@@ -71,7 +71,7 @@ extension GlobalAssistant {
         case "pdf": request.timeoutInterval = 20
         default: request.timeoutInterval = 2.5
         }
-        let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+        let task = LocalAPIAuth.dataTask(with: request) { [weak self] data, response, _ in
             guard let self, let data,
                   (response as? HTTPURLResponse)?.statusCode == 200,
                   var parsed = Self.parsePreview(data) else {
@@ -114,7 +114,7 @@ extension GlobalAssistant {
         }
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
-        let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+        let task = LocalAPIAuth.dataTask(with: request) { [weak self] data, response, _ in
             guard let self else { return }
             var rendered = preview
             if let data, (response as? HTTPURLResponse)?.statusCode == 200 {
@@ -186,7 +186,7 @@ extension GlobalAssistant {
         let target = previewPath.isEmpty ? nil : view.preview?.openTargetAsShown
         let endpoint = serverURL.appendingPathComponent("api/projects")
             .appendingPathComponent(suggestion.projectId)
-        let task = URLSession.shared.dataTask(with: endpoint) { [weak self] data, response, _ in
+        let task = LocalAPIAuth.dataTask(with: endpoint) { [weak self] data, response, _ in
             guard let self else { return }
             guard let data,
                   (response as? HTTPURLResponse)?.statusCode == 200,
@@ -268,7 +268,7 @@ extension GlobalAssistant {
         if let version = current.versionId { components.queryItems?.append(URLQueryItem(name: "version", value: version)) }
         var request = URLRequest(url: components.url!)
         request.timeoutInterval = 2.5
-        let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+        let task = LocalAPIAuth.dataTask(with: request) { [weak self] data, response, _ in
             DispatchQueue.main.async {
                 guard let self, token == self.tableNavigationToken else { return }
                 self.tableNavigationRequest = nil

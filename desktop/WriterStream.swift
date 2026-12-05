@@ -46,7 +46,7 @@ final class WriterStream: NSObject, URLSessionDataDelegate {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         let session = URLSession(configuration: configuration, delegate: self, delegateQueue: .main)
         self.session = session
-        session.dataTask(with: request).resume()
+        LocalAPIAuth.dataTask(with: request, in: session).resume()
     }
 
     func cancel() {
@@ -60,7 +60,7 @@ final class WriterStream: NSObject, URLSessionDataDelegate {
         var request = URLRequest(url: serverURL.appendingPathComponent("api/writing/agents/\(agent)/prepare"))
         request.httpMethod = "POST"
         request.timeoutInterval = 30
-        URLSession.shared.dataTask(with: request) { data, _, _ in
+        LocalAPIAuth.dataTask(with: request) { data, _, _ in
             let answer = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
             let problem = answer?["ready"] as? Bool == false ? answer?["message"] as? String : nil
             DispatchQueue.main.async { completion(problem) }
@@ -71,7 +71,7 @@ final class WriterStream: NSObject, URLSessionDataDelegate {
     static func installed(serverURL: URL, completion: @escaping (Set<String>?) -> Void) {
         var request = URLRequest(url: serverURL.appendingPathComponent("api/writing/agents"))
         request.timeoutInterval = 5
-        URLSession.shared.dataTask(with: request) { data, response, _ in
+        LocalAPIAuth.dataTask(with: request) { data, response, _ in
             let answer = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
             let agents = (response as? HTTPURLResponse)?.statusCode == 200 ? answer?["agents"] as? [[String: Any]] : nil
             let installed = agents.map { Set($0.filter { $0["available"] as? Bool == true }.compactMap { $0["id"] as? String }) }

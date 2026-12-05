@@ -44,21 +44,30 @@ export function linkReviewItems(dependencies, fileIdAt, shown = null) {
     if (!problem) continue;
     const directoryId = dependency.source.projectId ?? dependency.projectId;
     const key = `${problem.kind}\u0000${directoryId}\u0000${dependency.source.path}`;
-    const item = grouped.get(key) ?? { id: `link:${key}`, kind: problem.kind, title: problem.title,
-      directoryId, path: dependency.source.path, fileId: fileIdAt(directoryId, dependency.source.path), documents: [], links: [] };
-    grouped.set(key, { ...item, documents: [...new Set([...item.documents, dependency.documentPath])],
-      links: item.links.length < MAX_LINKS_PER_ITEM ? [...item.links, linkDetail(dependency, fileIdAt)] : item.links });
+    let item = grouped.get(key);
+    if (!item) {
+      item = { id: `link:${key}`, kind: problem.kind, title: problem.title,
+        directoryId, path: dependency.source.path, fileId: fileIdAt(directoryId, dependency.source.path),
+        documentSet: new Set(), links: [] };
+      grouped.set(key, item);
+    }
+    item.documentSet.add(dependency.documentPath);
+    if (item.links.length < MAX_LINKS_PER_ITEM) item.links.push(linkDetail(dependency, fileIdAt));
   }
-  return [...grouped.values()].map((item) => ({
-    ...item,
-    // The first link's old and new value and the claim it backs, so a row can say "18,400 → 19,250".
-    ...(item.kind === 'changed' ? valueChange(item.links[0], (value) => shown?.(item.directoryId, item.path, item.links[0]?.anchor, value)) : {}),
-    detail: item.kind === 'changed'
-      ? `Changed since it was linked in ${plural(item.documents.length, 'document')}. The documents still show the earlier value.`
-      : item.kind === 'unverified'
-        ? `Lasso can’t confirm the linked text in ${plural(item.documents.length, 'document')} still matches it.`
-        : `${plural(item.documents.length, 'document')} link to it, but it is no longer where it was.`,
-  }));
+  return [...grouped.values()].map(({ documentSet, ...item }) => {
+    const documents = [...documentSet];
+    return {
+      ...item,
+      documents,
+      // The first link's old and new value and the claim it backs, so a row can say "18,400 → 19,250".
+      ...(item.kind === 'changed' ? valueChange(item.links[0], (value) => shown?.(item.directoryId, item.path, item.links[0]?.anchor, value)) : {}),
+      detail: item.kind === 'changed'
+        ? `Changed since it was linked in ${plural(documents.length, 'document')}. The documents still show the earlier value.`
+        : item.kind === 'unverified'
+          ? `Lasso can’t confirm the linked text in ${plural(documents.length, 'document')} still matches it.`
+          : `${plural(documents.length, 'document')} link to it, but it is no longer where it was.`,
+    };
+  });
 }
 
 /**

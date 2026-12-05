@@ -33,12 +33,25 @@ export class MemoryBudget {
   fit() {
     while (this.bytes > this.limit) {
       let oldest = null;
+      let secondTick = Infinity;
       for (const cache of this.caches) {
         const entry = cache.oldestEntry();
-        if (entry && (!oldest || entry.tick < oldest.entry.tick)) oldest = { cache, entry };
+        if (!entry) continue;
+        if (!oldest || entry.tick < oldest.entry.tick) {
+          if (oldest) secondTick = Math.min(secondTick, oldest.entry.tick);
+          oldest = { cache, entry };
+        } else if (entry.tick < secondTick) {
+          secondTick = entry.tick;
+        }
       }
       if (!oldest) return;
-      oldest.cache.delete(oldest.entry.key);
+      // Drain consecutive oldest entries from the same cache without rescanning
+      // every other cache while its front remains older than the runner-up.
+      while (this.bytes > this.limit) {
+        const front = oldest.cache.oldestEntry();
+        if (!front || front.tick > secondTick) break;
+        oldest.cache.delete(front.key);
+      }
     }
   }
 

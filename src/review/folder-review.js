@@ -12,9 +12,10 @@
 // reads into values (Word files, PDFs, decks) as the passages and values that
 // changed. Comments sit beside the line, cell or passage they are pinned to.
 
+import { BoundedCache } from '../cache.js';
 import { isCodeType, isTextualType } from '../history/file-types.js';
 import { MAX_FILES_PER_EVENT } from '../loop/history.js';
-import { cellAddress, cellValue, sheetDiff, sheetGrids } from './sheet-diff.js';
+import { cellAddress, cellValueInGrids, sheetDiff, sheetGrids } from './sheet-diff.js';
 import { MAX_COMPARED_TEXT, MAX_SHOWN_LINES, findLine, lineDiff, linesOf } from './text-diff.js';
 import { valueChanges } from './value-diff.js';
 
@@ -125,15 +126,37 @@ export class FolderReview {
     this.db = db;
     this.timeline = timeline;
     this.records = records;
+    this.meaningfulCache = new BoundedCache({ maxEntries: 512 });
   }
 
   /** A workbook saved again with no cell changed (Excel does on opening one) is not a change to review. */
   meaningful(projectId, range, entry) {
     if (entry.change !== 'MODIFIED' || viewKind(entry.after.fileType) !== 'sheet') return true;
+    const cacheKey = `${entry.before.contentHash}\u0000${entry.after.contentHash}\u0000${entry.after.path}`;
+    const cached = this.meaningfulCache.get(cacheKey);
+    if (cached !== undefined) return cached;
+    // Check recorded indexed object changes in SQL first to avoid parsing large .xlsx blobs when possible.
+    const indexedChange = this.db.prepare(`
+      SELECT 1 AS changed
+      FROM object_changes c
+      JOIN snapshots s ON s.id = c.snapshot_id
+      LEFT JOIN scientific_object_versions a ON a.id = c.after_version_id
+      LEFT JOIN scientific_object_versions b ON b.id = c.before_version_id
+      WHERE s.project_id = ? AND s.version > ? AND s.version <= ?
+        AND (a.path = ? OR b.path = ?)
+        AND (c.kind != 'modified' OR a.value_text IS NOT b.value_text OR a.label IS NOT b.label)
+      LIMIT 1
+    `).get(projectId, range.base.version, range.current.version, entry.after.path, entry.after.path);
+    if (indexedChange) {
+      this.meaningfulCache.set(cacheKey, true);
+      return true;
+    }
     const read = (file) => this.timeline.blobs.get(file.contentHash);
     try {
       const diff = sheetDiff({ beforeBuffer: read(entry.before), afterBuffer: read(entry.after), fileType: entry.after.fileType, filePath: entry.after.path });
-      return diff.counts.cells + diff.counts.rowsAdded + diff.counts.rowsRemoved > 0;
+      const result = diff.counts.cells + diff.counts.rowsAdded + diff.counts.rowsRemoved > 0;
+      this.meaningfulCache.set(cacheKey, result);
+      return result;
     } catch (error) {
       if (error?.code === 'BLOB_RELEASED') return true;
       throw error;
@@ -145,9 +168,15 @@ export class FolderReview {
    * those edited, then those someone has asked to be changed and no one has
    * edited, while the request is open.
    */
-  files(projectId, range, viewerId) {
+  files(projectId, range, viewerId, existingThreads = null) {
     const viewed = this.records.viewed(projectId, viewerId);
-    const threads = this.records.threads(projectId);
+    const threads = existingThreads ?? this.records.threads(projectId);
+    const threadsByPath = new Map();
+    for (const thread of threads) {
+      let bucket = threadsByPath.get(thread.path);
+      if (!bucket) { bucket = []; threadsByPath.set(thread.path, bucket); }
+      bucket.push(thread);
+    }
     const editors = editorsByFile(this.db, projectId, range.base, range.current);
     const edited = editedFiles(this.db, this.timeline, projectId, range.base, range.current)
       .filter((entry) => this.meaningful(projectId, range, entry));
@@ -157,20 +186,21 @@ export class FolderReview {
       .map((filePath) => this.timeline.snapshotFile(range.current.id, filePath))
       .filter(Boolean).map((file) => ({ change: 'UNCHANGED', before: file, after: file }));
     const all = [...edited, ...requested];
-    const context = { viewed, threads, editors };
-    return { total: all.length, requests: requested.length, files: all.slice(0, MAX_REVIEW_FILES).map((entry) => this.tab(entry, context)) };
+    const context = { viewed, threadsByPath, editors };
+    return { total: all.length, requests: requested.length, threads, files: all.slice(0, MAX_REVIEW_FILES).map((entry) => this.tab(entry, context)) };
   }
 
   /** One file as its tab draws it: what happened to it, its comments, whether it was looked at. */
-  tab(entry, { viewed, threads, editors }) {
+  tab(entry, { viewed, threadsByPath, editors }) {
     const file = entry.after ?? entry.before;
-    const open = threads.filter((thread) => thread.path === file.path && !thread.resolved && !thread.applied);
+    const fileThreads = threadsByPath.get(file.path) ?? [];
+    const open = fileThreads.filter((thread) => !thread.resolved && !thread.applied);
     return {
       path: file.path, previousPath: entry.change === 'RENAMED' || (entry.before && entry.before.path !== file.path) ? entry.before.path : null,
       fileId: file.projectFileId, fileType: file.fileType, change: VERBS[entry.change] ?? entry.change.toLowerCase(), kind: viewKind(file.fileType),
       contentHash: entry.after?.contentHash ?? null,
       viewed: entry.after ? viewed.get(file.path) === entry.after.contentHash : viewed.has(file.path),
-      comments: threads.filter((thread) => thread.path === file.path).reduce((sum, thread) => sum + thread.comments.length, 0),
+      comments: fileThreads.reduce((sum, thread) => sum + thread.comments.length, 0),
       openThreads: open.length,
       editors: editors.get(file.projectFileId) ?? [],
     };
@@ -185,10 +215,19 @@ export class FolderReview {
     const projectId = request.projectId;
     const project = this.timeline.getProject(projectId);
     const range = reviewRange(this.db, this.records, projectId);
-    const context = { viewed: this.records.viewed(projectId, viewerId), threads: this.records.threads(projectId),
+    const threads = this.records.threads(projectId);
+    const threadsByPath = new Map();
+    for (const thread of threads) {
+      let bucket = threadsByPath.get(thread.path);
+      if (!bucket) { bucket = []; threadsByPath.set(thread.path, bucket); }
+      bucket.push(thread);
+    }
+    const context = { viewed: this.records.viewed(projectId, viewerId), threadsByPath,
       editors: editorsByFile(this.db, projectId, range.base, range.current) };
+    const pathSet = new Set(request.paths);
     const edited = new Map(editedFiles(this.db, this.timeline, projectId, range.base, range.current)
-      .filter((entry) => this.meaningful(projectId, range, entry)).map((entry) => [entry.after.path, entry]));
+      .filter((entry) => pathSet.has(entry.after.path) && this.meaningful(projectId, range, entry))
+      .map((entry) => [entry.after.path, entry]));
     const files = request.paths.flatMap((filePath) => {
       const entry = edited.get(filePath);
       if (entry) return [this.tab(entry, context)];
@@ -196,7 +235,7 @@ export class FolderReview {
       return file ? [this.tab({ change: 'REVIEW', before: file, after: file }, context)] : [];
     });
     const { saves, people } = savers(this.db, projectId, range.base, range.current);
-    const pending = context.threads.filter((thread) => request.paths.includes(thread.path)).flatMap((thread) => thread.comments)
+    const pending = threads.filter((thread) => pathSet.has(thread.path)).flatMap((thread) => thread.comments)
       .filter((comment) => comment.pending && comment.author.id === viewerId).length;
     return {
       directoryId: projectId, name: project.name,
@@ -215,10 +254,10 @@ export class FolderReview {
   summary(projectId, viewerId) {
     const project = this.timeline.getProject(projectId);
     const range = reviewRange(this.db, this.records, projectId);
-    const { files, total, requests } = this.files(projectId, range, viewerId);
+    const { files, total, requests, threads } = this.files(projectId, range, viewerId);
     const { saves, people } = savers(this.db, projectId, range.base, range.current);
     // A comment is pending for the person who wrote it, until their approval sends it.
-    const pending = this.records.threads(projectId).flatMap((thread) => thread.comments)
+    const pending = threads.flatMap((thread) => thread.comments)
       .filter((comment) => comment.pending && comment.author.id === viewerId).length;
     return {
       directoryId: projectId, name: project.name,
@@ -278,16 +317,17 @@ export class FolderReview {
     } else if (kind === 'sheet') {
       const [beforeBytes, afterBytes] = [entry ? read(before) : read(after), read(after)];
       const csv = file.fileType === 'table';
+      const grids = afterBytes ? sheetGrids(afterBytes, file.fileType, file.path) : [];
       for (const thread of threads) {
         const anchor = thread.anchor;
-        const found = anchor?.kind === 'cell' && afterBytes ? cellValue(afterBytes, file.fileType, file.path, anchor) : null;
+        const found = anchor?.kind === 'cell' && grids.length ? cellValueInGrids(grids, file.fileType, anchor) : null;
         placed.push({ thread, position: found !== null && anchor?.kind === 'cell' ? { sheet: anchor.sheet, row: anchor.row, column: anchor.column } : null,
           place: anchor?.kind === 'cell' ? cellAddress(anchor.sheet, anchor.row, anchor.column, csv) : null, current: found });
       }
       const pinned = new Set(placed.filter((item) => item.position).map((item) => `${item.position.sheet}\u0000${item.position.row}`));
       // A sheet no one edited shows its first rows, so a cell of it can be asked to change.
       if (!entry) {
-        for (const grid of sheetGrids(afterBytes, file.fileType, file.path)) {
+        for (const grid of grids) {
           for (const row of grid.rowNumbers.slice(0, UNEDITED_ROWS)) pinned.add(`${grid.name}\u0000${row}`);
         }
       }

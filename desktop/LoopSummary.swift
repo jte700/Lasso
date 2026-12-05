@@ -52,11 +52,12 @@ struct LoopLibrarySummary {
 
         let week = now.addingTimeInterval(-7 * 24 * 3600)
         var changed: [String] = []
+        var changedSeen = Set<String>()
         for entry in history where directoryId == nil || entry.directoryId == directoryId {
             // A directory being added is not a change to its files.
             guard let at = entry.at, at >= week, entry.change != "directory-added" else { continue }
             if let id = entry.fileId {
-                if !changed.contains(id) { changed.append(id) }
+                if changedSeen.insert(id).inserted { changed.append(id) }
             } else {
                 changedThisWeek += entry.fileCount ?? 0
             }
@@ -219,6 +220,13 @@ struct LoopDirectoryTicks: Equatable {
     mutating func toggle(_ directory: LoopDirectory) {
         guard !directory.isApp else { return }
         if ticked.contains(directory.id) { ticked.remove(directory.id) } else { ticked.insert(directory.id) }
+    }
+
+    mutating func setAll(_ directories: [LoopDirectory], ticked on: Bool) {
+        for directory in directories where !directory.isApp {
+            seen.insert(directory.id)
+            if on { ticked.insert(directory.id) } else { ticked.remove(directory.id) }
+        }
     }
 
     /// The directories to pause or resume so Lasso reads just the ticked ones.

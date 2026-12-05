@@ -30,18 +30,29 @@ export const FORMULA_CELL = `COALESCE(json_extract(a.metadata_json, '$.formula')
       AND n.content_hash = a.content_hash AND json_extract(n.metadata_json, '$.formula') = 1), 0)`;
 
 const VALUE_CHANGES = (count) => `
-  SELECT c.snapshot_id, s.project_id, a.path, a.label, a.anchor_json, b.value_text AS before_value, a.value_text AS after_value,
-    ${FORMULA_CELL} AS formula
-  FROM object_changes c
-  JOIN snapshots s ON s.id = c.snapshot_id
-  JOIN scientific_object_versions a ON a.id = c.after_version_id
-  JOIN scientific_object_versions b ON b.id = c.before_version_id
-  JOIN scientific_objects o ON o.id = c.object_id
-  WHERE c.snapshot_id IN (${Array(count).fill('?').join(',')}) AND c.kind = 'modified'
-    AND b.value_text IS NOT a.value_text
-    -- A column's inferred profile restates its values; only the values themselves count.
-    AND NOT (o.object_type = 'VARIABLE' AND COALESCE(json_extract(a.metadata_json, '$.dictionary'), 0) = 0)
-  ORDER BY c.snapshot_id, a.path, a.label`;
+  WITH changed AS (
+    SELECT c.snapshot_id, s.project_id, a.path, a.label, a.anchor_json,
+      b.value_text AS before_value, a.value_text AS after_value,
+      ${FORMULA_CELL} AS formula
+    FROM object_changes c
+    JOIN snapshots s ON s.id = c.snapshot_id
+    JOIN scientific_object_versions a ON a.id = c.after_version_id
+    JOIN scientific_object_versions b ON b.id = c.before_version_id
+    JOIN scientific_objects o ON o.id = c.object_id
+    WHERE c.snapshot_id IN (${Array(count).fill('?').join(',')}) AND c.kind = 'modified'
+      AND b.value_text IS NOT a.value_text
+      -- A column's inferred profile restates its values; only the values themselves count.
+      AND NOT (o.object_type = 'VARIABLE' AND COALESCE(json_extract(a.metadata_json, '$.dictionary'), 0) = 0)
+  ),
+  ranked AS (
+    SELECT *,
+      COUNT(*) OVER (PARTITION BY snapshot_id, path) AS total_count,
+      SUM(CASE WHEN formula != 0 THEN 1 ELSE 0 END) OVER (PARTITION BY snapshot_id, path) AS recalc_count,
+      ROW_NUMBER() OVER (PARTITION BY snapshot_id, path ORDER BY (CASE WHEN formula != 0 THEN 1 ELSE 0 END) ASC, label ASC) AS rn
+    FROM changed
+  )
+  SELECT snapshot_id, project_id, path, label, anchor_json, before_value, after_value, total_count, recalc_count
+  FROM ranked WHERE rn = 1`;
 
 /**
  * One changed value as a caption names it, with the values as a worksheet
@@ -74,20 +85,12 @@ function valueChangesBySnapshot(db, snapshotIds, shown) {
     for (const row of db.prepare(VALUE_CHANGES(ids.length)).all(...ids)) {
       if (!bySnapshot.has(row.snapshot_id)) bySnapshot.set(row.snapshot_id, new Map());
       const byPath = bySnapshot.get(row.snapshot_id);
-      const formula = Boolean(row.formula);
-      const known = byPath.get(row.path) ?? { count: 0, recalculated: 0, first: null, firstFormula: true };
-      byPath.set(row.path, known);
-      known.count += 1;
-      if (formula) known.recalculated += 1;
-      if (!known.first || (known.firstFormula && !formula)) {
-        known.first = captionedChange(row, shown);
-        known.firstFormula = formula;
-      }
-    }
-  }
-  for (const byPath of bySnapshot.values()) {
-    for (const [filePath, { count, recalculated, first }] of byPath) {
-      byPath.set(filePath, { count, first, ...(recalculated ? { recalculated } : {}) });
+      const recalculated = Number(row.recalc_count ?? 0);
+      byPath.set(row.path, {
+        count: Number(row.total_count ?? 1),
+        first: captionedChange(row, shown),
+        ...(recalculated ? { recalculated } : {}),
+      });
     }
   }
   return bySnapshot;
@@ -160,19 +163,27 @@ function valueChangesOf(values, snapshotId, row) {
 export function recentHistory(db, projectIds, now, { shown = null } = {}) {
   if (!projectIds.length) return { entries: [], truncated: false };
   const since = new Date(now - HISTORY_DAYS * DAY_MS).toISOString();
-  const placeholders = projectIds.map(() => '?').join(',');
-  const events = db.prepare(`
-    SELECT e.id, e.project_id, e.occurred_at, e.source, e.resulting_snapshot_id, COUNT(c.id) AS file_count,
-      a.display_name AS actor_name, a.actor_type
-    FROM timeline_events e JOIN file_changes c ON c.event_id = e.id JOIN actors a ON a.id = e.actor_id
-    WHERE e.project_id IN (${placeholders}) AND e.occurred_at >= ?
-    GROUP BY e.id
-    ORDER BY e.occurred_at DESC
-    LIMIT ?
-  `).all(...projectIds, since, MAX_HISTORY_ENTRIES + 1);
-  const listed = events.filter((event) => event.source !== 'IMPORT' && event.file_count <= MAX_FILES_PER_EVENT);
-  // Lasso writing its AI record into a document changed none of its words, and is no one's edit.
-  const visible = events.filter((event) => event.source !== 'AI_RECORD');
+  const collected = [];
+  for (let start = 0; start < projectIds.length; start += ID_BATCH) {
+    const batch = projectIds.slice(start, start + ID_BATCH);
+    const placeholders = batch.map(() => '?').join(',');
+    // Filter AI_RECORD in SQL before LIMIT so signing writes cannot starve Recent Changes.
+    const rows = db.prepare(`
+      SELECT e.id, e.project_id, e.occurred_at, e.source, e.resulting_snapshot_id, COUNT(c.id) AS file_count,
+        a.display_name AS actor_name, a.actor_type
+      FROM timeline_events e JOIN file_changes c ON c.event_id = e.id JOIN actors a ON a.id = e.actor_id
+      WHERE e.project_id IN (${placeholders}) AND e.occurred_at >= ? AND e.source != 'AI_RECORD'
+      GROUP BY e.id
+      ORDER BY e.occurred_at DESC
+      LIMIT ?
+    `).all(...batch, since, MAX_HISTORY_ENTRIES + 1);
+    collected.push(...rows);
+  }
+  if (projectIds.length > ID_BATCH) {
+    collected.sort((left, right) => String(right.occurred_at).localeCompare(String(left.occurred_at)));
+  }
+  const visible = collected.slice(0, MAX_HISTORY_ENTRIES + 1);
+  const listed = visible.filter((event) => event.source !== 'IMPORT' && event.file_count <= MAX_FILES_PER_EVENT);
   const snapshotOf = new Map(listed.map((event) => [event.id, event.resulting_snapshot_id]));
   const changes = new Map();
   const values = valueChangesBySnapshot(db, listed.map((event) => event.resulting_snapshot_id).filter(Boolean), shown);

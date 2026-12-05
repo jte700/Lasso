@@ -101,18 +101,22 @@ export class ReviewRecords {
       WHERE t.project_id = ? AND (? IS NULL OR t.path = ?) ORDER BY t.created_at`).all(projectId, path, path);
     if (!threads.length) return [];
     const comments = new Map();
-    for (const row of this.db.prepare(`SELECT m.*, a.id AS author_id, a.display_name AS author_name, a.actor_type AS author_type,
-        i.id AS asker_id, i.display_name AS asker_name, i.actor_type AS asker_type
-      FROM review_comments m JOIN actors a ON a.id = m.actor_id LEFT JOIN actors i ON i.id = m.initiated_by_actor_id
-      WHERE m.thread_id IN (${threads.map(() => '?').join(',')}) ORDER BY m.created_at, m.rowid`).all(...threads.map((thread) => thread.id))) {
-      if (!comments.has(row.thread_id)) comments.set(row.thread_id, []);
-      comments.get(row.thread_id).push({
-        id: row.id, author: actorOf(row, 'author'), initiatedBy: actorOf(row, 'asker'), body: row.body, at: row.created_at,
-        pending: !row.approval_id && !row.prompt_text && !row.agent_execution_id,
-        ...(row.suggestion_json ? { suggestion: parse(row.suggestion_json) } : {}),
-        ...(row.prompt_text ? { prompt: row.prompt_text } : {}),
-        ...(row.agent_execution_id ? { executionId: row.agent_execution_id } : {}),
-      });
+    const ID_BATCH = 400;
+    for (let start = 0; start < threads.length; start += ID_BATCH) {
+      const batch = threads.slice(start, start + ID_BATCH).map((thread) => thread.id);
+      for (const row of this.db.prepare(`SELECT m.*, a.id AS author_id, a.display_name AS author_name, a.actor_type AS author_type,
+          i.id AS asker_id, i.display_name AS asker_name, i.actor_type AS asker_type
+        FROM review_comments m JOIN actors a ON a.id = m.actor_id LEFT JOIN actors i ON i.id = m.initiated_by_actor_id
+        WHERE m.thread_id IN (${batch.map(() => '?').join(',')}) ORDER BY m.created_at, m.rowid`).all(...batch)) {
+        if (!comments.has(row.thread_id)) comments.set(row.thread_id, []);
+        comments.get(row.thread_id).push({
+          id: row.id, author: actorOf(row, 'author'), initiatedBy: actorOf(row, 'asker'), body: row.body, at: row.created_at,
+          pending: !row.approval_id && !row.prompt_text && !row.agent_execution_id,
+          ...(row.suggestion_json ? { suggestion: parse(row.suggestion_json) } : {}),
+          ...(row.prompt_text ? { prompt: row.prompt_text } : {}),
+          ...(row.agent_execution_id ? { executionId: row.agent_execution_id } : {}),
+        });
+      }
     }
     return threads.map((row) => ({
       id: row.id, projectId: row.project_id, path: row.path, anchor: parse(row.anchor_json), snapshotId: row.snapshot_id, version: row.snapshot_version,
@@ -204,8 +208,39 @@ export class ReviewRecords {
 
   /** The reviews asked for in switched-on folders, newest first. */
   requests() {
-    return this.db.prepare(`SELECT r.id FROM review_requests r JOIN projects p ON p.id = r.project_id
-      WHERE p.workspace_active = 1 ORDER BY r.created_at DESC`).all().map((row) => this.request(row.id));
+    const rows = this.db.prepare(`SELECT r.*, a.id AS by_id, a.display_name AS by_name, a.actor_type AS by_type,
+        p.id AS approver_id, p.display_name AS approver_name, p.actor_type AS approver_type
+      FROM review_requests r
+      JOIN projects proj ON proj.id = r.project_id
+      JOIN actors a ON a.id = r.requested_by_actor_id
+      LEFT JOIN actors p ON p.id = r.approved_by_actor_id
+      WHERE proj.workspace_active = 1
+      ORDER BY r.created_at DESC`).all();
+    if (!rows.length) return [];
+    const filesByReq = new Map();
+    const reviewersByReq = new Map();
+    const ID_BATCH = 400;
+    for (let start = 0; start < rows.length; start += ID_BATCH) {
+      const batch = rows.slice(start, start + ID_BATCH).map((row) => row.id);
+      const placeholders = batch.map(() => '?').join(',');
+      for (const file of this.db.prepare(`SELECT request_id, path FROM review_request_files WHERE request_id IN (${placeholders}) ORDER BY position`).all(...batch)) {
+        let list = filesByReq.get(file.request_id);
+        if (!list) { list = []; filesByReq.set(file.request_id, list); }
+        list.push(file.path);
+      }
+      for (const reviewer of this.db.prepare(`SELECT request_id, name, email FROM review_request_reviewers WHERE request_id IN (${placeholders}) ORDER BY position`).all(...batch)) {
+        let list = reviewersByReq.get(reviewer.request_id);
+        if (!list) { list = []; reviewersByReq.set(reviewer.request_id, list); }
+        list.push({ name: reviewer.name, email: reviewer.email });
+      }
+    }
+    return rows.map((row) => ({
+      id: row.id, projectId: row.project_id, number: row.number, title: row.title, note: row.note, at: row.created_at,
+      requestedBy: actorOf(row, 'by'),
+      approved: row.approved_at ? { at: row.approved_at, by: actorOf(row, 'approver') } : null,
+      paths: filesByReq.get(row.id) ?? [],
+      reviewers: reviewersByReq.get(row.id) ?? [],
+    }));
   }
 
   setRequestApproved(requestId, actorInput) {

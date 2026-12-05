@@ -7,8 +7,14 @@
 //    preflight. Writes must come from this server's own pages or from a
 //    client that sends no Origin, such as the desktop app.
 
+import crypto from 'node:crypto';
+
 const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+const SESSION_COOKIE = 'lasso_session';
+// Routes reachable without a per-launch bearer token: health probe and OAuth
+// callback (which verifies its own single-use cryptographic state token).
+const PUBLIC_API_PATHS = new Set(['/api/health', '/api/connections/callback']);
 
 function parseHost(value) {
   if (typeof value !== 'string' || !value) return null;
@@ -35,6 +41,45 @@ function isOwnOrigin(origin, localPort) {
   return url.protocol === 'http:' && LOOPBACK_HOSTNAMES.has(url.hostname) && port === localPort;
 }
 
+function tokenEquals(provided, expected) {
+  if (typeof provided !== 'string' || typeof expected !== 'string' || !provided || !expected) return false;
+  const left = Buffer.from(provided);
+  const right = Buffer.from(expected);
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+
+function cookieValue(header, name) {
+  if (typeof header !== 'string' || !header) return null;
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx < 0) continue;
+    if (part.slice(0, idx).trim() === name) return part.slice(idx + 1).trim();
+  }
+  return null;
+}
+
+export function requiresApiAuth(pathname) {
+  return pathname.startsWith('/api/') && !PUBLIC_API_PATHS.has(pathname);
+}
+
+export function hasBearerToken(request, apiToken) {
+  if (!apiToken) return false;
+  const auth = request.headers?.authorization;
+  if (typeof auth !== 'string' || !auth.startsWith('Bearer ')) return false;
+  return tokenEquals(auth.slice(7).trim(), apiToken);
+}
+
+export function hasValidApiToken(request, apiToken) {
+  if (!apiToken) return true;
+  if (hasBearerToken(request, apiToken)) return true;
+  const session = cookieValue(request.headers?.cookie, SESSION_COOKIE);
+  return tokenEquals(session, apiToken);
+}
+
+export function sessionCookieHeader(apiToken) {
+  return `${SESSION_COOKIE}=${apiToken}; HttpOnly; SameSite=Strict; Path=/`;
+}
+
 /**
  * @param {import('node:http').IncomingMessage} request
  * @param {string} pathname
@@ -46,17 +91,23 @@ export function refusalReason(request, pathname) {
   if (!isPublicSharePath(pathname) && !LOOPBACK_HOSTNAMES.has(host?.hostname)) {
     return 'Lasso only answers requests addressed to this computer.';
   }
+  const crossSite = headers['sec-fetch-site'] === 'cross-site';
+  // Block cross-site browser requests even on GET for /api/* (except OAuth redirect callbacks),
+  // since some GET routes read files or trigger side effects (e.g. /api/ai-authorship?path=).
+  if (crossSite && pathname.startsWith('/api/') && !PUBLIC_API_PATHS.has(pathname)) {
+    return 'Requests from other websites are not allowed.';
+  }
   if (SAFE_METHODS.has(request.method)) return null;
   const origin = headers.origin;
-  const crossSite = headers['sec-fetch-site'] === 'cross-site';
   if ((origin !== undefined && !isOwnOrigin(origin, request.socket?.localPort)) || crossSite) {
     return 'Requests from other websites are not allowed.';
   }
   return null;
 }
 
-/** Headers that stop other sites from framing or sniffing the workspace. */
+/** Headers that stop other sites from framing, injecting scripts, or sniffing the workspace. */
 export const WORKSPACE_PAGE_HEADERS = Object.freeze({
   'x-frame-options': 'DENY',
   'x-content-type-options': 'nosniff',
+  'content-security-policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
 });

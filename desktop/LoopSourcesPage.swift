@@ -260,7 +260,7 @@ struct LoopSourcesPage: View {
                   chosen: store.selectedSourceID, empty: (emptySymbol, emptyTitle, emptyMessage),
                   choose: { item, double in
                       store.selectedSourceID = item.id
-                      if double, let url = item.localURL { LoopEditors.primary(for: url)?.open(url) }
+                      if double, let url = item.effectiveLocalURL { LoopEditors.primary(for: url)?.open(url) }
                   },
                   menu: { item in
                       guard let source = store.source(item.id) else { return AnyView(EmptyView()) }

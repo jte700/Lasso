@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { HttpError } from '../history/errors.js';
 import { runSliced } from '../history/work.js';
+import { openSecretJson, sealSecretJson } from '../secrets.js';
 import { PROVIDERS, RENDER_VERSION, normalizeSettings, provider } from './providers.js';
 import { writeItems } from './mirror.js';
 import { folderDriveMethods, readsInPlace } from './folder-drive.js';
@@ -41,21 +42,24 @@ function writePrivate(file, content) {
  * database so they are never copied into snapshots, shares or backups of it.
  */
 class CredentialStore {
-  constructor(file) {
+  constructor(file, dataDir) {
     this.file = file;
+    this.dataDir = dataDir;
     this.cache = null;
   }
 
   read() {
     if (this.cache) return this.cache;
-    try { this.cache = JSON.parse(fs.readFileSync(this.file, 'utf8')); }
-    catch { this.cache = {}; }
+    try {
+      const raw = fs.readFileSync(this.file, 'utf8');
+      this.cache = openSecretJson(this.dataDir, raw) ?? {};
+    } catch { this.cache = {}; }
     this.cache.connections ??= {};
     this.cache.apps ??= {};
     return this.cache;
   }
 
-  save() { writePrivate(this.file, `${JSON.stringify(this.read(), null, 2)}\n`); }
+  save() { writePrivate(this.file, sealSecretJson(this.dataDir, this.read())); }
 
   get(id) { return this.read().connections[id] ?? null; }
   set(id, value) { this.read().connections[id] = value; this.save(); }
@@ -73,7 +77,7 @@ export class ConnectionService {
     this.config = config;
     this.fetch = fetchImpl;
     this.root = path.join(config.dataDir, 'connected-apps');
-    this.credentials = new CredentialStore(path.join(config.dataDir, 'connection-credentials.json'));
+    this.credentials = new CredentialStore(path.join(config.dataDir, 'connection-credentials.json'), config.dataDir);
     // Sign-ins waiting for the browser to come back, by OAuth state.
     this.signIns = new Map();
     // One sync at a time per connection; asking again while one runs joins it.
@@ -391,8 +395,10 @@ export class ConnectionService {
       // Downloads wait for the store, so each asks for the access then current.
       case 'google-drive': return fetchGoogleDrive({ ...context, accessToken: () => this.accessToken(row),
         previous: state.files ?? {} });
-      case 'onedrive': return fetchOneDrive({ ...context, accessToken: () => this.accessToken(row), previous: state.files ?? {} });
-      case 'dropbox': return fetchDropbox({ ...context, accessToken: () => this.accessToken(row), previous: state.files ?? {} });
+      case 'onedrive': return fetchOneDrive({ ...context, accessToken: () => this.accessToken(row),
+        previous: state.files ?? {}, cursor: state.cursor ?? null });
+      case 'dropbox': return fetchDropbox({ ...context, accessToken: () => this.accessToken(row),
+        previous: state.files ?? {}, cursor: state.cursor ?? null });
       case 'ics': return fetchFeed({ ...context, url: this.credentials.get(row.id)?.url });
       default: throw new HttpError(409, 'The Mac app brings this calendar up to date.');
     }
@@ -419,11 +425,11 @@ export class ConnectionService {
     this.progress.set(id, { percent: 5 });
     try {
       const state = JSON.parse(row.sync_state_json || '{}');
-      const { items, partial = false } = await this.read(row, state);
+      const { items, partial = false, cursor = null, incremental = false, deletedIds = [] } = await this.read(row, state);
       if (this.closed) return this.connection(id);
       row = this.row(id);
       this.progress.set(id, { percent: 25 });
-      await this.store(row, items, state, { partial });
+      await this.store(row, items, state, { partial, cursor, incremental, deletedIds });
       return this.connection(id);
     } catch (error) {
       if (this.closed) throw error;
@@ -452,7 +458,7 @@ export class ConnectionService {
    * content changed and removing files of items the app no longer has, then
    * indexes the folder, or lets its watcher pick the changes up.
    */
-  async store(row, items, state, { partial = false } = {}) {
+  async store(row, items, state, { partial = false, cursor = null, incremental = false, deletedIds = [] } = {}) {
     const entry = provider(row.provider);
     const folder = this.folderFor(row.id);
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -462,12 +468,15 @@ export class ConnectionService {
     };
     // A listing cut short keeps the files it did not reach rather than removing them.
     const { files, changed } = await writeItems({ folder, items, previous: state.files ?? {}, providerName: entry.name,
-      onProgress, keepMissing: partial });
+      onProgress, keepMissing: partial, incremental, deletedIds });
     // A folder with nothing in it yet still gets its project, so the switch shows.
-    if (!items.length && !fs.readdirSync(folder).length) fs.writeFileSync(path.join(folder, 'README.md'),
+    if (!Object.keys(files).length && !fs.readdirSync(folder).length) fs.writeFileSync(path.join(folder, 'README.md'),
       `# ${entry.name}\n\nLasso has not found any items to bring in yet.\n`);
-    else if (items.length) fs.rmSync(path.join(folder, 'README.md'), { force: true });
-    this.update(row.id, { sync_state_json: JSON.stringify({ files, format: RENDER_VERSION }), item_count: Object.keys(files).length });
+    else if (Object.keys(files).length) fs.rmSync(path.join(folder, 'README.md'), { force: true });
+    this.update(row.id, {
+      sync_state_json: JSON.stringify({ files, format: RENDER_VERSION, ...(cursor ? { cursor } : {}) }),
+      item_count: Object.keys(files).length,
+    });
     const projectId = await this.ensureProject(this.row(row.id));
     if (changed && projectId && this.workspace.isActive(projectId) && !this.timeline.watchers.has(projectId)) {
       // Without a watcher (as in tests), capture the change now.

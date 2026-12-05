@@ -198,7 +198,7 @@ final class SlideDeckDocument {
     private static func download(_ url: URL, _ completion: @escaping (Data?) -> Void) -> URLSessionDataTask? {
         var request = URLRequest(url: url)
         request.timeoutInterval = requestTimeout
-        let task = URLSession.shared.dataTask(with: request) { data, response, _ in
+        let task = LocalAPIAuth.dataTask(with: request) { data, response, _ in
             completion((response as? HTTPURLResponse)?.statusCode == 200 ? data : nil)
         }
         task.resume()
@@ -600,7 +600,7 @@ extension SlideDeckDocument {
             asked(number)
             DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { completion(pictures[number - 1]) }
             // Never started: it stands for the request while the picture is on its way.
-            return URLSession.shared.dataTask(with: url)
+            return LocalAPIAuth.dataTask(with: url)
         }
         return document
     }

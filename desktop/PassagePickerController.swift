@@ -74,7 +74,7 @@ final class PassagePickerController {
         guard let url = components?.url else { view.show(message: "This source cannot be opened."); return }
         var urlRequest = URLRequest(url: url)
         urlRequest.timeoutInterval = Self.requestTimeout
-        request = URLSession.shared.dataTask(with: urlRequest) { [weak self] data, response, error in
+        request = LocalAPIAuth.dataTask(with: urlRequest) { [weak self] data, response, error in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             let document = (200..<300).contains(status) ? data.flatMap(PassageDocument.parse) : nil
             let failure = document == nil ? WorkspaceAPI.errorMessage(data: data, response: response, error: error) : nil

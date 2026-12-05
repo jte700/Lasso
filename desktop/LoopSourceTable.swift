@@ -38,7 +38,8 @@ extension LoopListItem {
                   directory: directory.map { (name: $0.name, color: $0.color) },
                   status: LoopListStatus(title: status.title, dot: status.dot, dim: status == .unused),
                   detail: source.usesText, meter: source.activity, detailStrong: source.counts.total > 0,
-                  when: store.itemOrder.when(source), localURL: store.localURL(for: source),
+                  when: store.itemOrder.when(source),
+                  resolveLocalURL: { [weak store] in store?.localURL(for: source) },
                   share: source.canShareLink ? { [weak store] in store?.sharing = source } : nil)
     }
 }

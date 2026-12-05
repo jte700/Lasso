@@ -103,7 +103,7 @@ final class ExternalDriveMonitor {
         upload.setValue("application/json", forHTTPHeaderField: "Content-Type")
         upload.setValue(token, forHTTPHeaderField: "x-lasso-drive-token")
         upload.httpBody = body
-        request = URLSession.shared.dataTask(with: upload) { [weak self] _, response, error in
+        request = LocalAPIAuth.dataTask(with: upload) { [weak self] _, response, error in
             DispatchQueue.main.async {
                 guard let self, self.generation == current else { return }
                 self.request = nil

@@ -11,12 +11,18 @@ import { workspacePredictionMethods } from './workspace-prediction.js';
 import { workspaceTerminalMethods } from './workspace-terminal.js';
 import { workspaceCloudMethods } from './workspace-cloud.js';
 import { distinctRanked, tag } from './workspace-ranking.js';
+import { WorkspaceTokenRouter } from './dependencies/workspace-router.js';
 
 const systemActor = { id: 'system:workspace', displayName: 'Lasso', actorType: 'SYSTEM' };
 // An enabled folder that failed to start, for example on a drive that was not
 // mounted yet, is retried when it reappears, at most this often.
 const ACTIVATION_RETRY_MS = 30_000;
 const UNAVAILABLE_MESSAGE = 'The folder is not available. Lasso will use it again when it reappears.';
+// Above this many directories, availability checks are cached briefly and
+// refreshed asynchronously so typing and polling never stall on hundreds of
+// synchronous fs.statSync calls.
+const LARGE_WORKSPACE_DIRECTORIES = 20;
+const AVAILABILITY_CACHE_MS = 5_000;
 
 // Where each phase of reading a folder sits on its progress bar. Reading files
 // is mostly disk time; indexing parses them and takes most of the work, and
@@ -75,12 +81,65 @@ export class WorkspaceService {
     this.closed = false;
     this.ready = Promise.resolve();
     this.mutations = Promise.resolve();
+    this.mutationVersion = 0;
+    this.mutatedDuringRestore = new Set();
+    this.availabilityCache = new Map();
+    this.availabilityRefreshedAt = 0;
+    this.availabilityRefreshInFlight = null;
     this.renameChecks = new Map();
     this.activationRetries = new Map();
     // Folders being added, brought up to date or re-read, by project id.
     this.indexing = new Map();
+    this.router = new WorkspaceTokenRouter(dependencies);
     timeline.workspace = this;
     dependencies.workspace = this;
+  }
+
+  /** Bumps an in-memory revision whenever workspace membership, active state, or errors change. */
+  touchRevision() {
+    this.mutationVersion += 1;
+  }
+
+  /** Refreshes cached directory availability asynchronously for large workspaces. */
+  scheduleAvailabilityRefresh(rows) {
+    if (this.closed || this.availabilityRefreshInFlight) return;
+    this.availabilityRefreshInFlight = Promise.all(rows.map(async (row) => {
+      if (row.workspace_removed) return;
+      try {
+        const stat = await fs.promises.stat(row.root_path);
+        this.availabilityCache.set(row.id, stat.isDirectory());
+      } catch {
+        this.availabilityCache.set(row.id, false);
+      }
+    })).finally(() => {
+      this.availabilityRefreshedAt = Date.now();
+      this.availabilityRefreshInFlight = null;
+    });
+  }
+
+  /** Returns cached or fresh availability map for active/known directories. */
+  directoryAvailability(projectsList = null, { forceFresh = false } = {}) {
+    const projects = projectsList ?? this.projects();
+    if (!forceFresh && projects.length > LARGE_WORKSPACE_DIRECTORIES
+      && this.availabilityCache.size > 0
+      && Date.now() - this.availabilityRefreshedAt < AVAILABILITY_CACHE_MS) {
+      const missing = projects.filter((p) => !this.availabilityCache.has(p.id));
+      for (const p of missing) {
+        let available = false;
+        try { available = fs.statSync(p.rootPath).isDirectory(); } catch { /* disconnected or removed */ }
+        this.availabilityCache.set(p.id, available);
+      }
+      return this.availabilityCache;
+    }
+    if (!forceFresh && projects.length > LARGE_WORKSPACE_DIRECTORIES && this.availabilityCache.size > 0) {
+      const rows = projects.map((p) => ({ id: p.id, root_path: p.rootPath, workspace_removed: 0 }));
+      this.scheduleAvailabilityRefresh(rows);
+      return this.availabilityCache;
+    }
+    const available = this.followRenamedRoots();
+    for (const [id, ok] of available) this.availabilityCache.set(id, ok);
+    this.availabilityRefreshedAt = Date.now();
+    return available;
   }
 
   projects() {
@@ -105,9 +164,12 @@ export class WorkspaceService {
   }
 
   activeProjects() {
-    this.followRenamedRoots();
-    return this.projects().filter((p) => {
+    const projects = this.projects();
+    const available = this.directoryAvailability(projects);
+    return projects.filter((p) => {
       if (!p.active || this.errors.has(p.id) || !this.serving(p)) return false;
+      const known = available.get(p.id);
+      if (known !== undefined) return known;
       try { return fs.statSync(p.rootPath).isDirectory(); } catch { return false; }
     });
   }
@@ -121,11 +183,14 @@ export class WorkspaceService {
     return !this.indexing.has(project.id) || this.dependencies.isIndexed(project.currentSnapshotId);
   }
 
-  revision() {
-    return this.projects().map((p) => {
-      let available = false;
-      try { available = fs.statSync(p.rootPath).isDirectory(); } catch { /* disconnected or removed */ }
-      return `${p.id}:${Number(p.active)}:${Number(available)}:${p.currentSnapshotId}:${Number(this.serving(p))}:${this.errors.get(p.id)?.message ?? ''}`;
+  revision(knownAvailable = null, knownProjects = null) {
+    const projects = knownProjects ?? this.projects();
+    const available = knownAvailable ?? this.directoryAvailability(projects);
+    return projects.map((p) => {
+      const ok = available.get(p.id) ?? (() => {
+        try { return fs.statSync(p.rootPath).isDirectory(); } catch { return false; }
+      })();
+      return `${p.id}:${Number(p.active)}:${Number(ok)}:${p.currentSnapshotId}:${Number(this.serving(p))}:${this.errors.get(p.id)?.message ?? ''}`;
     }).join('|');
   }
 
@@ -133,11 +198,15 @@ export class WorkspaceService {
   beginIndexing(projectId, { kind, rootPath = null, name = null, pending = false }) {
     const progress = new DirectoryProgress({ kind, rootPath, name, pending });
     this.indexing.set(projectId, progress);
+    this.touchRevision();
     return progress;
   }
 
   endIndexing(projectId, progress) {
-    if (this.indexing.get(projectId) === progress) this.indexing.delete(projectId);
+    if (this.indexing.get(projectId) === progress) {
+      this.indexing.delete(projectId);
+      this.touchRevision();
+    }
   }
 
   /** Runs steps in slices, reporting to `progress` and stopping if Lasso shuts down. */
@@ -153,17 +222,20 @@ export class WorkspaceService {
    * menu that shows their progress. Other clients cannot open them yet.
    */
   state(options = {}) {
-    this.followRenamedRoots();
+    const knownProjects = this.projects();
+    const availableMap = this.directoryAvailability(knownProjects, { forceFresh: knownProjects.length <= LARGE_WORKSPACE_DIRECTORIES });
+    const projects = knownProjects.length <= LARGE_WORKSPACE_DIRECTORIES ? this.projects() : knownProjects;
     const counts = new Map(this.timeline.listProjects().map((p) => [p.id, p.fileCount]));
-    const directories = this.projects().map((p) => {
+    const directories = projects.map((p) => {
       const drive = this.timeline.drives?.projectState(p.id) ?? {};
       const serving = this.serving(p);
       // A disconnected drive kept by the user stays searchable from its saved index.
       if (drive.availability === 'offline') {
         return { ...p, ...drive, fileCount: counts.get(p.id) ?? 0, available: true, serving, error: null, issue: null, note: null };
       }
-      let available = false;
-      try { available = fs.statSync(p.rootPath).isDirectory(); } catch { /* disconnected or removed */ }
+      const available = availableMap.get(p.id) ?? (() => {
+        try { return fs.statSync(p.rootPath).isDirectory(); } catch { return false; }
+      })();
       // While a folder is read, its row shows how far that has got instead of
       // the problem the read may be about to fix.
       const progress = this.indexing.get(p.id);
@@ -177,8 +249,9 @@ export class WorkspaceService {
         ...this.problemsFor(p, available, failure) };
     });
     // A folder still being read for the first time has no record yet.
+    const listedIds = new Set(directories.map((directory) => directory.id));
     for (const [id, progress] of options.pending ? this.indexing : []) {
-      if (!progress.pending || directories.some((directory) => directory.id === id)) continue;
+      if (!progress.pending || listedIds.has(id)) continue;
       directories.push({ id, name: progress.name, rootPath: progress.rootPath, active: true, currentSnapshotId: null,
         currentVersion: null, fileCount: 0, available: true, serving: false, pending: true,
         error: null, issue: null, note: null, indexing: progress.toJSON() });
@@ -187,8 +260,9 @@ export class WorkspaceService {
     // suggestions like any directory but are listed with the apps.
     const counted = directories.map((directory) => this.withCloudCount(directory));
     const connected = counted.filter((p) => this.connections?.ownsRoot(p.rootPath));
-    return { directories: counted.filter((p) => !connected.includes(p)),
-      connections: this.connections?.describe(connected) ?? [], revision: this.revision(),
+    const connectedIds = new Set(connected.map((p) => p.id));
+    return { directories: counted.filter((p) => !connectedIds.has(p.id)),
+      connections: this.connections?.describe(connected) ?? [], revision: this.revision(availableMap, projects),
       // The cloud drives the menu offers to connect, connected or not.
       cloudDrives: this.connections?.cloudOffers() ?? [],
       projectUses: this.projectUses(),
@@ -258,15 +332,18 @@ export class WorkspaceService {
     for (const p of this.projects().filter((p) => p.active)) {
       await yieldTurn();
       if (this.closed) return;
+      if (this.mutatedDuringRestore.has(p.id) || !this.isActive(p.id)) continue;
       const progress = this.beginIndexing(p.id, { kind: 'updating' });
       try { await this.activateAsync(p.id, systemActor, progress); }
       catch (error) {
         if (this.closed) return;
         this.errors.set(p.id, activationError(error));
+        this.touchRevision();
       } finally {
         this.endIndexing(p.id, progress);
       }
     }
+    this.mutatedDuringRestore.clear();
     this.upgradeReaders();
     // Changes counts read every enabled folder's whole value history. Read it
     // now, off the server's thread, rather than when the library first asks.
@@ -323,6 +400,7 @@ export class WorkspaceService {
     const rows = this.db.prepare(`SELECT id, name, root_path, root_inode, workspace_active, workspace_removed,
       current_snapshot_id FROM projects`).all();
     const taken = new Set(rows.map((row) => row.root_path));
+    const available = new Map();
     const inodeOf = (target) => {
       try {
         const stat = fs.statSync(target, { bigint: true });
@@ -333,11 +411,13 @@ export class WorkspaceService {
       if (row.workspace_removed) continue;
       const inode = inodeOf(row.root_path);
       if (inode) {
+        available.set(row.id, true);
         if (row.root_inode !== inode) this.db.prepare('UPDATE projects SET root_inode = ? WHERE id = ?').run(inode, row.id);
         this.renameChecks.delete(row.id);
         this.retryActivation(row);
         continue;
       }
+      available.set(row.id, false);
       // A deleted or ejected folder stays missing; do not list its parent on every call.
       if (Date.now() - (this.renameChecks.get(row.id) ?? 0) < 2_000) continue;
       this.renameChecks.set(row.id, Date.now());
@@ -364,7 +444,9 @@ export class WorkspaceService {
       if (taken.has(root)) continue;
       taken.delete(row.root_path); taken.add(root);
       this.relink(row, root);
+      available.set(row.id, true);
     }
+    return available;
   }
 
   relink(row, root) {
@@ -375,9 +457,11 @@ export class WorkspaceService {
     this.timeline.scanCaches.delete(row.id);
     this.errors.delete(row.id);
     this.renameChecks.delete(row.id);
+    this.availabilityCache.set(row.id, true);
+    this.touchRevision();
     if (!row.workspace_active) return;
     try { this.activate(row.id, systemActor); }
-    catch (error) { this.errors.set(row.id, activationError(error)); }
+    catch (error) { this.errors.set(row.id, activationError(error)); this.touchRevision(); }
   }
 
   activate(projectId, actor) {
@@ -413,7 +497,6 @@ export class WorkspaceService {
 
   enqueue(callback) {
     const operation = this.mutations.then(async () => {
-      await this.ready;
       if (this.closed) throw new HttpError(503, 'Lasso is shutting down.');
       return callback();
     });
@@ -474,6 +557,8 @@ export class WorkspaceService {
     }), progress);
     const id = imported.project.id;
     this.db.prepare('UPDATE projects SET workspace_active = 1, workspace_removed = 0 WHERE id = ?').run(id);
+    this.availabilityCache.set(id, true);
+    this.touchRevision();
     try {
       if (imported.imported) {
         await this.runIndexing(this.dependencies.warmPredictionCacheSteps(id), progress);
@@ -502,32 +587,68 @@ export class WorkspaceService {
 
   toggle(projectId, active, actor = systemActor) {
     if (typeof active !== 'boolean') throw new HttpError(400, 'Directory active state must be true or false.');
+    return this.toggleMany([{ id: projectId, active }], actor);
+  }
+
+  /** Pauses and resumes multiple directories in one enqueued operation. */
+  toggleMany(changes, actor = systemActor) {
+    if (!Array.isArray(changes) || !changes.length) {
+      throw new HttpError(400, 'Choose one or more work directories to update.');
+    }
+    const normalized = [];
+    const seen = new Set();
+    for (const change of changes) {
+      if (!change || typeof change.id !== 'string' || !change.id.trim() || typeof change.active !== 'boolean') {
+        throw new HttpError(400, 'Each directory change must include an id and a boolean active state.');
+      }
+      if (!seen.has(change.id)) {
+        seen.add(change.id);
+        normalized.push({ id: change.id, active: change.active });
+      }
+    }
     return this.enqueue(async () => {
-      this.timeline.getProject(projectId);
-      if (active) {
-        if (!this.isActive(projectId) || this.errors.has(projectId)) {
+      for (const { id } of normalized) this.timeline.getProject(id);
+      const paused = normalized.filter((change) => !change.active);
+      const enabled = normalized.filter((change) => change.active);
+      if (paused.length) {
+        const stmt = this.db.prepare('UPDATE projects SET workspace_active = 0 WHERE id = ?');
+        transaction(this.db, () => { for (const { id } of paused) stmt.run(id); });
+        for (const { id } of paused) {
+          this.mutatedDuringRestore.add(id);
+          this.timeline.unwatchProject(id);
+          this.timeline.scanCaches.delete(id);
+          this.errors.delete(id);
+        }
+        this.touchRevision();
+      }
+      let activatedAny = false;
+      for (const { id } of enabled) {
+        this.mutatedDuringRestore.add(id);
+        if (!this.isActive(id) || this.errors.has(id)) {
           // Record activation only after a successful reconcile. A failed
           // folder selection must not claim that it is ready for suggestions.
-          this.db.prepare('UPDATE projects SET workspace_active = 1 WHERE id = ?').run(projectId);
-          const progress = this.beginIndexing(projectId, { kind: 'updating' });
-          try { await this.activateAsync(projectId, actor, progress); }
-          catch (error) {
+          this.db.prepare('UPDATE projects SET workspace_active = 1 WHERE id = ?').run(id);
+          this.touchRevision();
+          const progress = this.beginIndexing(id, { kind: 'updating' });
+          try {
+            await this.activateAsync(id, actor, progress);
+            activatedAny = true;
+            this.availabilityCache.set(id, true);
+          } catch (error) {
             if (this.closed) throw error;
-            this.db.prepare('UPDATE projects SET workspace_active = 0 WHERE id = ?').run(projectId);
-            this.timeline.unwatchProject(projectId);
-            this.errors.set(projectId, activationError(error));
-            throw new HttpError(400, `Could not enable the work directory: ${activationError(error).message}`);
+            this.db.prepare('UPDATE projects SET workspace_active = 0 WHERE id = ?').run(id);
+            this.timeline.unwatchProject(id);
+            this.errors.set(id, activationError(error));
+            this.touchRevision();
+            if (normalized.length === 1) {
+              throw new HttpError(400, `Could not enable the work directory: ${activationError(error).message}`);
+            }
           } finally {
-            this.endIndexing(projectId, progress);
+            this.endIndexing(id, progress);
           }
-          this.upgradeReaders();
         }
-      } else {
-        this.db.prepare('UPDATE projects SET workspace_active = 0 WHERE id = ?').run(projectId);
-        this.timeline.unwatchProject(projectId);
-        this.timeline.scanCaches.delete(projectId);
-        this.errors.delete(projectId);
       }
+      if (activatedAny) this.upgradeReaders();
       return this.state();
     });
   }
@@ -552,11 +673,15 @@ export class WorkspaceService {
       const removal = this.db.prepare('UPDATE projects SET workspace_active = 0, workspace_removed = 1 WHERE id = ?');
       transaction(this.db, () => { for (const projectId of ids) removal.run(projectId); });
       for (const projectId of ids) {
+        this.mutatedDuringRestore.add(projectId);
         this.timeline.unwatchProject(projectId);
         this.timeline.scanCaches.delete(projectId);
         this.errors.delete(projectId);
         this.renameChecks.delete(projectId);
+        this.availabilityCache.delete(projectId);
+        this.router.remove(projectId);
       }
+      this.touchRevision();
       return this.state();
     });
   }

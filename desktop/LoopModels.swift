@@ -470,7 +470,16 @@ struct LoopOverview: Decodable, Equatable {
     let historyTruncated: Bool
     let links: LoopLinks
     let review: [LoopReviewItem]
+    /// Total active review items before the server's inline cap.
+    var reviewTotal: Int? = nil
+    /// True when more Needs Review items exist on the server than are inline.
+    var reviewTruncated: Bool? = nil
+    /// Number of Needs Review items the user dismissed.
+    var dismissedReviewCount: Int? = nil
     let network: LoopNetworkData
+
+    var effectiveReviewTotal: Int { reviewTotal ?? review.count }
+    var effectiveDismissedReviewCount: Int { dismissedReviewCount ?? 0 }
 
     static let empty = LoopOverview(generatedAt: nil, truncated: false, directories: [], sources: [], history: [],
                                      historyTruncated: false, links: LoopLinks(outgoing: [], received: []), review: [],

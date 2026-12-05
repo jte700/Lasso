@@ -120,6 +120,7 @@ export function createConfig(overrides = {}) {
     watchMaxWaitMs: Number(overrides.watchMaxWaitMs ?? process.env.LASSO_WATCH_MAX_WAIT_MS ?? 15000),
     watchProjects: overrides.watchProjects ?? true,
     driveToken: overrides.driveToken ?? process.env.LASSO_DRIVE_TOKEN ?? null,
+    apiToken: overrides.apiToken ?? process.env.LASSO_API_TOKEN ?? null,
     publicDir: overrides.publicDir ?? fileURLToPath(new URL('../public', import.meta.url)),
     // Connected apps are read again on a schedule; tests sync by hand.
     syncConnections: overrides.syncConnections ?? true,

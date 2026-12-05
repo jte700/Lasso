@@ -15,7 +15,7 @@ import { buildPagePdf, slideCount, slidePicture } from '../sharing/document-page
 import { isMarkablePath } from '../sharing/markup.js';
 import { offeredShareScopes } from '../sharing/object-share.js';
 import { isPresentationPath } from '../dependencies/presentation-extraction.js';
-import { refusalReason, WORKSPACE_PAGE_HEADERS } from './request-guard.js';
+import { hasBearerToken, hasValidApiToken, refusalReason, requiresApiAuth, sessionCookieHeader, WORKSPACE_PAGE_HEADERS } from './request-guard.js';
 import { passiveInlineType } from './passive-types.js';
 import { actorFrom, match, opensWorkbench, readJson, sendBinary, sendConversion, sendHtml, sendJson, serveStatic, SHARE_PAGE_HEADERS, sourceLibraryEntry } from './responses.js';
 import { connectionRoutes } from './connection-routes.js';
@@ -70,6 +70,17 @@ export function createRequestHandler(timeline, rfi, dependencies, config, object
       const { pathname } = url;
       const refusal = refusalReason(request, pathname);
       if (refusal) return sendJson(response, 403, { error: { message: refusal } });
+      if (config.apiToken) {
+        if (requiresApiAuth(pathname) && !hasValidApiToken(request, config.apiToken)) {
+          return sendJson(response, 401, { error: { message: 'Authentication required.' } });
+        }
+        // When an embedded desktop webview loads a local HTML page with the bearer
+        // token, issue an HttpOnly SameSite=Strict session cookie for its API fetches.
+        if (request.method === 'GET' && !pathname.startsWith('/api/') && !pathname.startsWith('/d/')
+          && hasBearerToken(request, config.apiToken)) {
+          response.setHeader('set-cookie', sessionCookieHeader(config.apiToken));
+        }
+      }
 
       // Public share links. Deliberately ahead of the API and static routes,
       // and reachable without any session.
@@ -610,12 +621,18 @@ export function createRequestHandler(timeline, rfi, dependencies, config, object
       if (request.method === 'GET' && parameters) {
         // Keep server-side query, document and usage ranking while decorating
         // immutable drawings with readable discovery names for both libraries.
-        const objects = dependencies.search(parameters[0], url.searchParams.get('query') ?? '', {
+        const rawLimit = Number(url.searchParams.get('limit'));
+        const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(10_000, Math.trunc(rawLimit)) : 2_000;
+        const rawOffset = Number(url.searchParams.get('offset'));
+        const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.trunc(rawOffset) : 0;
+        const all = dependencies.search(parameters[0], url.searchParams.get('query') ?? '', {
           documentPath: url.searchParams.get('documentPath'),
           context: url.searchParams.get('context'),
-          limit: Number.MAX_SAFE_INTEGER, diversify: false, enrich: false,
-        }).map(sourceLibraryEntry);
-        return sendJson(response, 200, { objects });
+          limit: offset + limit + 1, diversify: false, enrich: false,
+        });
+        const hasMore = all.length > offset + limit;
+        const objects = all.slice(offset, offset + limit).map(sourceLibraryEntry);
+        return sendJson(response, 200, { objects, hasMore, offset, limit });
       }
       parameters = match(pathname, /^\/api\/projects\/([^/]+)\/source-review\/([^/]+)$/);
       if (parameters && ['GET', 'POST'].includes(request.method)) {

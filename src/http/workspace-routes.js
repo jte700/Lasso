@@ -22,6 +22,10 @@ export async function workspaceRoutes({ request, response, url, pathname, worksp
         const body = await readJson(request);
         return sendJson(response, 200, await workspace.removeMany(body.projectIds));
       }
+      if (request.method === 'POST' && pathname === '/api/workspace/directories/batch') {
+        const body = await readJson(request);
+        return sendJson(response, 200, await workspace.toggleMany(body.changes, actorFrom(body)));
+      }
       const fix = match(pathname, /^\/api\/workspace\/directories\/([^/]+)\/fix$/);
       if (request.method === 'POST' && fix) {
         const body = await readJson(request);
@@ -49,11 +53,18 @@ export async function workspaceRoutes({ request, response, url, pathname, worksp
           { cancelled: () => response.destroyed || response.socket?.destroyed === true }) });
       }
       if (request.method === 'GET' && pathname === '/api/workspace/source-library') {
-        return sendJson(response, 200, { objects: workspace.search(url.searchParams.get('query') ?? '', {
+        const rawLimit = Number(url.searchParams.get('limit'));
+        const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(10_000, Math.trunc(rawLimit)) : 2_000;
+        const rawOffset = Number(url.searchParams.get('offset'));
+        const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.trunc(rawOffset) : 0;
+        const all = workspace.search(url.searchParams.get('query') ?? '', {
           documentProjectId: url.searchParams.get('documentProjectId'),
           documentPath: url.searchParams.get('documentPath'), context: url.searchParams.get('context'),
-          limit: Number.MAX_SAFE_INTEGER, diversify: false, enrich: false,
-        }).map(sourceLibraryEntry) });
+          limit: offset + limit + 1, diversify: false, enrich: false,
+        });
+        const hasMore = all.length > offset + limit;
+        const objects = all.slice(offset, offset + limit).map(sourceLibraryEntry);
+        return sendJson(response, 200, { objects, hasMore, offset, limit });
       }
       const review = match(pathname, /^\/api\/workspace\/source-review\/([^/]+)$/);
       if (review && ['GET', 'POST'].includes(request.method)) {

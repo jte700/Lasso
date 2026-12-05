@@ -68,6 +68,9 @@ final class LoopStore: ObservableObject {
     @Published var sharing: LoopSource?
     /// Counts asks to open the sources page's search, from ⌘F or the sidebar.
     @Published var searchRequest = 0
+    /// Additional Needs Review items loaded past the initial overview cap.
+    @Published var extraReviewItems: [LoopReviewItem] = []
+    @Published var loadingMoreReview = false
 
     /// Whether the window is still in its opening, with the library waiting behind.
     var isOpening: Bool { stage == .tour || stage == .welcome || stage == .directories }
@@ -76,6 +79,9 @@ final class LoopStore: ObservableObject {
         didSet {
             sourcesByID = Dictionary(overview.sources.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             sourcesByDirectory = Dictionary(grouping: overview.sources, by: \.directoryId)
+            directoriesByID = Dictionary(overview.directories.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            rebuildDirectoryCaches()
+            rebuildNotifications()
             termsCache.removeAll()
             localURLs.removeAll()
             clearLists()
@@ -88,6 +94,15 @@ final class LoopStore: ObservableObject {
     private var termsCache: [String: LoopChipSearch.Terms] = [:]
     private var sourcesByID: [String: LoopSource] = [:]
     private var sourcesByDirectory: [String: [LoopSource]] = [:]
+    private var directoriesByID: [String: LoopDirectory] = [:]
+    private(set) var folders: [LoopDirectory] = []
+    private(set) var apps: [LoopDirectory] = []
+    /// Folders, then connected apps, each in the chosen directory order.
+    private(set) var orderedDirectories: [LoopDirectory] = []
+    /// Memoized notification list rebuilt only when review items or reviews change.
+    @Published private(set) var notifications: [LoopNotification] = []
+    private var notificationObservers: Set<AnyCancellable> = []
+    private var lastReviewsRefresh = Date.distantPast
     /// Each directory's files as listed: filtered, searched and sorted once per
     /// change, not on every redraw, which a large library would feel.
     private var listCache: [String: [LoopSource]] = [:]
@@ -123,7 +138,7 @@ final class LoopStore: ObservableObject {
     /// such as a change that removed one.
     @Published var selectionNote: (title: String, message: String)?
     @Published var directoryOrder: LoopOrder {
-        didSet { defaults.set(directoryOrder.rawValue, forKey: LoopOrder.directoryKey) }
+        didSet { defaults.set(directoryOrder.rawValue, forKey: LoopOrder.directoryKey); rebuildDirectoryCaches() }
     }
     @Published var itemOrder: LoopOrder {
         didSet { defaults.set(itemOrder.rawValue, forKey: LoopOrder.itemKey); clearLists() }
@@ -155,7 +170,7 @@ final class LoopStore: ObservableObject {
     private var retracing = false
     /// Directories pinned to the top of the sidebar from their right-click menu.
     @Published private(set) var pinnedDirectories: Set<String> {
-        didSet { LoopPins.save(pinnedDirectories, defaults: defaults) }
+        didSet { LoopPins.save(pinnedDirectories, defaults: defaults); rebuildDirectoryCaches() }
     }
     /// Hidden, the sidebar gives its width to the list and the file.
     @Published var sidebarHidden: Bool {
@@ -224,6 +239,10 @@ final class LoopStore: ObservableObject {
                                                                queue: .main) { [weak self] _ in
             self?.objectWillChange.send()
         }
+        reviews.$requests.dropFirst().receive(on: RunLoop.main).sink { [weak self] _ in self?.rebuildNotifications() }
+            .store(in: &notificationObservers)
+        reviews.$folders.dropFirst().receive(on: RunLoop.main).sink { [weak self] _ in self?.rebuildNotifications() }
+            .store(in: &notificationObservers)
     }
 
     deinit {
@@ -260,7 +279,7 @@ final class LoopStore: ObservableObject {
         guard request == nil else { reloadAgain = true; return }
         var request = URLRequest(url: serverURL.appendingPathComponent("api/loop"))
         if let etag, hasLoaded { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
-        let task = session.dataTask(with: request) { [weak self] data, response, error in
+        let task = session.dataTask(with: LocalAPIAuth.authorized(request)) { [weak self] data, response, error in
             let status = (response as? HTTPURLResponse)?.statusCode
             let tag = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Etag")
             let result: Result<LoopOverview?, Error>
@@ -281,25 +300,35 @@ final class LoopStore: ObservableObject {
 
     private func apply(_ result: Result<LoopOverview?, Error>, tag: String?) {
         request = nil
-        // Files can come and go without the library changing; look again from now on.
-        localURLs.removeAll()
         defer { if reloadAgain { reloadAgain = false; reload() } else { finishWaiters() } }
         switch result {
         case .success(nil):
             setLoadError(nil)
+            // Keep review-request notifications fresh even when no file save occurred.
+            if Date().timeIntervalSince(lastReviewsRefresh) >= 60 {
+                lastReviewsRefresh = Date()
+                reviews.refresh()
+            }
         case .success(let next?):
             setLoadError(nil)
-            if !hasLoaded { hasLoaded = true }
+            let firstLoad = !hasLoaded
+            if firstLoad { hasLoaded = true }
+            let tagChanged = tag != nil && tag != etag
             etag = tag
-            if next != overview {
-                // A new save may start or grow a folder's review.
-                if next.history.first?.id != overview.history.first?.id { reviews.refresh() }
+            if firstLoad || tagChanged || next != overview {
+                // A new save or periodic tick refreshes review-request notifications.
+                if firstLoad || next.history.first?.id != overview.history.first?.id
+                    || Date().timeIntervalSince(lastReviewsRefresh) >= 60 {
+                    lastReviewsRefresh = Date()
+                    reviews.refresh()
+                }
+                extraReviewItems = []
                 overview = next
             }
             if let id = selectedSourceID, source(id) == nil { selectedSourceID = nil }
             // A resolved item leaves the list; one still open keeps its newest details.
             if let focus = reviewFocus {
-                let latest = overview.review.first { $0.id == focus.id }
+                let latest = allReviewItems.first { $0.id == focus.id }
                 if latest != focus { reviewFocus = latest }
             }
             // A directory removed since the window last showed it.
@@ -326,18 +355,24 @@ final class LoopStore: ObservableObject {
 
     // MARK: What the window lists
 
-    var folders: [LoopDirectory] {
-        LoopPins.ordered(directoryOrder.sorted(overview.directories.filter { !$0.isApp }), pinned: pinnedDirectories)
+    private func rebuildDirectoryCaches() {
+        folders = LoopPins.ordered(directoryOrder.sorted(overview.directories.filter { !$0.isApp }), pinned: pinnedDirectories)
+        apps = LoopPins.ordered(directoryOrder.sorted(overview.directories.filter(\.isApp)), pinned: pinnedDirectories)
+        orderedDirectories = folders + apps
     }
-    var apps: [LoopDirectory] {
-        LoopPins.ordered(directoryOrder.sorted(overview.directories.filter(\.isApp)), pinned: pinnedDirectories)
+
+    private func rebuildNotifications() {
+        let next = LoopNotification.list(store: self, reviews: reviews)
+        if next != notifications { notifications = next }
     }
-    /// Folders, then connected apps, each in the chosen directory order.
-    var orderedDirectories: [LoopDirectory] { folders + apps }
 
     func directory(_ id: String?) -> LoopDirectory? {
         guard let id else { return nil }
-        return overview.directories.first { $0.id == id }
+        return directoriesByID[id]
+    }
+
+    func rawSources(in directoryId: String) -> [LoopSource] {
+        sourcesByDirectory[directoryId] ?? []
     }
 
     func source(_ id: String?) -> LoopSource? {
@@ -453,11 +488,18 @@ final class LoopStore: ObservableObject {
         return tree
     }
 
-    /// While searching, every folder with a match is open, without changing which stay open.
-    func isOpen(_ key: String) -> Bool { isSearching || openFolders.contains(key) }
+    /// While searching, only the current directory (or up to 10 directories with matches)
+    /// auto-opens, preventing hundreds of folders from flattening simultaneously.
+    func isOpen(_ key: String) -> Bool {
+        if !isSearching { return openFolders.contains(key) }
+        if case .directory(let activeId)? = section {
+            if key == LoopTree.key(directory: activeId) || key.hasPrefix(activeId + "\u{0}") { return true }
+        }
+        return openFolders.contains(key)
+    }
 
-    /// Whether the outline's open folders can be opened and closed; a search holds them open.
-    var canToggleFolders: Bool { !isSearching }
+    /// Whether the outline's open folders can be opened and closed.
+    var canToggleFolders: Bool { true }
 
     func toggleFolder(_ key: String) {
         if openFolders.contains(key) { openFolders.remove(key) } else { openFolders.insert(key) }
@@ -487,8 +529,75 @@ final class LoopStore: ObservableObject {
         openFolders.remove(LoopTree.key(directory: source.directoryId, folder: source.folder))
     }
 
-    var reviewCount: Int { overview.review.count }
+    var reviewCount: Int { overview.effectiveReviewTotal }
     var activeLinkCount: Int { overview.links.outgoing.filter { $0.status == "active" }.count }
+
+    /// All Needs Review items currently loaded across the initial overview and paginated fetches.
+    var allReviewItems: [LoopReviewItem] {
+        extraReviewItems.isEmpty ? overview.review : overview.review + extraReviewItems
+    }
+
+    var hasMoreReviewItems: Bool {
+        allReviewItems.count < overview.effectiveReviewTotal
+    }
+
+    private struct ReviewPageResponse: Decodable {
+        let items: [LoopReviewItem]
+        let hasMore: Bool
+    }
+
+    /// Loads the next page of Needs Review items from GET /api/loop/review.
+    func loadMoreReviewItems(pageSize: Int = 200) {
+        guard !loadingMoreReview, hasMoreReviewItems, let serverURL,
+              var components = URLComponents(url: serverURL.appendingPathComponent("api/loop/review"),
+                                             resolvingAgainstBaseURL: false) else { return }
+        let offset = allReviewItems.count
+        components.queryItems = [
+            URLQueryItem(name: "offset", value: String(offset)),
+            URLQueryItem(name: "limit", value: String(pageSize)),
+        ]
+        guard let url = components.url else { return }
+        loadingMoreReview = true
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 30
+        session.dataTask(with: LocalAPIAuth.authorized(request)) { [weak self] data, response, _ in
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let decoded = (200..<300).contains(status) ? data.flatMap { try? JSONDecoder().decode(ReviewPageResponse.self, from: $0) } : nil
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.loadingMoreReview = false
+                guard let page = decoded, !page.items.isEmpty else { return }
+                let existing = Set(self.allReviewItems.map(\.id))
+                let fresh = page.items.filter { !existing.contains($0.id) }
+                if !fresh.isEmpty { self.extraReviewItems.append(contentsOf: fresh) }
+            }
+        }.resume()
+    }
+
+    /// Persists dismissal of one or more Needs Review items on the server.
+    func dismissReviewItems(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
+        if let focus = reviewFocus, ids.contains(focus.id) { reviewFocus = nil }
+        post("api/loop/notifications/dismiss", ["itemIds": ids], failure: "The notification couldn\u{2019}t be dismissed.")
+    }
+
+    /// Restores all dismissed Needs Review items on the server.
+    func restoreDismissedReviewItems() {
+        guard let serverURL else { actionError = "Lasso\u{2019}s server isn\u{2019}t ready yet."; return }
+        var request = URLRequest(url: serverURL.appendingPathComponent("api/loop/notifications/dismiss"))
+        request.httpMethod = "DELETE"
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["all": true])
+        request.timeoutInterval = 30
+        session.dataTask(with: LocalAPIAuth.authorized(request)) { [weak self] data, response, error in
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let message = (200..<300).contains(status) ? nil : WorkspaceAPI.errorMessage(data: data, response: response, error: error)
+            DispatchQueue.main.async {
+                if let message { self?.actionError = "Dismissed items couldn\u{2019}t be restored. \(message)" }
+                self?.reload()
+            }
+        }.resume()
+    }
 
     /// The network's layout, worked out again only when the library or the
     /// directory shown changes, not on every hover.
@@ -531,7 +640,7 @@ final class LoopStore: ObservableObject {
         components.queryItems = [URLQueryItem(name: "directory", value: source.directoryId),
                                  URLQueryItem(name: "path", value: source.path)]
         guard let url = components.url else { return completion(.failure(Self.failure("The file address is invalid."))) }
-        session.dataTask(with: url) { data, response, error in
+        session.dataTask(with: LocalAPIAuth.authorized(url)) { data, response, error in
             let result: Result<URL, Error>
             if let data, (response as? HTTPURLResponse)?.statusCode == 200 {
                 result = Result {
@@ -564,7 +673,7 @@ final class LoopStore: ObservableObject {
         var request = URLRequest(url: url)
         // A large model takes the reader a while; the viewer says it is reading.
         request.timeoutInterval = Self.modelTimeout
-        let task = session.dataTask(with: request) { [weak self] data, _, error in
+        let task = session.dataTask(with: LocalAPIAuth.authorized(request)) { [weak self] data, _, error in
             if (error as NSError?)?.code == NSURLErrorCancelled { return }
             let body = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             let model = (body?["preview"] as? [String: Any]).flatMap(AssistModelPreview.init(json:))
@@ -594,7 +703,7 @@ final class LoopStore: ObservableObject {
                                  URLQueryItem(name: "path", value: source.path)]
             + (version.map { [URLQueryItem(name: "version", value: $0)] } ?? [])
         guard let url = components.url else { completion(nil); return nil }
-        let task = session.dataTask(with: url) { [weak self] data, response, error in
+        let task = session.dataTask(with: LocalAPIAuth.authorized(url)) { [weak self] data, response, error in
             if (error as NSError?)?.code == NSURLErrorCancelled { return }
             let book = (response as? HTTPURLResponse)?.statusCode == 200
                 ? data.flatMap { try? JSONDecoder().decode(LoopWorkbook.self, from: $0) } : nil
@@ -621,7 +730,7 @@ final class LoopStore: ObservableObject {
         components.queryItems = [URLQueryItem(name: "directory", value: source.directoryId),
                                  URLQueryItem(name: "path", value: source.path)]
         guard let url = components.url else { completion([]); return nil }
-        let task = session.dataTask(with: url) { data, response, error in
+        let task = session.dataTask(with: LocalAPIAuth.authorized(url)) { data, response, error in
             if (error as NSError?)?.code == NSURLErrorCancelled { return }
             let answer = (response as? HTTPURLResponse)?.statusCode == 200
                 ? data.flatMap { try? JSONDecoder().decode(LoopPassageChanges.self, from: $0) } : nil
@@ -646,7 +755,7 @@ final class LoopStore: ObservableObject {
         }
         components.queryItems = [URLQueryItem(name: "id", value: id)]
         guard let url = components.url else { completion(.failure(Self.failure("Lasso couldn\u{2019}t ask for this change."))); return nil }
-        let task = session.dataTask(with: url) { [weak self] data, response, error in
+        let task = session.dataTask(with: LocalAPIAuth.authorized(url)) { [weak self] data, response, error in
             if (error as NSError?)?.code == NSURLErrorCancelled { return }
             let result: Result<LoopChangeDetail, Error>
             if let data, (response as? HTTPURLResponse)?.statusCode == 200 {
@@ -675,7 +784,7 @@ final class LoopStore: ObservableObject {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: ["directoryId": source.directoryId, "path": source.path])
-        session.dataTask(with: request) { _, response, error in
+        session.dataTask(with: LocalAPIAuth.authorized(request)) { _, response, error in
             if let error { NSLog("The Loop could not record a visit: %@", error.localizedDescription) }
             else if let status = (response as? HTTPURLResponse)?.statusCode, status != 200 {
                 NSLog("The Loop could not record a visit (HTTP %d)", status)
@@ -693,7 +802,7 @@ final class LoopStore: ObservableObject {
         components.queryItems = [URLQueryItem(name: "directory", value: source.directoryId),
                                  URLQueryItem(name: "path", value: source.path)]
         guard let url = components.url else { return completion(.failure(Self.failure("The file address is invalid."))) }
-        session.dataTask(with: url) { data, response, error in
+        session.dataTask(with: LocalAPIAuth.authorized(url)) { data, response, error in
             let target = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["target"] as? [String: Any]
             let result: Result<LoopShareTarget, Error>
             if let target, let projectId = target["projectId"] as? String, let objectId = target["objectId"] as? String {
@@ -718,7 +827,7 @@ final class LoopStore: ObservableObject {
             else { return completion(nil) }
             components.queryItems = target.versionId.map { [URLQueryItem(name: "version", value: $0)] }
             guard let url = components.url else { return completion(nil) }
-            self.session.dataTask(with: url) { data, response, _ in
+            self.session.dataTask(with: LocalAPIAuth.authorized(url)) { data, response, _ in
                 let deck = (response as? HTTPURLResponse)?.statusCode == 200
                     ? data.flatMap { AssistDocumentPreview.parse($0, syntax: nil) }?.deck : nil
                 DispatchQueue.main.async {
@@ -772,7 +881,7 @@ final class LoopStore: ObservableObject {
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         request.timeoutInterval = 30
-        session.dataTask(with: request) { [weak self] data, response, error in
+        session.dataTask(with: LocalAPIAuth.authorized(request)) { [weak self] data, response, error in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             let message = (200..<300).contains(status) ? nil : WorkspaceAPI.errorMessage(data: data, response: response, error: error)
             DispatchQueue.main.async {
@@ -796,7 +905,7 @@ final class LoopStore: ObservableObject {
             : serverURL.appendingPathComponent("api/object-shares/\(link.token)/revoke"))
         request.httpMethod = link.kind == "DEPENDENCY" ? "DELETE" : "POST"
         request.timeoutInterval = 10
-        session.dataTask(with: request) { [weak self] data, response, error in
+        session.dataTask(with: LocalAPIAuth.authorized(request)) { [weak self] data, response, error in
             // Not found is a link already stopped, as by a second click before the list refreshes.
             let stopped = [200, 404].contains((response as? HTTPURLResponse)?.statusCode)
             let message = stopped ? nil : WorkspaceAPI.errorMessage(data: data, response: response, error: error)

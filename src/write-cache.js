@@ -2,25 +2,37 @@
 //
 // A write that touches pages all over a database's indexes, such as a table's
 // rows or a folder's objects, keeps those pages in the connection's page
-// cache until it commits. In SQLite's default 2 MB they were written out and
-// read back many times first. A connection at rest keeps the default, so the
-// room is taken for the write and given back after it.
+// cache until it commits. Overlapping sliced writes share one connection, so
+// reference counting keeps the larger cache active until the last writer ends.
 
 const WRITE_CACHE_KILOBYTES = 32 * 1024;
+const activeWriters = new WeakMap();
 
 /**
  * Gives a connection the page cache a long write needs. The function it
- * returns puts back the size it had and frees the pages, so a connection at
- * rest holds no more than it did. Calling it again does nothing.
+ * returns puts back the size it had and frees the pages once no writer
+ * remains active on that connection. Calling it again does nothing.
  */
 export function roomToWrite(db, kilobytes = WRITE_CACHE_KILOBYTES) {
-  const atRest = db.prepare('PRAGMA cache_size').get().cache_size;
-  db.exec(`PRAGMA cache_size = -${kilobytes}`);
+  let state = activeWriters.get(db);
+  if (!state) {
+    const atRest = db.prepare('PRAGMA cache_size').get().cache_size;
+    state = { depth: 0, atRest, kilobytes: 0 };
+    activeWriters.set(db, state);
+  }
+  state.depth += 1;
+  if (kilobytes > state.kilobytes) {
+    state.kilobytes = kilobytes;
+    db.exec(`PRAGMA cache_size = -${kilobytes}`);
+  }
   let given = true;
   return () => {
     if (!given) return;
     given = false;
+    state.depth -= 1;
+    if (state.depth > 0) return;
+    activeWriters.delete(db);
     // A connection closed meanwhile has nothing left to give back.
-    try { db.exec(`PRAGMA cache_size = ${atRest}; PRAGMA shrink_memory`); } catch { /* closed */ }
+    try { db.exec(`PRAGMA cache_size = ${state.atRest}; PRAGMA shrink_memory`); } catch { /* closed */ }
   };
 }

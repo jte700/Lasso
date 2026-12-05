@@ -277,6 +277,8 @@ struct LoopDirectoryStep: View {
     let done: () -> Void
     @State private var shown = false
     @State private var ticks = LoopDirectoryTicks()
+    @State private var query = ""
+    @AppStorage(LoopWindowController.skipOpeningKey) private var skipOpening = false
 
     private static let rowHeight: CGFloat = 60
     private static let rowGap: CGFloat = 6
@@ -284,8 +286,8 @@ struct LoopDirectoryStep: View {
     private static let rowsInView = 5
     private static let headerHeight: CGFloat = 112
     private static let footerHeight: CGFloat = 84
-    /// Folders added from the open panel show here within a couple of seconds.
-    private let refresh = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
+    /// Folders added from the open panel show here within a few seconds.
+    private let refresh = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
 
     /// How tall the glass grows to hold this many directories.
     static func height(rows: Int, loaded: Bool) -> CGFloat {
@@ -293,11 +295,23 @@ struct LoopDirectoryStep: View {
         let inView = min(rows, rowsInView)
         // Half of the next row shows when there are more, so the list reads as one that scrolls.
         let peek: CGFloat = rows > rowsInView ? rowHeight * 0.5 : 0
-        return headerHeight + CGFloat(inView) * (rowHeight + rowGap) + peek + footerHeight
+        let filterExtra: CGFloat = rows > 8 ? 44 : 0
+        return headerHeight + filterExtra + CGFloat(inView) * (rowHeight + rowGap) + peek + footerHeight
+    }
+
+    private func filtered(_ directories: [LoopDirectory]) -> [LoopDirectory] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return directories }
+        return directories.filter {
+            $0.name.localizedCaseInsensitiveContains(trimmed) || $0.rootPath.localizedCaseInsensitiveContains(trimmed)
+        }
     }
 
     var body: some View {
         let directories = store.orderedDirectories
+        let shownDirectories = filtered(directories)
+        let toggleable = shownDirectories.filter { !$0.isApp }
+        let allTicked = !toggleable.isEmpty && toggleable.allSatisfy(ticks.isTicked)
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline) {
@@ -318,14 +332,50 @@ struct LoopDirectoryStep: View {
             .padding(.horizontal, 28)
             .padding(.top, 26)
             .frame(height: Self.headerHeight, alignment: .top)
+            if directories.count > 8 {
+                HStack(spacing: 8) {
+                    HStack(spacing: 6) {
+                        LoopLucideIcon(icon: .search, size: 13, color: Color.white.opacity(0.55))
+                        TextField("", text: $query, prompt: Text("Filter \(directories.count) directories\u{2026}")
+                            .foregroundColor(Color.white.opacity(0.45)))
+                            .textFieldStyle(.plain)
+                            .font(LoopLook.font(13))
+                            .foregroundStyle(.white)
+                        if !query.isEmpty {
+                            Button { query = "" } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(Color.white.opacity(0.5))
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.08)))
+                    if !toggleable.isEmpty {
+                        Button(allTicked ? "Deselect All" : "Select All") {
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                                ticks.setAll(toggleable, ticked: !allTicked)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .font(LoopLook.font(12.5, .medium))
+                        .foregroundStyle(LoopLook.sky)
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 10)
+            }
             if !store.hasLoaded {
                 waiting
             } else if directories.isEmpty {
                 none
+            } else if shownDirectories.isEmpty {
+                Text("No matching directories")
+                    .font(LoopLook.font(13.5)).foregroundStyle(Color.white.opacity(0.6))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    VStack(spacing: Self.rowGap) {
-                        ForEach(Array(directories.enumerated()), id: \.element.id) { index, directory in
+                    LazyVStack(spacing: Self.rowGap) {
+                        ForEach(Array(shownDirectories.enumerated()), id: \.element.id) { index, directory in
                             LoopDirectoryStepRow(directory: directory, color: directory.color,
                                                   ticked: ticks.isTicked(directory)) {
                                 withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { ticks.toggle(directory) }
@@ -347,7 +397,7 @@ struct LoopDirectoryStep: View {
             ticks.meet(directories)
         }
         // A directory just added, or the library read for the first time, comes in ticked as it is.
-        .onChange(of: directories.map(\.id)) { _ in ticks.meet(store.orderedDirectories) }
+        .onChange(of: store.overview.directories.count) { _ in ticks.meet(store.orderedDirectories) }
         .onReceive(refresh) { _ in store.reload() }
     }
 
@@ -402,6 +452,10 @@ struct LoopDirectoryStep: View {
                 .buttonStyle(LoopStepButtonStyle(filled: false))
                 .help("Choose more folders for Lasso to read")
             }
+            Toggle("Don\u{2019}t show on launch", isOn: $skipOpening)
+                .toggleStyle(.checkbox)
+                .font(LoopLook.font(12))
+                .foregroundStyle(Color.white.opacity(0.62))
             Spacer(minLength: 0)
             Button(action: next) {
                 Text(directories.isEmpty ? "Skip" : "Next")

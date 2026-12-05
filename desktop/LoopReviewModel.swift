@@ -135,7 +135,7 @@ final class LoopReviewModel: ObservableObject {
             "title": title, "note": note, "paths": paths, "actor": Self.me,
             "reviewers": reviewers.map { ["email": $0.email, "name": $0.name] },
         ] as [String: Any])
-        session.dataTask(with: request) { [weak self] data, response, error in
+        LocalAPIAuth.dataTask(with: request, in: session) { [weak self] data, response, error in
             let review = (response as? HTTPURLResponse)?.statusCode == 200 ? data.flatMap { try? LoopReview.decode($0) } : nil
             let message = review == nil ? WorkspaceAPI.errorMessage(data: data, response: response, error: error) : nil
             DispatchQueue.main.async {
@@ -276,7 +276,7 @@ final class LoopReviewModel: ObservableObject {
         guard let url = components.url else {
             return completion(.failure(NSError(domain: "LassoReview", code: 3, userInfo: [NSLocalizedDescriptionKey: "Lasso couldn\u{2019}t ask for this."])))
         }
-        session.dataTask(with: url) { data, response, error in
+        LocalAPIAuth.dataTask(with: url, in: session) { data, response, error in
             let result: Result<T, Error>
             if let data, (response as? HTTPURLResponse)?.statusCode == 200 {
                 result = Result { try decode(data) }
@@ -297,7 +297,7 @@ final class LoopReviewModel: ObservableObject {
         var payload = body
         payload["actor"] = Self.me
         request.httpBody = try? JSONSerialization.data(withJSONObject: payload)
-        (chosen ?? session).dataTask(with: request) { [weak self] data, response, error in
+        LocalAPIAuth.dataTask(with: request, in: chosen ?? session) { [weak self] data, response, error in
             let ok = (response as? HTTPURLResponse)?.statusCode == 200
             let message = ok ? nil : WorkspaceAPI.errorMessage(data: data, response: response, error: error)
             DispatchQueue.main.async {

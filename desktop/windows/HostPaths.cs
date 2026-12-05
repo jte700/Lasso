@@ -6,7 +6,13 @@ namespace Lasso.Windows;
 
 internal static class HostPaths
 {
-    public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Lasso");
+    // Align with CLI and AI hooks (%APPDATA%\Lasso\data), while preserving an
+    // existing legacy %LOCALAPPDATA%\Lasso library if one is already present.
+    private static readonly string RoamingRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Lasso");
+    private static readonly string LegacyLocalRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Lasso");
+    public static readonly string Root = File.Exists(Path.Combine(LegacyLocalRoot, "data", "timeline.sqlite"))
+        && !File.Exists(Path.Combine(RoamingRoot, "data", "timeline.sqlite"))
+        ? LegacyLocalRoot : RoamingRoot;
     public static readonly string Data = Path.Combine(Root, "data");
     public static readonly string Logs = Path.Combine(Root, "logs");
     public static readonly string Browser = Path.Combine(Root, "WebView2");

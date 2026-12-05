@@ -177,7 +177,7 @@ struct LoopSourceDetail: View {
             if source.canShareLink {
                 Button(action: createShareLink) { Label("Share Link", systemImage: "link") }
                     .buttonStyle(LoopIconButtonStyle())
-                    .help("Copy a Lasso share link to this file. Links stop working after 48 hours. (\u{21E7}\u{2318}L)")
+                    .help("Share a Lasso link to this file. Links stop working after 48 hours. (\u{2325}\u{2318}L)")
             }
             if let localURL {
                 Button {
@@ -195,14 +195,8 @@ struct LoopSourceDetail: View {
     }
 
     private func createShareLink() {
-        let frame = NSApp.keyWindow?.frame ?? NSScreen.main?.visibleFrame ?? .zero
-        let anchor = NSRect(x: frame.midX - 1, y: frame.midY - 1, width: 2, height: 2)
-        store.shareTarget(for: source) { result in
-            switch result {
-            case .success(let target): actions.createShareLink(target, anchor)
-            case .failure(let error): shareError = error.localizedDescription
-            }
-        }
+        // Unified share flow: matches the table row, card, and context menu Share action.
+        store.sharing = source
     }
 }
 

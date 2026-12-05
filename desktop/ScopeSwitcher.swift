@@ -231,7 +231,8 @@ final class ScopeSwitcherController {
     /// The panel's size for what it shows now.
     private var size: NSSize {
         guard let list = model.list else { return Self.panelSize }
-        let height = ScopeListView.height(rows: list.rows.count, hasNote: list.note != nil)
+        let hasFilter = ScopeListView.showsFilter(totalFolders: list.totalFolders, query: list.query)
+        let height = ScopeListView.height(rows: list.rows.count, hasNote: list.note != nil, hasFilter: hasFilter)
         return NSSize(width: max(Self.panelSize.width, ScopeListView.width + 2 * Self.margin),
                       height: height + 2 * Self.margin)
     }
@@ -325,6 +326,19 @@ final class ScopeSwitcherController {
         if let anchor { place(panel, by: anchor) }
         refreshShadow()
     }
+
+    /// Updates the open folder list as the person types to filter it.
+    func updateList(_ list: ScopeList) {
+        guard isOpen, isListing else { return }
+        if list.rows.indices.contains(list.highlighted) {
+            shownIndex = list.rows[list.highlighted].index
+        }
+        model.list = list
+        if let panel, let anchor { place(panel, by: anchor) }
+        refreshShadow()
+    }
+
+    var listQuery: String { model.list?.query ?? "" }
 
     /// ↑ or ↓ in the list: the highlight moves, going round past either end.
     func moveInList(by steps: Int) {

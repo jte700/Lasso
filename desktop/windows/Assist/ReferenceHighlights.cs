@@ -72,7 +72,7 @@ internal sealed class ReferenceHighlights : IDisposable
         internal void Present(AcceptedReference value, Rect rect)
         {
             reference = value;
-            ToolTip = $"{value.Text} — {value.Path}\\nClick to open source";
+            ToolTip = $"{value.Text} ({value.Path})\nClick to open source";
             if (!IsVisible) Show();
             AssistNative.SetWindowPos(hwnd, new IntPtr(-1), (int)Math.Floor(rect.X), (int)Math.Floor(rect.Y),
                 Math.Max(1, (int)Math.Ceiling(rect.Width)), Math.Max(1, (int)Math.Ceiling(rect.Height)), 0x0010);

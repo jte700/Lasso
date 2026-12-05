@@ -116,16 +116,37 @@ enum LoopLook {
         return present
     }
 
+    private struct FontCacheKey: Hashable {
+        let name: String
+        let sizeTenths: Int
+        let weight: Weight
+    }
+    private static let fontCacheLock = NSLock()
+    private static var fontCache: [FontCacheKey: NSFont] = [:]
+
     /// One weight of a family: a variable font is asked for a place on its
     /// weight axis; separate files per weight answer to their own names.
     private static func face(_ name: String, _ size: CGFloat, _ weight: Weight) -> NSFont {
+        let key = FontCacheKey(name: name, sizeTenths: Int((size * 10).rounded()), weight: weight)
+        fontCacheLock.lock()
+        if let cached = fontCache[key] {
+            fontCacheLock.unlock()
+            return cached
+        }
+        fontCacheLock.unlock()
+        let font: NSFont
         if variable[name] != true,
            let named = NSFont(name: name.replacingOccurrences(of: " ", with: "") + "-" + weight.face, size: size) {
-            return named
+            font = named
+        } else {
+            let attributes: [CFString: Any] = [kCTFontFamilyNameAttribute: name,
+                                               kCTFontVariationAttribute: [weightAxis: weight.value]]
+            font = CTFontCreateWithFontDescriptor(CTFontDescriptorCreateWithAttributes(attributes as CFDictionary), size, nil)
         }
-        let attributes: [CFString: Any] = [kCTFontFamilyNameAttribute: name,
-                                           kCTFontVariationAttribute: [weightAxis: weight.value]]
-        return CTFontCreateWithFontDescriptor(CTFontDescriptorCreateWithAttributes(attributes as CFDictionary), size, nil)
+        fontCacheLock.lock()
+        fontCache[key] = font
+        fontCacheLock.unlock()
+        return font
     }
 
     /// The app's own fonts, registered once for this app alone; nothing is installed on the Mac.

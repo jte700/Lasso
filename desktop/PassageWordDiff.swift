@@ -46,12 +46,13 @@ enum PassageWordDiff {
     }
 
     private struct Word { let text: String; let range: NSRange }
+    private static let wordRegex = try? NSRegularExpression(pattern: "\\S+")
+    private static let trimmedPunctuation = CharacterSet.punctuationCharacters.subtracting(CharacterSet(charactersIn: "%$€£"))
 
     private static func words(_ text: String) -> [Word] {
         let string = text as NSString
         var found: [Word] = []
-        let pattern = try? NSRegularExpression(pattern: "\\S+")
-        pattern?.enumerateMatches(in: text, range: NSRange(location: 0, length: string.length)) { match, _, _ in
+        wordRegex?.enumerateMatches(in: text, range: NSRange(location: 0, length: string.length)) { match, _, _ in
             guard let range = match?.range else { return }
             let trimmed = trimmingPunctuation(string.substring(with: range), range: range, in: string)
             if trimmed.range.length > 0 { found.append(trimmed) }
@@ -63,9 +64,8 @@ enum PassageWordDiff {
     private static func trimmingPunctuation(_ word: String, range: NSRange, in string: NSString) -> Word {
         var start = range.location
         var end = range.location + range.length
-        let punctuation = CharacterSet.punctuationCharacters.subtracting(CharacterSet(charactersIn: "%$€£"))
-        while start < end, let scalar = UnicodeScalar(string.character(at: start)), punctuation.contains(scalar) { start += 1 }
-        while end > start, let scalar = UnicodeScalar(string.character(at: end - 1)), punctuation.contains(scalar) { end -= 1 }
+        while start < end, let scalar = UnicodeScalar(string.character(at: start)), trimmedPunctuation.contains(scalar) { start += 1 }
+        while end > start, let scalar = UnicodeScalar(string.character(at: end - 1)), trimmedPunctuation.contains(scalar) { end -= 1 }
         let kept = NSRange(location: start, length: end - start)
         return Word(text: string.substring(with: kept), range: kept)
     }

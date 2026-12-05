@@ -253,13 +253,48 @@ export const dependencyLinksMethods = {
     if (!snapshot) throw new HttpError(404, 'Snapshot not found.');
     if (snapshot.project_id !== projectId) throw new HttpError(400, 'Snapshot does not belong to this project.');
     const maximum = snapshot.version;
-    const ids = this.db.prepare(`
-      SELECT d.id FROM claim_dependencies d
+    const projectFileId = options.projectFileId ?? null;
+    // Batched query eliminates the N+1 latestVersionRow() loop across thousands of links.
+    const rows = this.db.prepare(`
+      WITH origin_v AS (
+        SELECT dependency_id, created_by_actor_id,
+          ROW_NUMBER() OVER (PARTITION BY dependency_id ORDER BY created_at, rowid) AS rn
+        FROM claim_dependency_versions
+        WHERE dependency_id IN (
+          SELECT id FROM claim_dependencies
+          WHERE project_id = ? AND (? IS NULL OR document_project_file_id = ?)
+        )
+      )
+      SELECT v.*, s.version AS project_version, a.display_name AS actor_name, a.actor_type,
+        ov.created_by_actor_id AS linked_by_actor_id,
+        origin_a.display_name AS linked_by_actor_name, origin_a.actor_type AS linked_by_actor_type,
+        o.object_type, o.object_key, o.project_id AS source_project_id,
+        d.created_at AS dep_created_at
+      FROM claim_dependencies d
+      JOIN claim_dependency_versions v ON v.dependency_id = d.id
+      JOIN snapshots s ON s.id = v.snapshot_id
+      JOIN actors a ON a.id = v.created_by_actor_id
+      JOIN origin_v ov ON ov.dependency_id = d.id AND ov.rn = 1
+      JOIN actors origin_a ON origin_a.id = ov.created_by_actor_id
+      JOIN scientific_objects o ON o.id = v.source_object_id
       WHERE d.project_id = ? AND (? IS NULL OR d.document_project_file_id = ?)
-      ORDER BY d.created_at
-    `).all(projectId, options.projectFileId ?? null, options.projectFileId ?? null);
-    return ids.map(({ id: dependencyId }) => this.mapDependency(this.latestVersionRow(dependencyId, maximum)))
-      .filter((dependency) => dependency && !dependency.removed);
+        AND s.version <= ?
+      ORDER BY d.created_at, d.id, s.version DESC
+    `).all(projectId, projectFileId, projectFileId, projectId, projectFileId, projectFileId, maximum);
+    const resolved = [];
+    const settled = new Set();
+    for (const row of rows) {
+      if (settled.has(row.dependency_id)) continue;
+      const source = this.timeline.objectVersions.at(row.source_snapshot_id, row.source_object_id);
+      if (!source) continue;
+      settled.add(row.dependency_id);
+      if (row.is_removed) continue;
+      resolved.push(this.mapDependency({
+        ...row, source_path: source.path, source_anchor_json: source.anchor_json, source_label: source.label,
+        source_metadata_json: source.metadata_json, source_content_hash: source.content_hash,
+      }));
+    }
+    return resolved;
   },
 
   findForSelection(projectId, { projectFileId, snapshotId, anchor }) {

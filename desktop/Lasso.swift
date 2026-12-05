@@ -5,6 +5,7 @@
 
 import Cocoa
 import Carbon.HIToolbox
+import Security
 
 // MARK: - Local port allocation
 
@@ -74,6 +75,7 @@ final class ServerController {
     private let dataDirectory: String
     private let logURL: URL
     let driveToken = UUID().uuidString + UUID().uuidString
+    let apiToken = UUID().uuidString + UUID().uuidString
     /// The Node.js the server was last started with, shown in About Lasso.
     private(set) var runtime: NodeRuntime?
 
@@ -128,6 +130,51 @@ final class ServerController {
         try? FileManager.default.moveItem(at: logURL, to: previous)
     }
 
+    /// Reads or creates a 256-bit AES-GCM master key in macOS Keychain when
+    /// running a Developer ID signed build (avoiding Keychain ACL prompts on
+    /// ad-hoc developer rebuilds, where Node uses its 0600 per-library key).
+    private static func keychainSecretsKey() -> String? {
+        var code: SecCode?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return nil }
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode else { return nil }
+        var infoRef: CFDictionary?
+        guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &infoRef) == errSecSuccess,
+              let info = infoRef as? [String: Any],
+              let team = info[kSecCodeInfoTeamIdentifier as String] as? String,
+              !team.isEmpty else {
+            return nil
+        }
+        let service = "ca.mylasso.secrets"
+        let account = "library-master-key"
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var result: AnyObject?
+        if SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+           let data = result as? Data,
+           let hex = String(data: data, encoding: .utf8),
+           hex.count == 64 {
+            return hex
+        }
+        var bytes = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return nil }
+        let hex = bytes.map { String(format: "%02x", $0) }.joined()
+        let addQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+            kSecValueData as String: Data(hex.utf8),
+        ]
+        guard SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess else { return nil }
+        return hex
+    }
+
     private func launch(_ runtime: NodeRuntime) {
         // Share links embed the port, so a stable one is preferred: links sent
         // yesterday still resolve today. Falls back to any free port.
@@ -136,6 +183,7 @@ final class ServerController {
             return
         }
         port = chosen
+        LocalAPIAuth.configure(port: chosen, token: apiToken)
 
         try? FileManager.default.createDirectory(atPath: dataDirectory, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(
@@ -152,6 +200,10 @@ final class ServerController {
         environment["PORT"] = String(port)
         environment["LASSO_DATA_DIR"] = dataDirectory
         environment["LASSO_DRIVE_TOKEN"] = driveToken
+        environment["LASSO_API_TOKEN"] = apiToken
+        if let secretsKey = Self.keychainSecretsKey() {
+            environment["LASSO_SECRETS_KEY"] = secretsKey
+        }
         // The server stops itself if this app crashes or is force-quit, so an
         // orphan cannot keep the preferred port and database from the next launch.
         environment["LASSO_PARENT_PID"] = String(getpid())
@@ -211,7 +263,7 @@ final class ServerController {
         var request = URLRequest(url: url)
         request.timeoutInterval = 2
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        healthCheck = URLSession.shared.dataTask(with: request) { [weak self] _, response, _ in
+        healthCheck = LocalAPIAuth.dataTask(with: request) { [weak self] _, response, _ in
             DispatchQueue.main.async {
                 guard let self, self.process === child, child.isRunning else { return }
                 self.healthCheck = nil
@@ -667,6 +719,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.folderAddition = nil
             self?.rebuildMenu()
         }
+        statusPopover.onWillShow = { [weak self] in self?.rebuildMenuIfNeeded() }
         statusPopover.onEscape = { [weak self] in self?.endRemovingDirectories() ?? false }
         statusPopover.onClose = { [weak self] in
             guard let self else { return }
@@ -715,8 +768,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The panel's group for what most people rarely need: drives, other
     /// apps and removing several folders at once. It starts collapsed.
     private static let moreGroupTitle = "More"
+    private static let relativeDateFormatter = RelativeDateTimeFormatter()
+    /// Defers full NSView menu rebuilds while the popover is closed.
+    private var menuNeedsRebuild = true
 
-    private func rebuildMenu() {
+    private func rebuildMenuIfNeeded() {
+        guard menuNeedsRebuild else { return }
+        rebuildMenu(force: true)
+    }
+
+    private func rebuildMenu(force: Bool = false) {
+        if settingsLoaded { settings.refresh() }
+        guard force || statusPopover.popover.isShown else {
+            menuNeedsRebuild = true
+            return
+        }
+        menuNeedsRebuild = false
         statusMenu.removeAllItems()
         let activeCount = directories.filter { $0.active && $0.available && ($0.error ?? "").isEmpty }.count
         // An addition whose request was dropped, as when the server restarted, is over.
@@ -766,7 +833,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         statusMenu.addItem(quit)
         statusPopover.update(menu: statusMenu)
-        if settingsLoaded { settings.refresh() }
     }
 
     /// Add Work Directories as the island, showing how the last addition is going.
@@ -915,7 +981,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.state = (flippedSwitches[id] ?? connection.active) ? .on : .off
             item.representedObject = id
             let synced = connection.lastSyncedAt.map {
-                "Synced " + RelativeDateTimeFormatter().localizedString(for: $0, relativeTo: Date()) + "."
+                "Synced " + Self.relativeDateFormatter.localizedString(for: $0, relativeTo: Date()) + "."
             }
             let usage = signingIn ? "Finish signing in, in your browser."
                 : connection.progress != nil ? "Lasso is bringing in this app’s items."
@@ -1012,7 +1078,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = 5
-        workspaceRequest = URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+        workspaceRequest = LocalAPIAuth.dataTask(with: request) { [weak self] data, response, error in
             DispatchQueue.main.async {
                 guard let self, token == self.workspaceGeneration else { return }
                 self.workspaceRequest = nil
@@ -1241,7 +1307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = 5
-        progressRequest = URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+        progressRequest = LocalAPIAuth.dataTask(with: request) { [weak self] data, response, _ in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.progressRequest = nil
@@ -1306,7 +1372,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             request.setValue("application/json", forHTTPHeaderField: "content-type")
             request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         }
-        workspaceRequest = URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+        workspaceRequest = LocalAPIAuth.dataTask(with: request) { [weak self] data, response, error in
             DispatchQueue.main.async {
                 guard let self, token == self.workspaceGeneration else { return }
                 self.workspaceRequest = nil
@@ -1417,17 +1483,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         showsProgressAfter: Self.switchProgressDelay, finished: flipSwitch(id, to: activate))
     }
 
-    /// Pauses and resumes directories one after another, as The Loop's
-    /// opening step was ticked, through the same request as the menu's switches.
+    /// Pauses and resumes all changed directories in a single batched server request
+    /// and refreshes The Loop once on completion.
     private func setDirectoriesActive(_ changes: [LoopDirectoryChange]) {
-        guard let change = changes.first else { return }
-        let name = directories.first { $0.id == change.id }?.name ?? "directory"
-        mutateWorkspace(path: "api/workspace/directories/" + change.id,
-                        body: WorkspaceAPI.toggleDirectoryBody(active: change.active),
-                        message: change.active ? "Activating and indexing \(name)\u{2026}" : "Pausing \(name)\u{2026}",
+        guard !changes.isEmpty else { return }
+        let message = changes.count == 1
+            ? (changes[0].active ? "Activating and indexing directory\u{2026}" : "Pausing directory\u{2026}")
+            : "Updating \(changes.count) directories\u{2026}"
+        let payload = WorkspaceAPI.batchToggleDirectoriesBody(changes.map { (id: $0.id, active: $0.active) })
+        mutateWorkspace(path: "api/workspace/directories/batch",
+                        body: payload,
+                        message: message,
                         showsProgressAfter: Self.switchProgressDelay) { [weak self] _ in
             self?.loop.store.reload()
-            self?.setDirectoriesActive(Array(changes.dropFirst()))
         }
     }
 
@@ -1581,7 +1649,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: ["provider": offer.provider])
-        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+        LocalAPIAuth.dataTask(with: request) { [weak self] data, response, error in
             DispatchQueue.main.async {
                 guard let self else { return }
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -1607,7 +1675,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard isServerReady, let base = server.url else { return }
         var request = URLRequest(url: base.appendingPathComponent("api/workspace/directories/\(projectId)/download"))
         request.httpMethod = "POST"
-        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+        LocalAPIAuth.dataTask(with: request) { [weak self] data, response, error in
             DispatchQueue.main.async {
                 guard let self else { return }
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -1670,7 +1738,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             request.httpMethod = "POST"
             request.timeoutInterval = Self.indexingRequestTimeout
             // The row follows the sync through the workspace; the answer only ends it.
-            URLSession.shared.dataTask(with: request) { [weak self] _, _, _ in
+            LocalAPIAuth.dataTask(with: request) { [weak self] _, _, _ in
                 DispatchQueue.main.async { self?.refreshWorkspace() }
             }.resume()
         }

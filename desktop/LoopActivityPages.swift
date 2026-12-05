@@ -45,6 +45,12 @@ struct LoopActivityPage: View {
                                             pull: pull, read: store.loadError == nil ? store.overview.generatedAt : nil,
                                             relaid: { laidOut = Date() }, layouts: kind != .changes) {
                                 if kind == .links { linkTabs }
+                                if kind == .review, store.overview.effectiveDismissedReviewCount > 0 {
+                                    Button("Restore \(store.overview.effectiveDismissedReviewCount.formatted()) dismissed") {
+                                        store.restoreDismissedReviewItems()
+                                    }
+                                    .buttonStyle(LoopPillButtonStyle())
+                                }
                             }
                             .padding(.top, -8)
                             LoopPullList(pull: pull) {
@@ -65,7 +71,17 @@ struct LoopActivityPage: View {
                                 Color.clear.preference(key: LoopListTopKey.self, value: place.frame(in: .named(Self.scrollSpace)).minY)
                             })
                             if let notice = content.notice {
-                                Text(notice).font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink3).padding(.top, 12)
+                                HStack(spacing: 10) {
+                                    Text(notice).font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink3)
+                                    if kind == .review, store.hasMoreReviewItems {
+                                        Button(store.loadingMoreReview ? "Loading\u{2026}" : "Load more") {
+                                            store.loadMoreReviewItems()
+                                        }
+                                        .buttonStyle(LoopPillButtonStyle())
+                                        .disabled(store.loadingMoreReview)
+                                    }
+                                }
+                                .padding(.top, 12)
                             }
                         }
                         .padding(.horizontal, 28)
@@ -261,7 +277,8 @@ struct LoopActivityPage: View {
     ]
 
     private var review: Content {
-        let reviewItems = store.overview.review.filter { matches($0.path ?? store.directoryName($0.directoryId)) }
+        let allLoaded = store.allReviewItems
+        let reviewItems = allLoaded.filter { matches($0.path ?? store.directoryName($0.directoryId)) }
         let items = reviewItems.map { item -> LoopListItem in
             let directory = store.directoryName(item.directoryId)
             let documents = item.documents.map { ($0 as NSString).lastPathComponent }
@@ -271,21 +288,25 @@ struct LoopActivityPage: View {
                 kind: Self.reviewKinds[item.kind] ?? "To review", directory: place(item.directoryId),
                 status: LoopListStatus(title: "Needs review", dot: LoopTheme.warning),
                 detail: item.valueChangeLine, detailStrong: true,
-                when: documents.isEmpty ? "\u{2014}" : documents.count == 1 ? documents[0] : "\(documents[0]) and \(documents.count - 1) more",
-                localURL: store.source(item.fileId).flatMap { store.localURL(for: $0) })
+                when: documents.isEmpty ? "\u{2014}" : documents.count == 1 ? documents[0] : "\(documents[0]) and \(documents.count - 1) more")
         }
-        let count = reviewItems.count
+        let total = store.overview.effectiveReviewTotal
+        let notice: String? = store.hasMoreReviewItems
+            ? "Showing \(allLoaded.count.formatted()) of \(total.formatted()) items needing review."
+            : nil
         return Content(items: items,
-                       caption: count == 0 ? "Everything looks fine" : "\(count) source\(count == 1 ? "" : "s") with a possible problem",
+                       caption: total == 0 ? "Everything looks fine" : "\(total.formatted()) source\(total == 1 ? "" : "s") with a possible problem",
                        columns: LoopListColumns(kind: "Kind", detail: "Change", when: "Cited in"),
                        empty: ("checkmark.seal", "Nothing Needs Review",
-                               "Changed links, missing sources and files Lasso couldn\u{2019}t fully read show up here."))
+                               "Changed links, missing sources and files Lasso couldn\u{2019}t fully read show up here."),
+                       notice: notice)
     }
 
     // MARK: Choosing
 
     private func choose(_ item: LoopListItem, double: Bool) {
         chosen = item.id
+        var targetFileId: String?
         switch kind {
         case .changes:
             // Recent Changes is a log that opens its rows in place (LoopChangeLog.swift).
@@ -293,13 +314,17 @@ struct LoopActivityPage: View {
         case .links:
             let shared = store.overview.links.outgoing.first { $0.id == item.id }?.fileId
             let received = store.overview.links.received.first { $0.id == item.id }?.fileId
-            store.selectedSourceID = shared ?? received
+            targetFileId = shared ?? received
+            store.selectedSourceID = targetFileId
         case .review:
-            guard let reviewItem = store.overview.review.first(where: { $0.id == item.id }) else { return }
+            guard let reviewItem = store.allReviewItems.first(where: { $0.id == item.id }) else { return }
+            targetFileId = reviewItem.fileId
             store.selectedSourceID = reviewItem.fileId
             store.reviewFocus = reviewItem
         }
-        if double, let url = item.localURL { LoopEditors.primary(for: url)?.open(url) }
+        if double, let url = item.localURL ?? store.source(targetFileId).flatMap({ store.localURL(for: $0) }) {
+            LoopEditors.primary(for: url)?.open(url)
+        }
     }
 
     private func menu(id: String) -> AnyView {
@@ -318,11 +343,19 @@ struct LoopActivityPage: View {
                 })
             }
             return AnyView(EmptyView())
-        case .changes, .review:
-            let fileId = kind == .changes ? store.overview.history.first { $0.id == id }?.fileId
-                : store.overview.review.first { $0.id == id }?.fileId
+        case .changes:
+            let fileId = store.overview.history.first { $0.id == id }?.fileId
             guard let source = store.source(fileId) else { return AnyView(EmptyView()) }
             return AnyView(LoopSourceMenu(store: store, source: source))
+        case .review:
+            guard let reviewItem = store.overview.review.first(where: { $0.id == id }) else { return AnyView(EmptyView()) }
+            return AnyView(Group {
+                if let source = store.source(reviewItem.fileId) {
+                    LoopSourceMenu(store: store, source: source)
+                    Divider()
+                }
+                Button("Dismiss") { store.dismissReviewItems([reviewItem.id]) }
+            })
         }
     }
 }

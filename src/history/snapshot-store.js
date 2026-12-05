@@ -108,12 +108,12 @@ export class SnapshotFileStore {
   constructor(db, budget = null) {
     this.db = db;
     // Snapshots never change, so a resolved manifest stays valid forever.
-    this.manifests = new BoundedCache({ maxEntries: 8, maxWeight: 200_000, weight: (manifest) => manifest.rows.length,
+    this.manifests = new BoundedCache({ maxEntries: 512, maxWeight: 250_000, weight: (manifest) => manifest.rows.length,
       budget, bytes: (manifest) => manifest.rows.length * MANIFEST_ROW_BYTES });
     // How many bases each recent snapshot resolves through, so a capture does
     // not walk its parent's chain to find out.
-    this.depths = new BoundedCache({ maxEntries: 256 });
-    this.counts = new BoundedCache({ maxEntries: 256 });
+    this.depths = new BoundedCache({ maxEntries: 2_048 });
+    this.counts = new BoundedCache({ maxEntries: 2_048 });
   }
 
   clear() {

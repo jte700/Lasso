@@ -1,11 +1,74 @@
 // Reads a connected app's items through its own API. Each fetcher returns
 // items in the shape providers.renderItem writes; none of them changes
 // anything in the app it reads.
+import dns from 'node:dns/promises';
+import net from 'node:net';
 import { HttpError } from '../history/errors.js';
 import { ITEM_LIMIT } from './providers.js';
 import { parseCalendar } from './ics.js';
 
 const REQUEST_TIMEOUT_MS = 30_000;
+const MAX_FEED_REDIRECTS = 5;
+
+export function isPrivateIpAddress(address) {
+  if (typeof address !== 'string' || !address) return true;
+  const cleaned = address.replace(/^\[|\]$/g, '').split('%')[0].toLowerCase();
+  // Unwrap IPv4-mapped IPv6 addresses (::ffff:127.0.0.1 or ::ffff:7f00:1)
+  if (cleaned.startsWith('::ffff:')) {
+    const tail = cleaned.slice(7);
+    if (net.isIPv4(tail)) return isPrivateIpAddress(tail);
+    const hexMatch = tail.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+    if (hexMatch) {
+      const hi = parseInt(hexMatch[1], 16);
+      const lo = parseInt(hexMatch[2], 16);
+      return isPrivateIpAddress(`${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`);
+    }
+    return true;
+  }
+  if (net.isIPv4(cleaned)) {
+    const parts = cleaned.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+    const [a, b] = parts;
+    if (a === 0) return true; // 0.0.0.0/8
+    if (a === 10) return true; // 10.0.0.0/8 (RFC1918)
+    if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 (CGNAT)
+    if (a === 127) return true; // 127.0.0.0/8 (loopback)
+    if (a === 169 && b === 254) return true; // 169.254.0.0/16 (link-local / cloud metadata)
+    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 (RFC1918)
+    if (a === 192 && b === 168) return true; // 192.168.0.0/16 (RFC1918)
+    if (a >= 224) return true; // multicast & reserved
+    return false;
+  }
+  if (net.isIPv6(cleaned)) {
+    if (cleaned === '::' || cleaned === '::1') return true;
+    const first = cleaned.split(':')[0] || '0';
+    const val = parseInt(first, 16);
+    if (Number.isNaN(val)) return true;
+    if ((val & 0xfe00) === 0xfc00) return true; // fc00::/7 (ULA)
+    if ((val & 0xffc0) === 0xfe80) return true; // fe80::/10 (link-local)
+    if ((val & 0xff00) === 0xff00) return true; // ff00::/8 (multicast)
+    return false;
+  }
+  return false;
+}
+
+export async function assertPublicFeedHost(rawUrl, lookup = dns.lookup) {
+  const url = new URL(feedUrl(rawUrl));
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  if (net.isIP(host)) {
+    if (isPrivateIpAddress(host)) throw new HttpError(400, 'A calendar feed is read from the web, not from a private or local network.');
+    return;
+  }
+  let records;
+  try {
+    records = await lookup(host, { all: true });
+  } catch {
+    throw new HttpError(502, 'The calendar host could not be resolved.');
+  }
+  if (!Array.isArray(records) || !records.length || records.some((entry) => isPrivateIpAddress(entry.address))) {
+    throw new HttpError(400, 'A calendar feed is read from the web, not from a private or local network.');
+  }
+}
 
 /** An answer from an app's API, with its own message when it refuses. */
 async function request(name, url, { fetchImpl, token, method = 'GET', headers = {}, body } = {}) {
@@ -306,20 +369,55 @@ export async function fetchNotion({ token, fetchImpl, previous = {}, spacing = N
 
 // ---------- Calendar feeds (iCal) ----------
 
-/** webcal:// is the same address over https. Only web addresses are fetched. */
+/** webcal:// is the same address over https. Only public web addresses are fetched. */
 export function feedUrl(input) {
   const text = String(input ?? '').trim().replace(/^webcals?:\/\//i, 'https://');
   let url;
   try { url = new URL(text); } catch { throw new HttpError(400, 'Enter the calendar’s iCal address, starting with https:// or webcal://.'); }
   if (!/^https?:$/.test(url.protocol)) throw new HttpError(400, 'Enter the calendar’s iCal address, starting with https:// or webcal://.');
-  if (['localhost', '127.0.0.1', '[::1]', '0.0.0.0'].includes(url.hostname)) {
+  const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (['localhost', '127.0.0.1', '::1', '0.0.0.0'].includes(host)
+    || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')
+    || (net.isIP(host) && isPrivateIpAddress(host))) {
     throw new HttpError(400, 'A calendar feed is read from the web, not from this computer.');
   }
   return url.toString();
 }
 
-export async function fetchFeed({ url, settings, fetchImpl, now }) {
-  const response = await request('The calendar', url, { fetchImpl, headers: { accept: 'text/calendar, text/plain, */*' } });
+export async function fetchFeed({ url, settings, fetchImpl, now, lookup = dns.lookup }) {
+  // Validate initial host and every redirect hop against private/loopback networks.
+  const verifyHost = async (target) => {
+    feedUrl(target);
+    if (fetchImpl === fetch || lookup !== dns.lookup) {
+      await assertPublicFeedHost(target, lookup);
+    }
+  };
+  let currentUrl = feedUrl(url);
+  let response = null;
+  for (let hop = 0; hop <= MAX_FEED_REDIRECTS; hop += 1) {
+    await verifyHost(currentUrl);
+    let attempt;
+    try {
+      attempt = await fetchImpl(currentUrl, {
+        method: 'GET',
+        headers: { accept: 'text/calendar, text/plain, */*' },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    } catch (error) {
+      throw new HttpError(502, `The calendar could not be reached: ${error.message}`);
+    }
+    if (attempt.status >= 300 && attempt.status < 400 && attempt.headers?.get?.('location')) {
+      if (hop === MAX_FEED_REDIRECTS) throw new HttpError(502, 'The calendar redirected too many times.');
+      currentUrl = new URL(attempt.headers.get('location'), currentUrl).toString();
+      continue;
+    }
+    response = attempt;
+    break;
+  }
+  if (!response?.ok) {
+    throw new HttpError(502, `The calendar answered with an error (HTTP ${response?.status ?? 0}).`);
+  }
   const text = await response.text();
   const { from, to } = windowOf(settings, now);
   let calendar;

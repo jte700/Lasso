@@ -134,7 +134,7 @@ final class SourceInspectorPanel: NSObject, WKScriptMessageHandler, WKNavigation
         if let time = reference.videoTime {
             components?.queryItems?.append(URLQueryItem(name: "time", value: String(time)))
         }
-        if let url = components?.url { pendingNavigation = webView?.load(URLRequest(url: url)) }
+        if let url = components?.url { pendingNavigation = webView?.load(LocalAPIAuth.authorized(url)) }
 
         panel.setFrame(NSRect(origin: placement(for: rect), size: size), display: true)
         panel.invalidateShadow()

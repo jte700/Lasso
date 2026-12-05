@@ -21,17 +21,30 @@ export async function dropboxAccount({ token, fetchImpl }) {
 const headerArgument = (value) => JSON.stringify(value).replace(/[\u007f-￿]/g,
   (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
-async function entries({ accessToken, fetchImpl }) {
+async function entries({ accessToken, fetchImpl, cursor = null }) {
   const found = [];
-  let page = await json(NAME, `${API}/files/list_folder`, { fetchImpl, token: await accessToken(), method: 'POST',
-    body: { path: '', recursive: true, include_deleted: false, limit: 2000 } });
+  let usedCursor = Boolean(cursor);
+  let page;
+  if (usedCursor) {
+    try {
+      page = await json(NAME, `${API}/files/list_folder/continue`, { fetchImpl, token: await accessToken(), method: 'POST',
+        body: { cursor } });
+    } catch {
+      // An expired or reset cursor falls back cleanly to a full recursive walk.
+      usedCursor = false;
+    }
+  }
+  if (!usedCursor) {
+    page = await json(NAME, `${API}/files/list_folder`, { fetchImpl, token: await accessToken(), method: 'POST',
+      body: { path: '', recursive: true, include_deleted: false, limit: 2000 } });
+  }
   found.push(...(page.entries ?? []));
   for (let pages = 1; page.has_more && pages < PAGE_LIMIT; pages++) {
     page = await json(NAME, `${API}/files/list_folder/continue`, { fetchImpl, token: await accessToken(), method: 'POST',
       body: { cursor: page.cursor } });
     found.push(...(page.entries ?? []));
   }
-  return { found, partial: Boolean(page.has_more) };
+  return { found, partial: Boolean(page.has_more), cursor: page.has_more ? null : (page.cursor ?? null), usedCursor };
 }
 
 /** How one file comes in: downloaded, or a Paper doc exported as Markdown. */
@@ -47,11 +60,27 @@ function shape(entry) {
 }
 
 /** The files to mirror, newest edits first; each downloads only when asked. */
-export async function fetchDropbox({ accessToken, fetchImpl, previous = {} }) {
-  const listing = await entries({ accessToken, fetchImpl });
+export async function fetchDropbox({ accessToken, fetchImpl, previous = {}, cursor = null }) {
+  const listing = await entries({ accessToken, fetchImpl, cursor });
   const files = listing.found.filter((entry) => entry['.tag'] === 'file' && shape(entry));
+  const deletedIds = [];
+  if (listing.usedCursor) {
+    const deletedPaths = new Set(listing.found.filter((entry) => entry['.tag'] === 'deleted' && entry.path_lower)
+      .map((entry) => `${NAME.toLowerCase()}${entry.path_lower}`));
+    if (deletedPaths.size) {
+      for (const [id, known] of Object.entries(previous)) {
+        const lower = known?.path?.toLowerCase();
+        if (lower && (deletedPaths.has(lower) || [...deletedPaths].some((prefix) => lower.startsWith(`${prefix}/`)))) {
+          deletedIds.push(id);
+        }
+      }
+    }
+  }
   return {
     partial: listing.partial,
+    incremental: listing.usedCursor && !listing.partial,
+    deletedIds,
+    cursor: listing.cursor,
     items: newestFirst(files, (entry) => entry.server_modified, ITEM_LIMIT).map((entry) => {
       const { title, extension, endpoint, argument } = shape(entry);
       const directory = path.posix.dirname(entry.path_display ?? `/${entry.name}`);

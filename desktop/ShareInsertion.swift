@@ -19,6 +19,7 @@ struct DependencyShare {
 enum ShareClient {
     static func createShare(serverURL: URL, projectId: String, objectId: String, versionId: String?,
                             snapshotId: String? = nil,
+                            expiresAt: String? = nil,
                             configuration: ShareConfiguration = .entireDocument,
                             completion: @escaping (Result<DependencyShare, Error>) -> Void) {
         var request = URLRequest(url: serverURL
@@ -30,6 +31,7 @@ enum ShareClient {
         if let versionId { payload["versionId"] = versionId }
         // A share made from a link shares the file the link was made from.
         if let snapshotId { payload["snapshotId"] = snapshotId }
+        if let expiresAt, !expiresAt.isEmpty { payload["expiresAt"] = expiresAt }
         payload["accessScope"] = configuration.scope.rawValue
         payload["redactions"] = configuration.redactions.map(\.payload)
         if configuration.scope == .marked { payload["markup"] = configuration.markup.map(\.payload) }
@@ -37,7 +39,7 @@ enum ShareClient {
         if let citedIn = configuration.citedIn, !citedIn.isEmpty { payload["citedIn"] = citedIn }
         request.httpBody = try? JSONSerialization.data(withJSONObject: payload)
 
-        URLSession.shared.dataTask(with: request) { data, response, error in
+        LocalAPIAuth.dataTask(with: request) { data, response, error in
             if let error { completion(.failure(error)); return }
             if let data, let status = (response as? HTTPURLResponse)?.statusCode, status != 201,
                let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -67,7 +69,7 @@ enum ShareClient {
             .appendingPathComponent("api/object-shares/\(token)/revoke"))
         request.httpMethod = "POST"
         request.timeoutInterval = 30
-        URLSession.shared.dataTask(with: request).resume()
+        LocalAPIAuth.dataTask(with: request).resume()
     }
 }
 

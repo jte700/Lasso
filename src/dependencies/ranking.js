@@ -91,12 +91,16 @@ export class RecommendationRanking {
     this.timeline = timeline;
     this.db = timeline.db;
     this.now = now;
-    this.snapshotCache = new BoundedCache({ maxEntries: 16, maxWeight: 120_000,
+    this.snapshotCache = new BoundedCache({ maxEntries: 256, maxWeight: 200_000,
       weight: (snapshot) => snapshot.files.size + snapshot.objects.size,
       budget, bytes: (snapshot) => (snapshot.files.size + snapshot.objects.size) * RANKED_ENTRY_BYTES });
+    this.usageCache = new BoundedCache({ maxEntries: 512 });
   }
 
-  close() { this.snapshotCache.clear(); }
+  close() {
+    this.snapshotCache.clear();
+    this.usageCache.clear();
+  }
   invalidateSnapshot(snapshotId) { this.snapshotCache.delete(snapshotId); }
 
   /** Objects recorded at a snapshot after it was indexed, such as rows of a large table. */
@@ -181,6 +185,7 @@ export class RecommendationRanking {
         (project_id, project_file_id, kind, session_id, document_project_file_id) VALUES (?, ?, ?, ?, ?)`)
         .run(projectId, file.projectFileId, kind, session, document.projectFileId);
     }
+    this.usageCache.clear();
     return { recorded: Number(result.changes) > 0, path: file.path, kind, projectFileId: file.projectFileId };
   }
 
@@ -192,6 +197,10 @@ export class RecommendationRanking {
 
   usageForProject(project) {
     const time = this.now();
+    const bucket = Math.floor(time / 60_000);
+    const cacheKey = `${project.id}:${project.currentSnapshotId ?? ''}:${bucket}`;
+    const cached = this.usageCache.get(cacheKey);
+    if (cached) return cached;
     const current = project.currentSnapshotId ? this.timeline.files.manifest(project.currentSnapshotId).byId : new Map();
     const rows = this.db.prepare(`
       SELECT u.* FROM recommendation_usage u
@@ -224,7 +233,7 @@ export class RecommendationRanking {
       item.decayedFrequency += weight * decay(age, 14);
       if (row.document_project_file_id) item.documentProjectFileIds.add(row.document_project_file_id);
     }
-    return [...byFile.values()].map((item) => {
+    const result = [...byFile.values()].map((item) => {
       // Saturation keeps a heavily used file from accumulating unlimited weight.
       const frequencyScore = 1 - Math.exp(-item.decayedFrequency / 5);
       return {
@@ -234,6 +243,8 @@ export class RecommendationRanking {
         usageBoost: Math.min(MAX_USAGE_BOOST, 0.04 * item.recentScore + 0.02 * frequencyScore),
       };
     });
+    this.usageCache.set(cacheKey, result);
+    return result;
   }
 
   relatedFilePaths(project, document, relatedPaths) {
@@ -373,22 +384,23 @@ export class RecommendationRanking {
     const counts = new Map();
     const result = [];
     for (const group of groups.values()) {
-      const remaining = [...group];
+      let remaining = group;
       while (remaining.length && result.length < limit) {
         const usedThisRound = new Set();
-        for (let index = 0; index < remaining.length && result.length < limit;) {
-          const { candidate, fileKey } = remaining[index];
-          if ((counts.get(fileKey) ?? 0) >= maxPerFile) {
-            remaining.splice(index, 1);
-          } else if (usedThisRound.has(fileKey)) {
-            index += 1;
+        const deferred = [];
+        for (let index = 0; index < remaining.length && result.length < limit; index += 1) {
+          const item = remaining[index];
+          const { candidate, fileKey } = item;
+          if ((counts.get(fileKey) ?? 0) >= maxPerFile) continue;
+          if (usedThisRound.has(fileKey)) {
+            deferred.push(item);
           } else {
             result.push(candidate);
             counts.set(fileKey, (counts.get(fileKey) ?? 0) + 1);
             usedThisRound.add(fileKey);
-            remaining.splice(index, 1);
           }
         }
+        remaining = deferred;
       }
       if (result.length >= limit) break;
     }

@@ -4,10 +4,18 @@
 
 import { CODE_ATTEMPTS, CODE_TTL_SECONDS, EMAIL, IDEMPOTENCY_KEY, PLATFORMS, clip, hashCode, idempotent, json, newCode, readBody, redis, sendCode, withinRateLimit } from './_waitlist-store.mjs';
 
+const CODE_COOLDOWN_SECONDS = 60;
+
 async function issueCode(run, email, name) {
+  // Rate-limit code emails per address so repeat signups cannot bomb inboxes or exhaust Resend quota.
+  const [cooldown] = await run([['SET', `waitlist:code-cd:${email}`, '1', 'NX', 'EX', CODE_COOLDOWN_SECONDS]]);
+  if (cooldown !== 'OK') return false;
   const code = newCode();
   const sent = await sendCode(email, name, code);
-  if (!sent) return false;
+  if (!sent) {
+    await run([['DEL', `waitlist:code-cd:${email}`]]);
+    return false;
+  }
   await run([
     ['HSET', `waitlist:code:${email}`, 'hash', hashCode(email, code), 'left', CODE_ATTEMPTS],
     ['EXPIRE', `waitlist:code:${email}`, CODE_TTL_SECONDS],
@@ -29,7 +37,14 @@ async function join(run, request, body, key) {
       ['HINCRBY', 'waitlist:platforms', platform, 1],
     ]);
   }
-  const verify = await issueCode(run, email, name);
+  // Do not re-send verification emails for addresses that are already verified.
+  let verify = false;
+  if (added === 1) {
+    verify = await issueCode(run, email, name);
+  } else {
+    const [alreadyVerified] = await run([['HGET', `waitlist:${email}`, 'verified']]);
+    if (alreadyVerified !== '1') verify = await issueCode(run, email, name);
+  }
   return { status: 200, body: { ok: true, already: added !== 1, verify } };
 }
 

@@ -3,6 +3,7 @@
 // words each suggestion matched and the value change it carries. Installed on
 // WorkspaceService by workspace.js.
 
+import fs from 'node:fs';
 import { setImmediate as yieldTurn } from 'node:timers/promises';
 import { HttpError } from './history/errors.js';
 import { currentClauseStart, LINKED_VALUES_SHOWN, namesFocusedFile, SUGGESTIONS_SHOWN, writtenBeforeCaret } from './dependencies/service.js';
@@ -107,11 +108,19 @@ export const workspacePredictionMethods = {
   },
 
   async predictText(input = {}) {
-    const revision = this.revision();
+    const startMutationVersion = this.mutationVersion;
+    const allProjects = this.projects();
+    const availableMap = this.directoryAvailability(allProjects);
+    const active = allProjects.filter((p) => {
+      if (!p.active || this.errors.has(p.id) || !this.serving(p)) return false;
+      const known = availableMap.get(p.id);
+      if (known !== undefined) return known;
+      try { return fs.statSync(p.rootPath).isDirectory(); } catch { return false; }
+    });
     // A folder chosen with ⌥Tab answers alone. One switched off since answers
     // nothing: the writer asked for that folder, not for every other one.
     const projects = typeof input.onlyProjectId === 'string'
-      ? this.activeProjects().filter((project) => project.id === input.onlyProjectId) : this.activeProjects();
+      ? active.filter((project) => project.id === input.onlyProjectId) : active;
     const projectsById = new Map(projects.map((p) => [p.id, p]));
     const owners = new Map();
     const cursor = Number.isInteger(input.cursor) ? input.cursor : String(input.text ?? '').length;
@@ -119,9 +128,10 @@ export const workspacePredictionMethods = {
     const focus = focusedDependency(input.focusSource, input.text, cursor);
     const pending = focus ? [focus] : (Array.isArray(input.pendingDependencies) ? input.pendingDependencies.slice(0, 50) : [])
       .filter((link) => link && typeof link.sourceObjectId === 'string');
-    for (const link of pending) {
-      const owner = this.db.prepare('SELECT project_id FROM scientific_objects WHERE id = ?').get(link.sourceObjectId);
-      if (owner) owners.set(link.sourceObjectId, owner.project_id);
+    if (pending.length) {
+      const ids = [...new Set(pending.map((link) => link.sourceObjectId))];
+      const rows = this.db.prepare(`SELECT id, project_id FROM scientific_objects WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids);
+      for (const owner of rows) owners.set(owner.id, owner.project_id);
     }
     // Resolve the newest eligible accepted source across all roots before
     // narrowing input per root. Otherwise each root treats its own older link
@@ -142,10 +152,19 @@ export const workspacePredictionMethods = {
     // whichever directory holds it ("Revenue was 485000 and the brack"). The
     // source's own directory checks this itself, so only the others are asked.
     const linkedOwner = linkedContext && this.dependencies.sourceProjectId(linkedContext.source);
-    const namedElsewhere = linkedContext && projects.some((project) => project.id !== linkedOwner
-      && this.dependencies.namesSubjectAfterJoiner(project.id, {
-        ...input, documentPath: input.documentProjectId === project.id ? input.documentPath : null,
-      }, cursor, linkedContext));
+    let namedElsewhere = false;
+    if (linkedContext) {
+      for (const project of projects) {
+        if (project.id === linkedOwner) continue;
+        if (input[CANCELLED]?.()) throw new HttpError(CLIENT_CLOSED_REQUEST, 'Suggestions for this text are no longer wanted.');
+        if (this.dependencies.namesSubjectAfterJoiner(project.id, {
+          ...input, documentPath: input.documentProjectId === project.id ? input.documentPath : null,
+        }, cursor, linkedContext)) {
+          namedElsewhere = true;
+          break;
+        }
+      }
+    }
     // Every link ends at or before the newest, so one boundary releases them all.
     const predictionInput = namedElsewhere ? { ...input, sourceScopeBoundary: linkedContext.anchor.end }
       : settledAt >= 0 ? { ...input, sourceScopeBoundary: settledAt, settledValueEnd: settledAt } : input;
@@ -153,13 +172,26 @@ export const workspacePredictionMethods = {
     // A held list is worked out again from the values tabbed from it, so they go along with it.
     const currentPending = linkedContext && !linkedContext.heldList
       ? availablePending.filter((link) => link.sourceObjectId === linkedContext.source.id) : availablePending;
+    // In large workspaces (>20 dirs), pre-filter to only the directories whose
+    // tokens/prefixes overlap the typed sentence (plus active document & linked owner).
+    const routedProjects = (!input.onlyProjectId && !linkedContext?.heldList && this.router)
+      ? this.router.route(projects, typedSentence(input.text, cursor), {
+        alwaysInclude: [input.documentProjectId, linkedOwner],
+      })
+      : projects;
     const predictions = [];
-    for (const project of projects) {
+    for (const project of routedProjects) {
       await yieldTurn();
       // Each key asks again, and a folder is read in one piece: an answer to
       // words already typed past must not hold up the one for the words there now.
       if (input[CANCELLED]?.()) throw new HttpError(CLIENT_CLOSED_REQUEST, 'Suggestions for this text are no longer wanted.');
-      if (this.closed || revision !== this.revision()) throw new HttpError(409, 'Work directories changed. Request fresh suggestions.');
+      if (this.closed || this.mutationVersion !== startMutationVersion) throw new HttpError(409, 'Work directories changed. Request fresh suggestions.');
+      // Verify just this single project is still present on disk (O(1) per iteration, never O(P²)).
+      if (projects.length <= 20) {
+        let present = false;
+        try { present = fs.statSync(project.rootPath).isDirectory(); } catch { present = false; }
+        if (!present) throw new HttpError(409, 'Work directories changed. Request fresh suggestions.');
+      }
       const ownDocument = input.documentProjectId === project.id;
       // Every accepted link still tells which values were already written.
       const scopedInput = { ...predictionInput, documentPath: ownDocument ? input.documentPath : null,
@@ -217,9 +249,20 @@ export const workspacePredictionMethods = {
     // otherwise its higher scores could crowd the longer match out entirely.
     const variables = continuing.filter((slot) => slot.group === 'claim' && slot.claim.type === 'STUDY_VARIABLE')
       .map((slot) => slot.claim);
-    const nested = (claim) => claim.type === 'STUDY_VARIABLE' && variables.some((other) => other !== claim
-      && other.start <= claim.start && other.end >= claim.end && other.end - other.start > claim.end - claim.start);
-    const current = continuing.filter((slot) => slot.group !== 'claim' || !nested(slot.claim));
+    const nestedClaims = new Set();
+    if (variables.length > 1) {
+      const sorted = [...variables].sort((a, b) => a.start - b.start || (b.end - b.start) - (a.end - a.start));
+      let best = sorted[0];
+      for (let i = 1; i < sorted.length; i += 1) {
+        const claim = sorted[i];
+        if (claim.end <= best.end && (best.end - best.start) > (claim.end - claim.start)) {
+          nestedClaims.add(claim);
+        } else if (claim.end > best.end) {
+          best = claim;
+        }
+      }
+    }
+    const current = continuing.filter((slot) => slot.group !== 'claim' || !nestedClaims.has(slot.claim));
     // One word of the clause read as a name ("total" for a TOTAL row) is not
     // what is being written when a passage holds every word of it ("Pending
     // changes total"): that name follows the passages.
@@ -281,7 +324,8 @@ export const workspacePredictionMethods = {
     const strip = ({ group, claim, sharedWordsOnly, ...value }) => value.dependencyCandidate
       ? { ...value, dependencyCandidate: narrowing(value.dependencyCandidate) } : value;
     const context = pool.find(({ prediction }) => prediction.sourceContext?.source) ?? pool[0];
-    return { deterministic: true, generatedText: false, workspaceRevision: revision,
+    const workspaceRevision = this.revision(availableMap, allProjects);
+    return { deterministic: true, generatedText: false, workspaceRevision,
       sourceCompletions: selected.filter((s) => s.group === 'sourceCompletions').map(strip),
       workspaceCompletions: selected.filter((s) => s.group === 'workspaceCompletions').map(strip),
       claims: [...claims.values()], completion: selected.find((s) => s.group === 'completion')

@@ -12,6 +12,7 @@ import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { json } from '../db.js';
 import { BoundedCache } from '../cache.js';
+import { pooled } from '../worker-pool.js';
 import { parseDelimited } from '../history/diff.js';
 import { BlobReleasedError } from '../history/errors.js';
 import { runSliced, runSync } from '../history/work.js';
@@ -99,14 +100,16 @@ export class DependencyGraph {
     this.objectShares = objectShares;
     this.aliases = aliases;
     this.db = timeline.db;
-    this.namedObjectCache = new BoundedCache({ maxEntries: 16, maxWeight: 100_000, weight: (objects) => objects.length });
-    this.foreignDependencyCache = new BoundedCache({ maxEntries: 16, maxWeight: 10_000,
+    this.namedObjectCache = new BoundedCache({ maxEntries: 256, maxWeight: 200_000, weight: (objects) => objects.length });
+    this.foreignDependencyCache = new BoundedCache({ maxEntries: 256, maxWeight: 25_000,
       weight: (dependencies) => dependencies.length });
     // Objects whose value or location has changed, by query, as of the newest
     // version recorded when they were found, and the readings under way
     // (see changedObjectSteps).
-    this.changedObjectSets = new BoundedCache({ maxEntries: 16 });
+    this.changedObjectSets = new BoundedCache({ maxEntries: 512 });
     this.changedObjectReads = new Map();
+    this.activeWorkers = new Set();
+    this.closed = false;
     this.unsubscribe = timeline.onCapture((capture) => {
       // Removing directories (a drive's saved data) drops their snapshots.
       if (capture?.removedProjectIds?.length) {
@@ -124,6 +127,9 @@ export class DependencyGraph {
   }
 
   close() {
+    this.closed = true;
+    for (const worker of this.activeWorkers) worker.terminate().catch(() => {});
+    this.activeWorkers.clear();
     this.unsubscribe?.();
     this.namedObjectCache.clear();
     this.foreignDependencyCache.clear();
@@ -190,6 +196,17 @@ export class DependencyGraph {
   }
 
   objectById(projectId, objectId, snapshotId = null) {
+    const target = snapshotId ?? this.currentSnapshotId(projectId);
+    const cached = this.namedObjectCache.get(target);
+    if (cached) {
+      const hit = cached.find((object) => object.id === objectId);
+      if (hit) return hit;
+    }
+    const direct = this.dependencies.objectAt(projectId, target, objectId);
+    if (direct) return namedObject(direct);
+    // Fall back to foreign linked sources only when the project has them.
+    const foreign = this.foreignDependencyCache.get(target);
+    if (foreign && !foreign.length) return null;
     return this.namedObjects(projectId, snapshotId).find((object) => object.id === objectId) ?? null;
   }
 
@@ -482,9 +499,15 @@ export class DependencyGraph {
   sourceSuggestions(projectId, fragment, limit = 8, options = {}) {
     const wanted = String(fragment ?? '').trim().toLowerCase();
     const contextTerms = tokens(options.context);
+    const allObjects = this.namedObjects(projectId);
+    const countsByFile = new Map();
+    for (const object of allObjects) {
+      const key = `${object.projectId ?? projectId}\u0000${object.path}`;
+      countsByFile.set(key, (countsByFile.get(key) ?? 0) + 1);
+    }
     const files = new Map();
     const permitted = this.suggestionFilter(projectId, options);
-    for (const object of this.namedObjects(projectId)) {
+    for (const object of allObjects) {
       if (!permitted(object) || (options.sourcePath && object.path !== options.sourcePath)) continue;
       const name = object.fileName.toLowerCase();
       const full = object.path.toLowerCase();
@@ -509,7 +532,7 @@ export class DependencyGraph {
         projectId: object.projectId,
         kind: 'source',
         value: null,
-        detail: `${this.objectsInFile(projectId, object.path, object.projectId)} indexed`,
+        detail: `${countsByFile.get(`${object.projectId ?? projectId}\u0000${object.path}`) ?? 0} indexed`,
         score, matchTier, reasons: [reason],
       });
     }
@@ -981,11 +1004,16 @@ export class DependencyGraph {
 
   /**
    * Reads which objects changed across each folder's history off the server's
-   * thread, for the folders not read yet. Requests that show value history
-   * wait for this, so a long history cannot stop the server answering.
+   * thread, for the folders not read yet. Work runs through the shared worker
+   * pool so hundreds of directories cannot spawn hundreds of V8 isolates at once.
    */
-  readFolderHistories(projectIds) {
-    return Promise.all(projectIds.map((projectId) => runSliced(this.changedObjectSteps(FOLDER_HISTORY, [projectId]))));
+  async readFolderHistories(projectIds) {
+    const results = [];
+    for (const projectId of projectIds) {
+      if (this.closed) break;
+      results.push(await runSliced(this.changedObjectSteps(FOLDER_HISTORY, [projectId])));
+    }
+    return results;
   }
 
   /**
@@ -1021,18 +1049,31 @@ export class DependencyGraph {
 
   /** Resolves to a worker's { since, newest, ids } reading, or null when it cannot read one. */
   readChangedObjectsOffThread(filter, parameters, since) {
+    if (this.closed) return Promise.resolve(null);
     const key = JSON.stringify([filter, parameters, since]);
     if (this.changedObjectReads.has(key)) return this.changedObjectReads.get(key);
-    const read = new Promise((resolve) => {
+    const read = pooled(({ signal, heard }) => new Promise((resolve) => {
+      if (this.closed || signal.aborted) return resolve(null);
       const worker = new Worker(new URL('./changed-objects-worker.js', import.meta.url), {
         workerData: { databasePath: this.timeline.config.databasePath, filter, parameters, since },
       });
+      this.activeWorkers.add(worker);
       // A reading under way does not keep a closing server open.
       worker.unref();
-      worker.once('message', ({ newest, ids }) => resolve({ since, newest, ids: new Set(ids) }));
-      worker.once('error', () => resolve(null));
-      worker.once('exit', () => resolve(null));
-    }).finally(() => this.changedObjectReads.delete(key));
+      const finish = (value) => {
+        signal.removeEventListener('abort', stop);
+        this.activeWorkers.delete(worker);
+        resolve(value);
+      };
+      const stop = () => { worker.terminate().catch(() => {}); finish(null); };
+      signal.addEventListener('abort', stop, { once: true });
+      worker.once('message', ({ newest, ids }) => {
+        heard();
+        finish({ since, newest, ids: new Set(ids) });
+      });
+      worker.once('error', () => finish(null));
+      worker.once('exit', () => finish(null));
+    })).catch(() => null).finally(() => this.changedObjectReads.delete(key));
     this.changedObjectReads.set(key, read);
     return read;
   }
@@ -1253,6 +1294,9 @@ export class DependencyGraph {
 
   shares(projectId, options = {}) {
     const timestamp = new Date().toISOString();
+    const canLimitInSql = Number.isInteger(options.limit) && options.limit > 0
+      && !options.status && !options.name && options.includeRevoked && options.includeExpired;
+    const limitClause = canLimitInSql ? ` LIMIT ${options.limit}` : '';
     const objectRows = this.db.prepare(`
       SELECT g.*, a.display_name AS created_by_name, v.object_id AS resolved_object_id,
         v.path AS source_path, v.label AS source_label, v.value_text AS source_value,
@@ -1262,7 +1306,7 @@ export class DependencyGraph {
       JOIN scientific_object_versions v ON v.id = g.object_version_id
       JOIN snapshots s ON s.id = COALESCE(g.snapshot_id, v.snapshot_id)
       WHERE g.project_id = ?
-      ORDER BY g.created_at DESC
+      ORDER BY g.created_at DESC${limitClause}
     `).all(projectId);
 
     const dependencyRows = this.db.prepare(`
@@ -1271,7 +1315,7 @@ export class DependencyGraph {
       JOIN actors a ON a.id = g.created_by_actor_id
       JOIN claim_dependencies d ON d.id = g.dependency_id
       WHERE d.project_id = ?
-      ORDER BY g.created_at DESC
+      ORDER BY g.created_at DESC${limitClause}
     `).all(projectId);
 
     const statusOf = (row) => {

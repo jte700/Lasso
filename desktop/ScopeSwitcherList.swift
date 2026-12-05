@@ -17,12 +17,14 @@ struct ScopeListRow: Equatable, Identifiable {
     var id: Int { index }
 }
 
-/// What the list shows: its rows, the one highlighted, and a note when it leaves folders out.
+/// What the list shows: its rows, the one highlighted, optional live filter query, and a note.
 struct ScopeList: Equatable {
     let rows: [ScopeListRow]
     /// The highlighted row, as a position in `rows`.
     var highlighted: Int
     let note: String?
+    var query: String = ""
+    var totalFolders: Int = 0
 
     /// The highlight `steps` rows on, going round past either end.
     func moved(by steps: Int) -> ScopeList {
@@ -32,9 +34,9 @@ struct ScopeList: Equatable {
         return next
     }
 
-    /// The note a list of the five used most carries.
+    /// Hint shown when a workspace holds more than ten folders.
     static func trimmedNote(shown: Int, of total: Int) -> String {
-        "The \(shown) used most of \(total). Tap \u{2325}Tab to roll through all."
+        "Type to filter \(total.formatted()) folders, or scroll."
     }
 }
 
@@ -48,27 +50,78 @@ struct ScopeListView: View {
     static let width: CGFloat = 310
     static let rowHeight: CGFloat = 30
     static let headerHeight: CGFloat = 30
-    static let noteHeight: CGFloat = 30
+    static let filterHeight: CGFloat = 28
+    static let noteHeight: CGFloat = 26
+    static let maxVisibleRows: Int = 10
     static let inset: CGFloat = 6
     static let cornerRadius: CGFloat = 16
 
-    /// The list's height for `rows` rows, with or without its note.
-    static func height(rows: Int, hasNote: Bool) -> CGFloat {
-        headerHeight + CGFloat(rows) * rowHeight + inset * 2 + (hasNote ? noteHeight : 0)
+    static func showsFilter(totalFolders: Int, query: String) -> Bool {
+        totalFolders > SourceScope.fullListLimit || !query.isEmpty
+    }
+
+    /// The list's bounded height, scrolling cleanly once rows exceed `maxVisibleRows`.
+    static func height(rows: Int, hasNote: Bool, hasFilter: Bool = false) -> CGFloat {
+        let visible = max(1, min(rows, maxVisibleRows))
+        return headerHeight + (hasFilter ? filterHeight + 4 : 0)
+            + CGFloat(visible) * rowHeight + inset * 2 + (hasNote ? noteHeight : 0)
     }
 
     var body: some View {
+        let hasFilter = Self.showsFilter(totalFolders: list.totalFolders, query: list.query)
+        let listHeight = CGFloat(max(1, min(list.rows.count, Self.maxVisibleRows))) * Self.rowHeight
         VStack(alignment: .leading, spacing: 0) {
             Text(ScopeSwitcherRow.folders.label)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 12)
                 .frame(height: Self.headerHeight, alignment: .bottomLeading)
-            ForEach(Array(list.rows.enumerated()), id: \.element.id) { position, row in
-                ScopeListRowView(row: row, highlighted: position == list.highlighted)
-                    .contentShape(Rectangle())
-                    .onTapGesture { pick(position) }
-                    .onHover { inside in if inside { hover(position) } }
+            if hasFilter {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                    Text(list.query.isEmpty ? "Type to filter\u{2026}" : list.query)
+                        .font(.system(size: 12))
+                        .foregroundStyle(list.query.isEmpty ? .tertiary : .primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    if !list.query.isEmpty {
+                        Text("\(list.rows.count)")
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .frame(height: Self.filterHeight)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+                .padding(.horizontal, 6)
+                .padding(.top, 4)
+            }
+            if list.rows.isEmpty {
+                Text("No matching folders")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .frame(height: Self.rowHeight, alignment: .leading)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(list.rows.enumerated()), id: \.element.id) { position, row in
+                                ScopeListRowView(row: row, highlighted: position == list.highlighted)
+                                    .id(position)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { pick(position) }
+                                    .onHover { inside in if inside { hover(position) } }
+                            }
+                        }
+                    }
+                    .frame(height: listHeight)
+                    .onChange(of: list.highlighted) { target in
+                        withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(target, anchor: .center) }
+                    }
+                }
             }
             if let note = list.note {
                 Text(note)
@@ -80,7 +133,7 @@ struct ScopeListView: View {
             }
         }
         .padding(Self.inset)
-        .frame(width: Self.width, height: Self.height(rows: list.rows.count, hasNote: list.note != nil), alignment: .topLeading)
+        .frame(width: Self.width, height: Self.height(rows: list.rows.count, hasNote: list.note != nil, hasFilter: hasFilter), alignment: .topLeading)
         .modifier(ScopeSwitcherSurface(shape: RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)))
         .animation(.spring(response: 0.22, dampingFraction: 0.86), value: list.highlighted)
         .accessibilityElement(children: .contain)

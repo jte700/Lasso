@@ -113,7 +113,7 @@ final class ExternalDriveMenu: NSObject, NSOpenSavePanelDelegate {
         var get = URLRequest(url: url)
         get.cachePolicy = .reloadIgnoringLocalCacheData
         get.timeoutInterval = 5
-        request = URLSession.shared.dataTask(with: get) { [weak self] data, _, _ in
+        request = LocalAPIAuth.dataTask(with: get) { [weak self] data, _, _ in
             DispatchQueue.main.async {
                 guard let self, current == self.generation else { return }
                 self.request = nil

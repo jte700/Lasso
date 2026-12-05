@@ -30,6 +30,31 @@ struct LoopShareFlow: View {
     @State private var way = LoopShareWay.whole
     /// What the share editor returned, for a redacted or marked-up share.
     @State private var configuration: ShareConfiguration?
+    private enum Expiry: Int, CaseIterable, Identifiable {
+        case oneHour = 1
+        case sixHours = 6
+        case oneDay = 24
+        case twoDays = 48
+
+        var id: Int { rawValue }
+        var label: String {
+            switch self {
+            case .oneHour: return "1 hour"
+            case .sixHours: return "6 hours"
+            case .oneDay: return "24 hours"
+            case .twoDays: return "48 hours"
+            }
+        }
+
+        /// ISO-8601 expiry timestamp; returns nil for the server's default 48-hour lifetime.
+        func expiresAtISO(from now: Date = Date()) -> String? {
+            guard self != .twoDays else { return nil }
+            let target = now.addingTimeInterval(TimeInterval(rawValue * 3600))
+            return ISO8601DateFormatter().string(from: target)
+        }
+    }
+
+    @State private var expiry: Expiry = .twoDays
     @State private var recipients: [String] = []
     @State private var draft = ""
     @State private var phase = Phase.idle
@@ -127,7 +152,7 @@ struct LoopShareFlow: View {
                 .foregroundStyle(LoopShareLook.ink)
                 .lineLimit(1).truncationMode(.middle)
                 .padding(.horizontal, 30)
-            Text("Choose how it is shared. Links work for 48 hours, and you can stop one any time.")
+            Text("Choose how it is shared. Links work for up to 48 hours, and you can stop one any time.")
                 .font(LoopLook.font(13.5)).foregroundStyle(LoopShareLook.ink2)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -208,6 +233,11 @@ struct LoopShareFlow: View {
             chip
             keyWarningLine
             addresses.padding(.top, 8)
+            Text("Adding emails opens a draft in Mail. Anyone with the link can open it.")
+                .font(LoopLook.font(11.5)).foregroundStyle(LoopShareLook.ink3)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 12)
             Button(action: send) {
                 HStack(spacing: 8) {
                     if phase == .working { ProgressView().controlSize(.small) }
@@ -226,19 +256,40 @@ struct LoopShareFlow: View {
         }
     }
 
-    /// For a whole file, how long the link lasts; for the others, the way into the editor, and what was chosen there.
+    /// Expiry picker chip plus (for redacted/marked shares) the way into the editor.
     @ViewBuilder private var chip: some View {
-        switch way {
-        case .whole:
-            LoopShareChip(icon: .clock, text: "Link works for 48 hours")
-        case .redacted, .marked:
-            Button(action: edit) {
-                LoopShareChip(icon: way == .redacted ? .eyeOff : .highlighter, text: editLabel, lit: configuration == nil)
+        HStack(spacing: 8) {
+            expiryPicker
+            if way != .whole {
+                Button(action: edit) {
+                    LoopShareChip(icon: way == .redacted ? .eyeOff : .highlighter, text: editLabel, lit: configuration == nil)
+                }
+                .buttonStyle(.plain)
+                .disabled(target == nil)
+                .help(way == .redacted ? "Opens the file to cover what they shouldn\u{2019}t see" : "Opens the file to draw on its pages")
             }
-            .buttonStyle(.plain)
-            .disabled(target == nil)
-            .help(way == .redacted ? "Opens the file to cover what they shouldn\u{2019}t see" : "Opens the file to draw on its pages")
         }
+    }
+
+    private var expiryPicker: some View {
+        Menu {
+            ForEach(Expiry.allCases) { option in
+                Button {
+                    expiry = option
+                } label: {
+                    if option == expiry {
+                        Label("Works for \(option.label)", systemImage: "checkmark")
+                    } else {
+                        Text("Works for \(option.label)")
+                    }
+                }
+            }
+        } label: {
+            LoopShareChip(icon: .clock, text: "Link works for \(expiry.label)")
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Choose how long this share link stays active")
     }
 
     private var editLabel: String {
@@ -338,14 +389,16 @@ struct LoopShareFlow: View {
         guard let configuration, let target, let serverURL = store.serverURL else { return }
         phase = .working
         let addresses = recipients
+        let chosenExpiry = expiry
         ShareClient.createShare(serverURL: serverURL, projectId: target.projectId, objectId: target.objectId,
-                                versionId: target.versionId, configuration: configuration) { result in
+                                versionId: target.versionId, expiresAt: chosenExpiry.expiresAtISO(),
+                                configuration: configuration) { result in
             DispatchQueue.main.async {
                 switch result {
                 case .success(let share):
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(share.url.absoluteString, forType: .string)
-                    if !addresses.isEmpty { LoopShareAddress.compose(to: addresses, file: source.name, link: share.url) }
+                    if !addresses.isEmpty { LoopShareAddress.compose(to: addresses, file: source.name, link: share.url, expiryLabel: chosenExpiry.label) }
                     store.reload()
                     phase = .done(addresses.isEmpty ? "Link copied" : "Opened in Mail \u{00B7} link copied")
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { close() }
@@ -366,8 +419,8 @@ struct LoopShareFlow: View {
 
 extension LoopShareAddress {
     /// Opens a new Mail message to them with the link in it; the person sends it themselves.
-    static func compose(to recipients: [String], file: String, link: URL) {
-        let body = "\(file), shared from Lasso:\n\(link.absoluteString)\n\nThe link works for 48 hours."
+    static func compose(to recipients: [String], file: String, link: URL, expiryLabel: String = "48 hours") {
+        let body = "\(file), shared from Lasso:\n\(link.absoluteString)\n\nThe link works for \(expiryLabel)."
         if let service = NSSharingService(named: .composeEmail) {
             service.recipients = recipients
             service.subject = file

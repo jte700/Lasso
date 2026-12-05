@@ -22,6 +22,7 @@ struct LoopNewReviewOverlay: View {
     @State private var chosen: [String] = []
     @State private var search = ""
     @State private var creating = false
+    @State private var showingFolderPicker = false
 
     var body: some View {
         ZStack {
@@ -82,12 +83,13 @@ struct LoopNewReviewOverlay: View {
 
     private var files: [LoopSource] {
         guard let folder else { return [] }
-        let all = store.overview.sources.filter { $0.directoryId == folder }
+        let all = store.rawSources(in: folder)
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
         let matched = query.isEmpty ? all : all.filter { $0.path.lowercased().contains(query) }
+        let chosenSet = Set(chosen)
         // Chosen files first, then the most recently changed.
         return matched.sorted { left, right in
-            let (l, r) = (chosen.contains(left.path), chosen.contains(right.path))
+            let (l, r) = (chosenSet.contains(left.path), chosenSet.contains(right.path))
             if l != r { return l }
             return (left.modifiedAt ?? .distantPast) > (right.modifiedAt ?? .distantPast)
         }
@@ -150,15 +152,7 @@ struct LoopNewReviewOverlay: View {
     private var folderPicker: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Folder").font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink3)
-            Menu {
-                ForEach(folders) { directory in
-                    Button(directory.name) {
-                        guard folder != directory.id else { return }
-                        folder = directory.id
-                        chosen = []
-                    }
-                }
-            } label: {
+            Button { showingFolderPicker.toggle() } label: {
                 HStack {
                     Circle().fill(store.directory(folder ?? "")?.color ?? LoopLook.ink3).frame(width: 7, height: 7)
                     Text(store.directoryName(folder ?? "")).font(LoopLook.font(14.5)).foregroundStyle(LoopLook.ink)
@@ -167,14 +161,24 @@ struct LoopNewReviewOverlay: View {
                 }
                 .padding(.horizontal, 14).frame(height: 40)
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(LoopLook.raise))
+                .contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
+            .popover(isPresented: $showingFolderPicker, arrowEdge: .bottom) {
+                LoopDirectoryPickerPopover(title: "Folders", directories: folders, selectedID: folder) { picked in
+                    if let picked, folder != picked {
+                        folder = picked
+                        chosen = []
+                    }
+                    showingFolderPicker = false
+                }
+            }
         }
     }
 
     private var filePicker: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let listed = files
+        return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("Files").font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink3)
                 Spacer()
@@ -184,11 +188,16 @@ struct LoopNewReviewOverlay: View {
                 }
             }
             ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(files.prefix(200)) { source in
+                LazyVStack(spacing: 0) {
+                    ForEach(listed.prefix(200)) { source in
                         fileRow(source)
                     }
-                    if files.isEmpty {
+                    if listed.count > 200 {
+                        Text("Showing 200 of \(listed.count.formatted()) files \u{00B7} search to narrow")
+                            .font(LoopLook.font(12)).foregroundStyle(LoopLook.ink3)
+                            .padding(.vertical, 8)
+                    }
+                    if listed.isEmpty {
                         Text(search.isEmpty ? "This folder has no files Lasso has read yet." : "No file is called that.")
                             .font(LoopLook.font(13)).foregroundStyle(LoopLook.ink3)
                             .frame(maxWidth: .infinity, minHeight: 60)

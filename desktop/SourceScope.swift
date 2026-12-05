@@ -33,20 +33,44 @@ struct SourceScope: Equatable {
     var chosenIndex: Int { entries.firstIndex { $0.projectId == chosenProjectId } ?? 0 }
 
     /// The rows the held ⌥Tab list shows, as indexes into `entries`: All, then
-    /// every folder in the menu's order or, past ten, the five used most, most
-    /// used first, ties in the menu's order.
+    /// every folder (in the menu's order up to ten, or most used first past ten
+    /// so every directory remains scrollable and filterable).
     var listIndexes: [Int] {
-        let folders = Array(entries.indices.dropFirst())
-        guard folders.count > Self.fullListLimit else { return Array(entries.indices) }
-        let used = folders.enumerated().sorted { first, second in
-            let a = uses[entries[first.element].projectId ?? ""] ?? 0
-            let b = uses[entries[second.element].projectId ?? ""] ?? 0
-            return a != b ? a > b : first.offset < second.offset
-        }
-        return [0] + used.prefix(Self.mostUsedCount).map(\.element)
+        filteredIndexes(query: "")
     }
 
-    /// The list leaves folders out, which ⌥Tab pressed again still rolls through.
+    /// Indexes matching `query` for the scrollable, type-to-filter ⌥Tab list.
+    /// Empty query returns All followed by all folders (most used first past ten).
+    func filteredIndexes(query: String) -> [Int] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let folders = Array(entries.indices.dropFirst())
+        if trimmed.isEmpty {
+            guard folders.count > Self.fullListLimit else { return Array(entries.indices) }
+            let ordered = folders.enumerated().sorted { first, second in
+                let a = uses[entries[first.element].projectId ?? ""] ?? 0
+                let b = uses[entries[second.element].projectId ?? ""] ?? 0
+                return a != b ? a > b : first.offset < second.offset
+            }
+            return [0] + ordered.map(\.element)
+        }
+        let lower = trimmed.lowercased()
+        let matches = folders.enumerated().filter { entries[$0.element].title.lowercased().contains(lower) }
+        let sorted = matches.sorted { first, second in
+            let aTitle = entries[first.element].title.lowercased()
+            let bTitle = entries[second.element].title.lowercased()
+            let aPrefix = aTitle.hasPrefix(lower)
+            let bPrefix = bTitle.hasPrefix(lower)
+            if aPrefix != bPrefix { return aPrefix }
+            let aUses = uses[entries[first.element].projectId ?? ""] ?? 0
+            let bUses = uses[entries[second.element].projectId ?? ""] ?? 0
+            if aUses != bUses { return aUses > bUses }
+            return first.offset < second.offset
+        }
+        let includeAll = SourceScopeEntry.all.title.lowercased().contains(lower)
+        return (includeAll ? [0] : []) + sorted.map(\.element)
+    }
+
+    /// True when the list holds enough folders to benefit from type-to-filter.
     var listIsTrimmed: Bool { entries.count - 1 > Self.fullListLimit }
 
     /// The folders switched on now, and how often each was used. A chosen one
