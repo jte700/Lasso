@@ -19,6 +19,7 @@ import { readableKind, readableText, LONGEST_DOCUMENT, LONGEST_READABLE } from '
 import { aiLabels } from '../cli/ai-facts.js';
 import { isOfficeFile, officeProperties, readZipParts } from '../cli/embedded-facts.js';
 import { FRESH, carryForward } from './text-runs.js';
+import { activityOf } from './document-activity.js';
 
 /** The most files one check reports; a folder holding more says it was cut short. */
 export const MOST_CHECKED_FILES = 200;
@@ -110,7 +111,7 @@ function emptyReport(absolute, status, extra = {}) {
     projectId: null, library: false, characters: null, shares: [], authored: [], aiShare: 0, noRecordShare: 0, pastedBlocks: 0, traceCount: 0,
     partial: false, record: { state: 'none', by: null, key: null, you: null, valid: null, writtenAt: null, unchanged: null },
     spans: [], marks: [], total: 0, unverified: [], unverifiedTotal: 0, pastedAtOnce: [], traces: [],
-    properties: null, labels: null, ...extra,
+    properties: null, labels: null, activity: [], activityEarlier: 0, ...extra,
   };
 }
 
@@ -118,12 +119,15 @@ function emptyReport(absolute, status, extra = {}) {
 function reportFor(authorship, absolute) {
   const labels = aiLabels(absolute);
   const properties = propertiesOf(absolute);
-  if (!readableKind(absolute)) return emptyReport(absolute, 'checked', { labels, properties, record: recordOf(null, labels, authorship) });
+  if (!readableKind(absolute)) {
+    const record = recordOf(null, labels, authorship);
+    return emptyReport(absolute, 'checked', { labels, properties, record, ...activityOf(authorship, { answer: null, record, properties }) });
+  }
   const answer = authorship.forPath(absolute);
   const text = answer ? textOf(authorship, answer, absolute) : readFromDisk(absolute);
   const base = emptyReport(absolute, 'checked', { supported: text != null, labels, properties });
   const record = recordOf(answer, labels, authorship);
-  if (text == null) return { ...base, record };
+  if (text == null) return { ...base, record, ...activityOf(authorship, { answer, record, properties }) };
   const recorded = Boolean(answer?.projectId || answer?.carried?.valid);
   const author = answer?.carried?.valid ? answer.carried.by : authorship.identity.settings().name;
   const firstRead = answer?.projectId ? firstReadOf(authorship, answer, text) : null;
@@ -132,6 +136,7 @@ function reportFor(authorship, absolute) {
   const of = (count) => (characters ? count / characters : 0);
   const nested = (parts) => parts.reduce((sum, part) => sum + (part.traces?.length ?? 0), 0);
   const fields = answer ?? {};
+  const told = firstReadFact(firstRead, total(['noRecord']));
   return {
     ...base,
     ...pick(fields, ['spans', 'marks', 'total', 'unverified', 'unverifiedTotal', 'pastedAtOnce', 'traces']),
@@ -139,7 +144,7 @@ function reportFor(authorship, absolute) {
     projectId: fields.projectId ?? null,
     library: Boolean(fields.projectId),
     record,
-    firstRead: firstReadFact(firstRead, total(['noRecord'])),
+    firstRead: told,
     characters,
     shares,
     authored,
@@ -149,6 +154,7 @@ function reportFor(authorship, absolute) {
     traceCount: (fields.traces?.length ?? 0) + nested(fields.unverified ?? []) + nested(fields.pastedAtOnce ?? []),
     // More parts than one answer lists: the shares count only those listed.
     partial: (fields.total ?? 0) > (fields.spans?.length ?? 0) || (fields.unverifiedTotal ?? 0) > (fields.unverified?.length ?? 0),
+    ...activityOf(authorship, { answer, record, properties, firstRead: told }),
   };
 }
 
@@ -243,7 +249,8 @@ function propertiesOf(absolute) {
   const parts = readZipParts(absolute, ['docProps/core.xml', 'docProps/app.xml']);
   if (!parts) return null;
   const read = officeProperties(parts.get('docProps/core.xml'), parts.get('docProps/app.xml'));
-  return { createdBy: read?.createdBy ?? null, lastSavedBy: read?.lastSavedBy ?? null, saved: read?.saved ?? null, app: read?.app ?? null };
+  return { createdBy: read?.createdBy ?? null, created: read?.created ?? null, lastSavedBy: read?.lastSavedBy ?? null,
+    saved: read?.saved ?? null, app: read?.app ?? null };
 }
 
 /**
