@@ -113,3 +113,14 @@ test('the Copilot CLI is found where its installer puts it', () => {
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+test('Copilot reaches Lasso\'s lookups when the server asks every other caller for its token, as the Mac app runs it', async (t) => {
+  const apiToken = 'writer-test-token-0123456789abcdef';
+  const { base, runs } = await library(t, { apiToken });
+  const events = await writtenBy(base, 'copilot', { prompt: 'Write a message detailing the equipment' }, { apiToken });
+  assert.equal(events.at(-1).type, 'done', JSON.stringify(events.at(-1)));
+  assert.equal(events.at(-1).cited, 1);
+  assert.deepEqual(runs().find((entry) => entry.tools).tools, ['lasso_search', 'lasso_open']);
+  const locked = await fetch(`${base}/api/workspace`);
+  assert.equal(locked.status, 401, 'the rest of the API still needs the token');
+});

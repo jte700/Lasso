@@ -60,6 +60,17 @@ test('Claude Code is started as a writer: Lasso\'s instructions and tools only, 
   assert.deepEqual(runs().find((entry) => entry.tools).tools, ['lasso_search', 'lasso_open']);
 });
 
+test('Claude reaches Lasso\'s lookups when the server asks every other caller for its token, as the Mac app runs it', async (t) => {
+  const apiToken = 'writer-test-token-0123456789abcdef';
+  const { base, runs } = await library(t, { apiToken });
+  const events = await writtenBy(base, 'claude', { prompt: 'Write a message detailing the equipment' }, { apiToken });
+  assert.equal(events.at(-1).type, 'done', JSON.stringify(events.at(-1)));
+  assert.equal(events.at(-1).cited, 1);
+  assert.deepEqual(runs().find((entry) => entry.tools).tools, ['lasso_search', 'lasso_open']);
+  const locked = await fetch(`${base}/api/workspace`);
+  assert.equal(locked.status, 401, 'the rest of the API still needs the token');
+});
+
 test('the tools lent to a run close when it ends', async (t) => {
   const { base, runs } = await library(t);
   await written(base, { prompt: 'Write a message detailing the equipment' });
