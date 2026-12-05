@@ -7714,6 +7714,58 @@ do {
           == .failure(DocumentCheckError(message: "Lasso\u{2019}s server could not be reached.")), "an unreachable server is said so")
 }
 
+print("a checked document's activity reads newest first, each event with when, what, who and how Lasso knows")
+do {
+    let json = """
+    {"path":"/Users/adel/Documents/notes.md","supported":true,"characters":120,"activityEarlier":3,"activity":[
+      {"id":"save:3","kind":"save","at":"2026-12-04T15:20:00.000Z","change":"MODIFIED","source":"WATCHER",
+       "actor":{"name":"Adel","type":"HUMAN_SELF"},"initiator":null,"request":null,"renamedFrom":null,"lines":{"added":2,"removed":1}},
+      {"id":"ai:m1","kind":"ai","at":"2026-12-04T15:10:00.000Z","mark":{"id":"m1","kind":"edit","agent":{"id":"agent:claude","name":"Claude"},
+       "tool":"Claude Code","model":"claude-opus-5-5","prompt":"Add the pressure","at":"2026-12-04T15:10:00.000Z","written":40,"kept":40,
+       "editedInside":0,"askedBy":{"name":"Adel","you":true},"editors":[]}},
+      {"id":"ai:m0","kind":"ai","at":"2026-12-03T09:00:00.000Z","mark":{"id":"m0","kind":"paste","agent":{"id":"agent:chatgpt","name":"ChatGPT"},
+       "tool":"chatgpt.com","hostApp":"TextEdit","at":"2026-12-03T09:00:00.000Z","written":80,"kept":0,"editedInside":0,"editors":[]}},
+      {"id":"save:2","kind":"save","at":"2026-12-02T09:00:00.000Z","change":"MODIFIED","source":"WATCHER","actor":{"name":"Adel","type":"HUMAN_SELF"},
+       "unverified":{"characters":38,"parts":1,"savedBy":"Bob","after":null,"afterYou":true}},
+      {"id":"save:1","kind":"firstRead","at":"2026-12-01T09:00:00.000Z","change":"ADDED","source":"IMPORT","actor":{"name":"Adel","type":"HUMAN_SELF"},
+       "stillUnrecorded":17},
+      {"id":"later","kind":"wordSave","at":null,"by":null}]}
+    """
+    let root = try! JSONSerialization.jsonObject(with: Data(json.utf8)) as! [String: Any]
+    let report = DocumentCheckReport(json: root)!
+    let events = report.activity
+    check(events.map(\.kind) == [.save, .ai, .ai, .save, .firstRead, .wordSave], "every kind of event the server lists is read, in its order")
+    check(events[0].title == "Saved \u{00B7} 2 lines added, 1 removed" && events[0].actor.name == "Adel" && events[0].actor.kind == .person
+          && !events[0].hasDetails, "a plain save says what it changed, and who saved it, with nothing more to open")
+    let claude = events[1]
+    check(claude.title == "Edited the file \u{00B7} 40 characters" && claude.actor.isAI && claude.note == "Add the pressure"
+          && claude.detailsTitle == "See execution details", "an AI's edit names the AI, what it wrote and what it was asked")
+    check(claude.details.map(\.label) == ["Asked by:", "Tool:", "Model:", "Recorded by:"]
+          && claude.details.first?.value == "You" && claude.details[1].value == "Claude Code"
+          && claude.outcome == DocumentCheckOutcome(state: .intact, text: "Still in the document as Claude wrote it"),
+          "an AI's execution details say who asked, through what, which model, how it was recorded and that its words are intact")
+    check(events[2].title == "Pasted into TextEdit \u{00B7} 80 characters"
+          && events[2].outcome == DocumentCheckOutcome(state: .gone, text: "None of it is still in the document"),
+          "a paste whose words were taken out since is listed with none of it kept")
+    check(events[3].title == "Saved \u{00B7} 38 characters with no record" && events[3].actor.name == "Bob"
+          && events[3].details.contains(DocumentCheckDetail(label: "Version before:", value: "Held by your Lasso"))
+          && events[3].outcome?.state == .unknown, "a save from elsewhere is told by the name Word gives, with its words unverified")
+    check(events[4].title == "Lasso first read this file" && events[4].actor.kind == .lasso
+          && events[4].outcome?.text == "17 characters from then are still in it, with no record of who wrote them",
+          "the first reading is Lasso's, and says how much of what was there still has no record")
+    check(events[5].when == "Time not recorded" && events[5].actor.kind == .unknown && events[5].title == "Last saved",
+          "an event nothing dates or names says so")
+    check(report.activityNote == "3 earlier saves not listed.", "saves too early to list are counted")
+    let partly = AIMarkInfo(id: "m", kind: "writer", agentId: "agent:chatgpt", agentName: "ChatGPT", model: nil, tool: nil, prompt: nil,
+                            hostApp: "Pages", command: nil, askedBy: nil, at: nil, written: 100, kept: 60, editedInside: 20)
+    check(DocumentCheckEvent.outcome(partly) == DocumentCheckOutcome(state: .partial, text: "60% still as ChatGPT wrote it, the rest edited since")
+          && DocumentCheckEvent.action(partly) == "Answered a prompt in Pages", "a write people have edited inside says how much is still the AI's")
+    check(DocumentCheckActor(name: "Moses", kind: .person).avatarTint.fill == DocumentCheckActor(name: "moses", kind: .person).avatarTint.fill
+          && DocumentCheckActor(name: "Moses", kind: .person).initial == "M", "a person's avatar is their initial on a colour their name always takes")
+    check(DocumentCheckReport(json: ["path": "/a.txt"])?.activityNote == "Nothing recorded what happened to this file, and it says nothing of itself.",
+          "a file with no activity says so")
+}
+
 print("copies from every frontier AI's app and site are told apart from everything else")
 do {
     check(AISource.app("com.openai.chat")?.agentName == "ChatGPT" && AISource.app("com.anthropic.claudefordesktop")?.agentId == "agent:claude",

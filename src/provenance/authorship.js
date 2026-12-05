@@ -373,11 +373,19 @@ export class AuthorshipService {
 
   /** Each mark the spans name: who, what, when, who recorded it, who has edited it, and how much is still as written. */
   describe(spans, text) {
+    return this.markViews([...keptByMark(spans, text)]);
+  }
+
+  /**
+   * Marks by id as `describe` gives them, each with how much of what it
+   * wrote a text still holds: entries are [markId, { kept, editedInside }].
+   */
+  markViews(entries) {
     const read = this.db.prepare(`SELECT m.*, a.display_name AS agent_name, i.display_name AS initiator_name, i.actor_type AS initiator_type
       FROM ai_marks m JOIN actors a ON a.id = m.agent_actor_id LEFT JOIN actors i ON i.id = m.initiated_by_actor_id WHERE m.id = ?`);
     const own = this.identity.ownKey()?.fingerprint ?? null;
     const name = this.identity.settings().name;
-    return [...keptByMark(spans, text)].map(([markId, entry]) => {
+    return entries.map(([markId, entry]) => {
       const mark = read.get(markId);
       if (!mark) return null;
       const recordedBy = mark.recorded_by_key

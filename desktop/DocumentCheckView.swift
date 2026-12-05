@@ -7,7 +7,8 @@
 import Cocoa
 import SwiftUI
 
-/// The colours a report is drawn in: The Loop's dark page in the window, white paper in a PDF.
+/// The colours a report is drawn in: The Loop's dark page in the window, white paper in a PDF. The
+/// activity's colours on paper are the activity panel's the design was taken from.
 struct DocumentCheckPalette {
     let ink: Color
     let secondary: Color
@@ -15,12 +16,22 @@ struct DocumentCheckPalette {
     let panel: Color
     let line: Color
     let scheme: ColorScheme
+    /// The activity's dots, the line through them, the grey boxes and the line bending into the details.
+    var dot: Color = LoopLook.rgb(0xF6F4EC, 0.36)
+    var rail: Color = LoopLook.rgb(0xF6F4EC, 0.1)
+    var wash: Color = LoopLook.rgb(0xF6F4EC, 0.055)
+    var elbow: Color = LoopLook.rgb(0xF6F4EC, 0.2)
+    /// A result that holds, and one to look at.
+    var done: Color = LoopLook.rgb(0x2FBF71)
+    var caution: Color = LoopTheme.warning
 
     static let window = DocumentCheckPalette(ink: LoopLook.ink, secondary: LoopLook.ink2, faint: LoopLook.ink3,
                                              panel: LoopTheme.card, line: LoopLook.line, scheme: .dark)
     static let paper = DocumentCheckPalette(ink: LoopLook.rgb(0x141412), secondary: LoopLook.rgb(0x141412, 0.68),
                                             faint: LoopLook.rgb(0x141412, 0.45), panel: LoopLook.rgb(0x141412, 0.045),
-                                            line: LoopLook.rgb(0x141412, 0.12), scheme: .light)
+                                            line: LoopLook.rgb(0x141412, 0.12), scheme: .light,
+                                            dot: LoopLook.rgb(0xADADAD), rail: LoopLook.rgb(0xEBEBEB), wash: LoopLook.rgb(0xF5F5F5),
+                                            elbow: LoopLook.rgb(0xD0D0D0), done: LoopLook.rgb(0x009A43), caution: LoopLook.rgb(0xC2620F))
 }
 
 struct DocumentCheckReportView: View {
@@ -31,25 +42,51 @@ struct DocumentCheckReportView: View {
     /// The PDF lays each passage out on its own, so a page breaks between them.
     var showsPassages = true
     var now = Date()
+    @State var tab = DocumentCheckTab.general
+    /// Events whose details start open.
+    var openEvents: Set<String> = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             heading
-            if !report.shares.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    DocumentCheckBar(shares: report.shares, track: palette.line)
-                    legend
-                }
-            }
-            facts
-            Rectangle().fill(palette.line).frame(height: 1)
-            if showsPassages {
-                passages
+            // Above the tabs, so how much each AI, the author and text with no
+            // record hold shows beside the file's activity as well.
+            shares
+            if printed {
+                general
             } else {
-                Text(report.passagesTitle).font(LoopLook.font(12, .semibold)).foregroundStyle(palette.faint)
+                DocumentCheckTabs(selection: $tab, palette: palette)
+                switch tab {
+                case .general: general
+                case .activity:
+                    DocumentCheckTimeline(events: report.activity, palette: palette, note: report.activityNote, open: openEvents)
+                        .frame(maxWidth: DocumentCheckTimeline.width, alignment: .leading)
+                        .padding(.top, 10)
+                }
             }
         }
         .environment(\.colorScheme, palette.scheme)
+    }
+
+    /// The bar of who holds how much of the file, and its legend.
+    @ViewBuilder private var shares: some View {
+        if !report.shares.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                DocumentCheckBar(shares: report.shares, track: palette.line)
+                legend
+            }
+        }
+    }
+
+    /// The General tab: what the file says of itself, and the marked passages.
+    @ViewBuilder private var general: some View {
+        facts
+        Rectangle().fill(palette.line).frame(height: 1)
+        if showsPassages {
+            passages
+        } else {
+            Text(report.passagesTitle).font(LoopLook.font(12, .semibold)).foregroundStyle(palette.faint)
+        }
     }
 
     private var heading: some View {
