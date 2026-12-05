@@ -74,7 +74,8 @@ struct LoopReviewLinesBody: View {
     let send: (LoopReviewPlace, String, String?) -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
+        let threadsByLine = Dictionary(grouping: file.threads.filter { $0.position?.line != nil }, by: { $0.position!.line! })
+        LazyVStack(spacing: 0) {
             ForEach(Array(lines.hunks.enumerated()), id: \.offset) { _, hunk in
                 header(hunk)
                 ForEach(Array(hunk.lines.enumerated()), id: \.offset) { _, line in
@@ -84,9 +85,12 @@ struct LoopReviewLinesBody: View {
                                        composing: place != nil && composing == place,
                                        comment: place.map { place in { withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) { composing = place } } })
                     if let after = line.after {
-                        LoopReviewPinned(model: model, store: store, file: file,
-                                          threads: file.threads.filter { $0.position?.line == after }, place: place,
-                                          composing: $composing, send: send)
+                        let here = threadsByLine[after] ?? []
+                        if !here.isEmpty || (place != nil && composing == place) {
+                            LoopReviewPinned(model: model, store: store, file: file,
+                                              threads: here, place: place,
+                                              composing: $composing, send: send)
+                        }
                     }
                 }
             }
@@ -187,42 +191,53 @@ struct LoopReviewSheetBody: View {
     private static let gutter: CGFloat = 52
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(grid.sheets.enumerated()), id: \.offset) { _, sheet in
-                if !grid.csv {
-                    HStack(spacing: 8) {
-                        Image(systemName: "tablecells").font(.system(size: 11.5)).foregroundStyle(LoopLook.ink3)
-                        Text(sheet.name).font(LoopLook.font(12.5, .medium)).foregroundStyle(LoopLook.ink2)
-                    }
-                    .padding(.horizontal, 28).frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
-                    .background(LoopLook.raise.opacity(0.55))
-                }
-                ForEach(Array(sheet.hunks.enumerated()), id: \.offset) { index, hunk in
-                    if index > 0 { gap }
-                    let widths = columnWidths(hunk)
-                    letters(hunk, widths)
-                    if let heading = hunk.heading {
-                        LoopReviewSheetRow(file: file, sheet: sheet.name, csv: grid.csv, number: heading.number, kind: "heading",
-                                            cells: heading.cells.map { LoopReviewFileView.Cell(value: $0) }, columns: hunk.columns,
-                                            widths: widths, model: model, composing: $composing)
-                        gap
-                    }
-                    ForEach(Array(hunk.rows.enumerated()), id: \.offset) { _, row in
-                        LoopReviewSheetRow(file: file, sheet: sheet.name, csv: grid.csv, number: row.number, kind: row.kind,
-                                            cells: row.cells, columns: hunk.columns, widths: widths, model: model, composing: $composing)
-                        let here = file.threads.filter { $0.position?.row == row.number && (grid.csv || $0.position?.sheet == sheet.name) }
-                        let open = composing.flatMap { place in
-                            (place.anchor["row"] as? Int) == row.number && (grid.csv || (place.anchor["sheet"] as? String) == sheet.name) ? place : nil
+        let threadsByRow = Dictionary(grouping: file.threads.filter { $0.position?.row != nil }, by: { thread -> String in
+            let row = thread.position!.row!
+            return grid.csv ? "\(row)" : "\(thread.position?.sheet ?? "")\u{0}\(row)"
+        })
+        ScrollView(.horizontal, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(grid.sheets.enumerated()), id: \.offset) { _, sheet in
+                    if !grid.csv {
+                        HStack(spacing: 8) {
+                            Image(systemName: "tablecells").font(.system(size: 11.5)).foregroundStyle(LoopLook.ink3)
+                            Text(sheet.name).font(LoopLook.font(12.5, .medium)).foregroundStyle(LoopLook.ink2)
                         }
-                        LoopReviewPinned(model: model, store: store, file: file, threads: here, place: open ?? askedPlace(sheet.name, row.number),
-                                          composing: $composing, send: send)
+                        .padding(.horizontal, 28).frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                        .background(LoopLook.raise.opacity(0.55))
+                    }
+                    ForEach(Array(sheet.hunks.enumerated()), id: \.offset) { index, hunk in
+                        if index > 0 { gap }
+                        let widths = columnWidths(hunk)
+                        letters(hunk, widths)
+                        if let heading = hunk.heading {
+                            LoopReviewSheetRow(file: file, sheet: sheet.name, csv: grid.csv, number: heading.number, kind: "heading",
+                                                cells: heading.cells.map { LoopReviewFileView.Cell(value: $0) }, columns: hunk.columns,
+                                                widths: widths, model: model, composing: $composing)
+                            gap
+                        }
+                        ForEach(Array(hunk.rows.enumerated()), id: \.offset) { _, row in
+                            LoopReviewSheetRow(file: file, sheet: sheet.name, csv: grid.csv, number: row.number, kind: row.kind,
+                                                cells: row.cells, columns: hunk.columns, widths: widths, model: model, composing: $composing)
+                            let rowKey = grid.csv ? "\(row.number)" : "\(sheet.name)\u{0}\(row.number)"
+                            let here = threadsByRow[rowKey] ?? []
+                            let open = composing.flatMap { place in
+                                (place.anchor["row"] as? Int) == row.number && (grid.csv || (place.anchor["sheet"] as? String) == sheet.name) ? place : nil
+                            }
+                            let targetPlace = open ?? askedPlace(sheet.name, row.number)
+                            if !here.isEmpty || targetPlace != nil {
+                                LoopReviewPinned(model: model, store: store, file: file, threads: here, place: targetPlace,
+                                                  composing: $composing, send: send)
+                            }
+                        }
                     }
                 }
+                if grid.truncated {
+                    Text("Only the first of these changes are shown.").font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink3)
+                        .padding(.horizontal, 32).frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                }
             }
-            if grid.truncated {
-                Text("Only the first of these changes are shown.").font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink3)
-                    .padding(.horizontal, 32).frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-            }
+            .frame(minWidth: max(320, width), alignment: .leading)
         }
         .background(GeometryReader { proxy in Color.clear.preference(key: LoopReviewWidthKey.self, value: proxy.size.width) })
         .onPreferenceChange(LoopReviewWidthKey.self) { width = $0 }
@@ -402,16 +417,20 @@ struct LoopReviewValuesBody: View {
     let send: (LoopReviewPlace, String, String?) -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
+        let threadsByValue = Dictionary(grouping: file.threads, by: { "\($0.position?.place ?? "")\u{0}\($0.position?.label ?? "")" })
+        LazyVStack(spacing: 0) {
             ForEach(Array(values.enumerated()), id: \.offset) { _, value in
                 let place = LoopReviewPlace(path: file.path, anchor: anchor(value), label: [value.place, value.label].compactMap { $0 }.joined(separator: " \u{00B7} "),
                                              current: value.after)
                 LoopReviewValueRow(value: value, composing: composing == place) {
                     withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) { composing = place }
                 }
-                LoopReviewPinned(model: model, store: store, file: file,
-                                  threads: file.threads.filter { $0.position?.place == value.place && $0.position?.label == value.label },
-                                  place: place, composing: $composing, send: send)
+                let here = threadsByValue["\(value.place ?? "")\u{0}\(value.label ?? "")"] ?? []
+                if !here.isEmpty || composing == place {
+                    LoopReviewPinned(model: model, store: store, file: file,
+                                      threads: here,
+                                      place: place, composing: $composing, send: send)
+                }
             }
             if file.valueCount > values.count {
                 Text("And \((file.valueCount - values.count).formatted()) more.").font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink3)

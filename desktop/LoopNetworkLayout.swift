@@ -66,13 +66,30 @@ struct LoopNetworkLayout: Equatable {
         var chosen = Array(ranked.prefix(max(0, maxFiles)))
         let isStarter = chosen.isEmpty
         if isStarter {
+            let cap = max(0, maxFiles)
             let byDirectory = Dictionary(grouping: overview.sources.filter(local), by: \.directoryId)
-            chosen = byDirectory.keys.sorted().flatMap { key in
-                LoopOrder.lastEdited.sorted(byDirectory[key]!).prefix(starterFilesPerDirectory)
+            let sortedKeys = byDirectory.keys.sorted()
+            let buckets = sortedKeys.map { key in
+                Array(LoopOrder.lastEdited.sorted(byDirectory[key] ?? []).prefix(starterFilesPerDirectory))
             }
+            var picked: [LoopSource] = []
+            var round = 0
+            while picked.count < cap {
+                var addedAny = false
+                for index in buckets.indices where picked.count < cap {
+                    if round < buckets[index].count {
+                        picked.append(buckets[index][round])
+                        addedAny = true
+                    }
+                }
+                if !addedAny { break }
+                round += 1
+            }
+            chosen = picked
         }
 
-        let directories = overview.directories.filter { directory in chosen.contains { $0.directoryId == directory.id } }
+        let chosenDirIDs = Set(chosen.map(\.directoryId))
+        let directories = overview.directories.filter { chosenDirIDs.contains($0.id) }
         let hubPositions = hubs(directories.map(\.id))
         var nodes = directories.enumerated().map { index, directory in
             LoopNetworkNode(id: "hub:" + directory.id, role: .hub, directoryId: directory.id, label: directory.name,
@@ -81,7 +98,8 @@ struct LoopNetworkLayout: Equatable {
         let hubIndex = Dictionary(uniqueKeysWithValues: directories.enumerated().map { ($1.id, $0) })
         let fileStart = nodes.count
         for source in chosen {
-            let hub = nodes[hubIndex[source.directoryId]!].position
+            guard let hubIdx = hubIndex[source.directoryId] else { continue }
+            let hub = nodes[hubIdx].position
             let angle = Double(stableHash(source.id) % 3600) / 3600 * 2 * .pi
             let ring = 0.12 + 0.08 * CGFloat(stableHash(source.id + "r") % 100) / 100
             nodes.append(LoopNetworkNode(
@@ -90,8 +108,9 @@ struct LoopNetworkLayout: Equatable {
                 radius: fileRadius + fileRadiusGrowth * CGFloat(source.activity)))
         }
         let index = Dictionary(uniqueKeysWithValues: nodes.enumerated().map { ($1.id, $0) })
-        var lines = (fileStart..<nodes.count).map { file in
-            LoopNetworkLine(from: hubIndex[nodes[file].directoryId]!, to: file, kind: "member", weight: 1, crossesDirectories: false)
+        var lines: [LoopNetworkLine] = (fileStart..<nodes.count).compactMap { file in
+            guard let hubIdx = hubIndex[nodes[file].directoryId] else { return nil }
+            return LoopNetworkLine(from: hubIdx, to: file, kind: "member", weight: 1, crossesDirectories: false)
         }
         for edge in relevant {
             guard let from = index[edge.from], let to = index[edge.to] else { continue }

@@ -75,23 +75,23 @@ export class PredictiveProvenanceService {
     const objectBytes = (objects) => objects.length * MAPPED_OBJECT_BYTES;
     this.ranking = new RecommendationRanking(timeline, { budget });
     const corpusBytes = (corpus) => corpus.reduce((bytes, item) => bytes + item.sentence.length * 2 + item.tokens.length * 64, 0);
-    this.completionCorpusCache = new BoundedCache({ maxEntries: 16, maxWeight: 16 * 1024 * 1024, weight: corpusBytes,
+    this.completionCorpusCache = new BoundedCache({ maxEntries: 256, maxWeight: 16 * 1024 * 1024, weight: corpusBytes,
       budget, bytes: corpusBytes });
     // The objects suggestions read on every key stay out of the budget and
     // its idle floor. A folder's are often larger than the whole budget
     // (tens of thousands of objects), and reading them again takes seconds,
     // longer than the Mac app waits for a card. Their counts still bound them.
-    this.studyVariableCache = new BoundedCache({ maxEntries: 16, maxWeight: 100_000, weight: (objects) => objects.length });
-    this.workspaceRetrievalCache = new BoundedCache({ maxEntries: 16, maxWeight: 100_000, weight: (objects) => objects.length });
-    this.objectCache = new BoundedCache({ maxEntries: 16, maxWeight: 120_000, weight: (objects) => objects.length });
-    this.typedObjectCache = new BoundedCache({ maxEntries: 96, maxWeight: 120_000, weight: (objects) => objects.length });
+    this.studyVariableCache = new BoundedCache({ maxEntries: 256, maxWeight: 250_000, weight: (objects) => objects.length });
+    this.workspaceRetrievalCache = new BoundedCache({ maxEntries: 256, maxWeight: 250_000, weight: (objects) => objects.length });
+    this.objectCache = new BoundedCache({ maxEntries: 256, maxWeight: 250_000, weight: (objects) => objects.length });
+    this.typedObjectCache = new BoundedCache({ maxEntries: 256, maxWeight: 250_000, weight: (objects) => objects.length });
     // A folder with too many objects for those lists is searched through its
     // search index (indexed-search.js): the index, by its real size, the few
     // objects read back for the suggestions just offered, and the index on
     // disk, which a launch reads instead of every version row.
-    this.searchIndexCache = new BoundedCache({ maxEntries: 32, budget, bytes: (index) => index.bytes });
+    this.searchIndexCache = new BoundedCache({ maxEntries: 512, budget, bytes: (index) => index.bytes });
     this.indexedObjectCache = new BoundedCache({ maxEntries: 12_000, budget, bytes: () => MAPPED_OBJECT_BYTES });
-    this.largeSnapshots = new BoundedCache({ maxEntries: 256 });
+    this.largeSnapshots = new BoundedCache({ maxEntries: 2_048 });
     this.searchIndexStore = new SearchIndexStore(path.join(timeline.config.dataDir, 'derived', 'search-index'));
     // Whether an object has values below it, kept with the retrieval objects
     // it was worked out from, so it goes when they are read again.

@@ -187,5 +187,5 @@ export const workspaceTerminalMethods = {
     return this.terminal.executor.preview(reference.projectId, reference);
   },
 
-  close() { this.closed = true; }
+  close() { this.closed = true; this.router?.clear(); }
 };

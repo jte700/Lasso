@@ -59,7 +59,10 @@ final class LoopWindowController: NSWindowController, NSWindowDelegate {
         // particular view, or already open, it goes straight there.
         if section == nil, window?.isVisible != true {
             store.tourStep = 0
-            store.stage = Self.openingStage(tourFinished: LoopTour.finished(), shownThisLaunch: Self.openedThisLaunch)
+            store.stage = Self.openingStage(
+                tourFinished: LoopTour.finished(),
+                shownThisLaunch: Self.openedThisLaunch,
+                skipOpeningCard: UserDefaults.standard.bool(forKey: Self.skipOpeningKey))
             Self.openedThisLaunch = true
         } else if section != nil {
             store.stage = .home
@@ -71,14 +74,17 @@ final class LoopWindowController: NSWindowController, NSWindowDelegate {
         window?.makeKeyAndOrderFront(nil)
     }
 
+    /// UserDefaults key for skipping the per-launch Begin opening card after the tour finishes.
+    static let skipOpeningKey = "LoopSkipOpeningCard"
+
     /// Whether the window has opened since Lasso started.
     private static var openedThisLaunch = false
 
     /// Where a window opened afresh starts: the tour until it has been seen,
-    /// then the Begin card on the first opening after Lasso starts, then the library.
-    static func openingStage(tourFinished: Bool, shownThisLaunch: Bool) -> LoopStore.Stage {
+    /// then the Begin card on the first opening after Lasso starts (unless skipped), then the library.
+    static func openingStage(tourFinished: Bool, shownThisLaunch: Bool, skipOpeningCard: Bool = false) -> LoopStore.Stage {
         guard tourFinished else { return .tour }
-        return shownThisLaunch ? .home : .welcome
+        return (shownThisLaunch || skipOpeningCard) ? .home : .welcome
     }
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { store.undoManager }

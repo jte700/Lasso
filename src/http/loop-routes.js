@@ -10,15 +10,67 @@ export async function loopRoutes({ request, response, url, pathname, loop }) {
     if (loop && pathname.startsWith('/api/loop')) {
       if (request.method === 'GET' && pathname === '/api/loop') {
         // The window asks every few seconds; an unchanged library is not sent again.
-        const { value, tag } = loop.current();
+        const { json, tag } = loop.current();
         if (request.headers['if-none-match'] === tag) {
           response.writeHead(304, { etag: tag, 'cache-control': 'no-cache' });
           return response.end();
         }
-        const body = JSON.stringify(value);
         response.writeHead(200, { 'content-type': 'application/json; charset=utf-8',
-          'content-length': Buffer.byteLength(body), 'cache-control': 'no-cache', etag: tag });
-        return response.end(body);
+          'content-length': json.byteLength, 'cache-control': 'no-cache', etag: tag });
+        return response.end(json);
+      }
+      if (request.method === 'GET' && pathname === '/api/loop/summary') {
+        const { json, tag } = loop.summary();
+        if (request.headers['if-none-match'] === tag) {
+          response.writeHead(304, { etag: tag, 'cache-control': 'no-cache' });
+          return response.end();
+        }
+        response.writeHead(200, { 'content-type': 'application/json; charset=utf-8',
+          'content-length': json.byteLength, 'cache-control': 'no-cache', etag: tag });
+        return response.end(json);
+      }
+      if (request.method === 'GET' && pathname === '/api/loop/sources') {
+        return sendJson(response, 200, loop.sourcesPage({
+          directory: url.searchParams.get('directory') || null,
+          query: url.searchParams.get('q') ?? '',
+          offset: url.searchParams.get('offset') ?? 0,
+          limit: url.searchParams.get('limit') ?? 100,
+        }));
+      }
+      if (request.method === 'GET' && pathname === '/api/loop/history') {
+        return sendJson(response, 200, loop.historyPage({
+          directory: url.searchParams.get('directory') || null,
+          offset: url.searchParams.get('offset') ?? 0,
+          limit: url.searchParams.get('limit') ?? 50,
+        }));
+      }
+      if (request.method === 'GET' && pathname === '/api/loop/links') {
+        return sendJson(response, 200, loop.linksPage({
+          tab: url.searchParams.get('tab') || 'outgoing',
+          offset: url.searchParams.get('offset') ?? 0,
+          limit: url.searchParams.get('limit') ?? 100,
+        }));
+      }
+      if (request.method === 'GET' && pathname === '/api/loop/network') {
+        return sendJson(response, 200, loop.networkView({
+          directory: url.searchParams.get('directory') || null,
+          maxFiles: url.searchParams.get('maxFiles') ?? 80,
+        }));
+      }
+      if (request.method === 'GET' && pathname === '/api/loop/review') {
+        return sendJson(response, 200, loop.reviewPage({
+          offset: url.searchParams.get('offset') ?? 0,
+          limit: url.searchParams.get('limit') ?? 100,
+          kind: url.searchParams.get('kind') || null,
+          query: url.searchParams.get('q') ?? '',
+          includeDismissed: url.searchParams.get('includeDismissed') === '1',
+        }));
+      }
+      if (request.method === 'POST' && pathname === '/api/loop/notifications/dismiss') {
+        return sendJson(response, 200, loop.dismissNotifications(await readJson(request, 256 * 1024)));
+      }
+      if (request.method === 'DELETE' && pathname === '/api/loop/notifications/dismiss') {
+        return sendJson(response, 200, loop.restoreNotifications(await readJson(request, 256 * 1024)));
       }
       if (request.method === 'POST' && pathname === '/api/loop/visits') {
         return sendJson(response, 200, { visit: loop.recordVisit(await readJson(request, 16 * 1024)) });

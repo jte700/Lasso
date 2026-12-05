@@ -291,7 +291,7 @@ final class PassageSlidesBody: NSView, PassagePickerBody {
         guard let url = source.url(for: number) else { showText(); return }
         var urlRequest = URLRequest(url: url)
         urlRequest.timeoutInterval = 60
-        request = URLSession.shared.dataTask(with: urlRequest) { [weak self] data, response, _ in
+        request = LocalAPIAuth.dataTask(with: urlRequest) { [weak self] data, response, _ in
             let ok = ((response as? HTTPURLResponse)?.statusCode ?? 0) == 200
             DispatchQueue.main.async {
                 guard let self, self.shown == number else { return }
@@ -328,7 +328,7 @@ final class PassageSlidesBody: NSView, PassagePickerBody {
         prefetches.removeAll { $0.state == .completed }
         for slide in [neighbour(-1), neighbour(1)].compactMap({ $0 }) {
             guard SlidePictureCache.picture(slide, of: source) == nil, let url = source.url(for: slide) else { continue }
-            let task = URLSession.shared.dataTask(with: url) { data, response, _ in
+            let task = LocalAPIAuth.dataTask(with: url) { data, response, _ in
                 guard ((response as? HTTPURLResponse)?.statusCode ?? 0) == 200,
                       let data, NSImage(data: data) != nil else { return }
                 SlidePictureCache.keep(data, slide, of: source)

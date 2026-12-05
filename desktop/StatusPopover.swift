@@ -115,25 +115,51 @@ private extension NSImage {
     }
 }
 
-/// Directory rows in their own scroll area, so a long list stays compact.
+/// Directory rows in their own virtualized scroll area, backed by NSTableView
+/// with an inline search field when a section grows past eight items.
 /// Edges fade only where more rows are hidden, which signals that it scrolls.
-final class StatusDirectoryList: NSView {
+final class StatusDirectoryList: NSView, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
     static let visibleRows = 4
+    static let searchThreshold = 8
     static let rowHeight: CGFloat = 32
+    static let searchHeight: CGFloat = 28
     /// A lane for the overlay scroller, so its knob never sits on the toggles.
     static let scrollerGutter: CGFloat = 6
     let scroll = NSScrollView()
-    private let documentView = StatusContentView()
+    private let table = NSTableView()
+    private let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("dir"))
+    private let searchField = NSSearchField()
     private let fade = CAGradientLayer()
+    private var allRows: [NSView] = []
+    private var filteredRows: [NSView] = []
+    private var lastWidth: CGFloat = 280
+    var onScroll: (() -> Void)?
+    var onHeightChange: (() -> Void)?
 
     override var isFlipped: Bool { true }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        // Rows are sized explicitly; autoresizing would stretch them again
-        // whenever the document view's width changes.
-        documentView.autoresizesSubviews = false
+        searchField.placeholderString = "Filter directories\u{2026}"
+        searchField.controlSize = .small
+        searchField.font = .systemFont(ofSize: 12)
+        searchField.focusRingType = .none
+        searchField.delegate = self
+        searchField.isHidden = true
+        addSubview(searchField)
+
+        column.resizingMask = .autoresizingMask
+        table.addTableColumn(column)
+        table.headerView = nil
+        table.backgroundColor = .clear
+        table.selectionHighlightStyle = .none
+        table.intercellSpacing = .zero
+        table.usesAutomaticRowHeights = false
+        table.style = .plain
+        table.dataSource = self
+        table.delegate = self
+
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -141,8 +167,7 @@ final class StatusDirectoryList: NSView {
         scroll.verticalScrollElasticity = .allowed
         scroll.verticalScroller?.controlSize = .small
         useOverlayScroller()
-        scroll.documentView = documentView
-        scroll.autoresizingMask = [.width, .height]
+        scroll.documentView = table
         scroll.contentView.postsBoundsChangedNotifications = true
         scroll.wantsLayer = true
         scroll.layer?.mask = fade
@@ -156,9 +181,6 @@ final class StatusDirectoryList: NSView {
             name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
     }
 
-    /// Menus keep thin overlay scrollers even when System Settings shows
-    /// scroll bars always; a tracked legacy bar looks foreign in this panel.
-    /// AppKit resets the style when that preference changes, so reapply it.
     private func useOverlayScroller() {
         scroll.scrollerStyle = .overlay
     }
@@ -171,55 +193,109 @@ final class StatusDirectoryList: NSView {
 
     deinit { NotificationCenter.default.removeObserver(self) }
 
-    var rows: [NSView] { documentView.subviews }
+    var rows: [NSView] { allRows }
 
-    /// Places rows in order and returns the height that shows four of them.
-    /// An open colour palette adds its own height so four folders stay visible.
+    private func applyFilter() {
+        let query = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if query.isEmpty {
+            filteredRows = allRows
+        } else {
+            filteredRows = allRows.filter { view in
+                if let toggle = view as? NativeMenuToggleRow {
+                    return toggle.actionItem.title.localizedCaseInsensitiveContains(query)
+                        || (toggle.actionItem.toolTip?.localizedCaseInsensitiveContains(query) ?? false)
+                }
+                return true
+            }
+        }
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        applyFilter()
+        table.reloadData()
+        _ = layoutFrame(width: lastWidth)
+        onHeightChange?()
+    }
+
+    /// Places rows in order and returns the height that shows up to four rows
+    /// (plus the filter bar when >8 items exist).
     func layout(_ rows: [NSView], width: CGFloat) -> CGFloat {
-        for view in documentView.subviews where !rows.contains(where: { $0 === view }) {
-            view.removeFromSuperview()
+        lastWidth = width
+        allRows = rows
+        let showSearch = rows.count > Self.searchThreshold
+        if !showSearch && !searchField.stringValue.isEmpty { searchField.stringValue = "" }
+        searchField.isHidden = !showSearch
+        applyFilter()
+        column.width = max(100, width - Self.scrollerGutter)
+        table.reloadData()
+        return layoutFrame(width: width)
+    }
+
+    private func layoutFrame(width: CGFloat) -> CGFloat {
+        let showSearch = !searchField.isHidden
+        let searchOffset: CGFloat = showSearch ? Self.searchHeight + 4 : 0
+        if showSearch {
+            searchField.frame = NSRect(x: 6, y: 2, width: max(80, width - 12), height: Self.searchHeight - 4)
         }
-        var y: CGFloat = 0
-        for row in rows {
-            row.frame = NSRect(x: 0, y: y, width: width - Self.scrollerGutter, height: row.frame.height)
-            if row.superview !== documentView { documentView.addSubview(row) }
-            y += row.frame.height
-        }
-        let extra = rows.reduce(0) { $0 + max(0, $1.frame.height - Self.rowHeight) }
-        let visible = min(y, CGFloat(Self.visibleRows) * Self.rowHeight + extra)
-        documentView.frame = NSRect(x: 0, y: 0, width: width, height: y)
-        frame.size = NSSize(width: width, height: visible)
-        scroll.frame = bounds
-        let maximum = max(0, y - visible)
-        let offset = min(scroll.contentView.bounds.origin.y, maximum)
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: offset))
-        scroll.reflectScrolledClipView(scroll.contentView)
+        let totalHeight = filteredRows.reduce(CGFloat(0)) { $0 + max(Self.rowHeight, $1.frame.height) }
+        // Only one open colour palette at a time adds extra height, keeping the panel bounded.
+        let maxExtra = filteredRows.reduce(CGFloat(0)) { max($0, max(0, $1.frame.height - Self.rowHeight)) }
+        let listHeight = min(totalHeight, CGFloat(Self.visibleRows) * Self.rowHeight + maxExtra)
+        let effectiveList = filteredRows.isEmpty && showSearch ? Self.rowHeight : listHeight
+        let total = searchOffset + effectiveList
+        frame.size = NSSize(width: width, height: total)
+        scroll.frame = NSRect(x: 0, y: searchOffset, width: width, height: effectiveList)
         updateFade()
-        return visible
+        return total
     }
 
     /// Keeps a row (for example one whose palette just opened) fully visible.
     func reveal(_ row: NSView) {
-        guard row.superview === documentView else { return }
-        documentView.scrollToVisible(row.frame)
+        guard let index = filteredRows.firstIndex(where: { $0 === row }) else { return }
+        table.noteHeightOfRows(withIndexesChanged: IndexSet(integer: index))
+        table.scrollRowToVisible(index)
         updateFade()
     }
 
     func flashScrollers() { scroll.flashScrollers() }
 
+    // MARK: NSTableViewDataSource & Delegate
+
+    func numberOfRows(in tableView: NSTableView) -> Int { filteredRows.count }
+
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        guard filteredRows.indices.contains(row) else { return Self.rowHeight }
+        return max(Self.rowHeight, filteredRows[row].frame.height)
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard filteredRows.indices.contains(row) else { return nil }
+        let view = filteredRows[row]
+        view.frame = NSRect(x: 0, y: 0, width: max(100, lastWidth - Self.scrollerGutter), height: view.frame.height)
+        return view
+    }
+
     @objc private func updateFade() {
-        // Scrolling moves rows under a still pointer without exit events.
-        for case let row as NativeMenuToggleRow in documentView.subviews { row.refreshHover() }
+        onScroll?()
+        // Only refresh hover on currently visible rows rather than all D directories.
+        let visible = table.rows(in: scroll.contentView.bounds)
+        if visible.location != NSNotFound, visible.length > 0 {
+            for index in visible.location..<(visible.location + visible.length) {
+                if let row = table.view(atColumn: 0, row: index, makeIfNecessary: false) as? NativeMenuToggleRow {
+                    row.refreshHover()
+                }
+            }
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         fade.frame = scroll.bounds
         let height = max(1, scroll.bounds.height)
         let offset = scroll.contentView.bounds.origin.y
+        let contentHeight = table.frame.height
         let hiddenAbove = offset > 0.5
-        let hiddenBelow = documentView.frame.height - offset - height > 0.5
+        let hiddenBelow = contentHeight - offset - height > 0.5
         let edge = Float(min(0.4, 16 / height))
         let opaque = NSColor.black.cgColor, clear = NSColor.clear.cgColor
-        // A gradient's unit space starts at the bottom unless its host layer is flipped.
         let topFirst = scroll.layer?.contentsAreFlipped() ?? false
         let first = topFirst ? hiddenAbove : hiddenBelow, last = topFirst ? hiddenBelow : hiddenAbove
         fade.colors = [first ? clear : opaque, opaque, opaque, last ? clear : opaque]
@@ -306,7 +382,8 @@ final class StatusPopoverController {
     private var directoryRows: [String: NativeMenuToggleRow] = [:]
     private var expandedGroups = Set<String>()
     private var width: CGFloat = 296
-    private let directoryList = StatusDirectoryList(frame: .zero)
+    /// One independent virtualized list per toggle section (Work Directories, Cloud Drives, Connected Apps).
+    private var directoryLists: [StatusDirectoryList] = []
     private let issueCard = DirectoryIssueCard()
     private weak var issueRow: NativeMenuToggleRow?
     /// Checks where the pointer is while a card is open. Hover events alone
@@ -316,6 +393,8 @@ final class StatusPopoverController {
     private static let issueWatchInterval: TimeInterval = 0.15
     /// Two checks away, long enough to move the pointer from a badge onto its card.
     private static let issueAwayLimit = 2
+    /// Called immediately before the popover becomes visible so lazy menus refresh on demand.
+    var onWillShow: (() -> Void)?
     /// Escape first ends a mode inside the panel; returns true when it did.
     var onEscape: (() -> Bool)?
     var onClose: (() -> Void)?
@@ -371,11 +450,19 @@ final class StatusPopoverController {
         }
         // Rows scroll under a still pointer without an exit event; the card
         // would stay behind, pointing at another folder.
-        for clip in [scroll.contentView, directoryList.scroll.contentView] {
-            clip.postsBoundsChangedNotifications = true
-            NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip,
-                                                   queue: .main) { [weak self] _ in self?.hideIssue() }
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView,
+                                               queue: .main) { [weak self] _ in self?.hideIssue() }
+    }
+
+    private func directoryList(at slot: Int) -> StatusDirectoryList {
+        while directoryLists.count <= slot {
+            let list = StatusDirectoryList(frame: .zero)
+            list.onScroll = { [weak self] in self?.hideIssue() }
+            list.onHeightChange = { [weak self] in self?.layoutRows() }
+            directoryLists.append(list)
         }
+        return directoryLists[slot]
     }
 
     /// Whether the pointer is over a view right now, as a refresh sends no hover events.
@@ -462,6 +549,7 @@ final class StatusPopoverController {
     func show(relativeTo button: NSStatusBarButton) {
         if popover.isShown, !isOnScreen { popover.close() }
         guard !popover.isShown, let anchorView = anchor.view(over: button) else { return }
+        onWillShow?()
         layoutRows()
         refreshHover()
         let frontmost = NSWorkspace.shared.frontmostApplication
@@ -472,7 +560,7 @@ final class StatusPopoverController {
         NSApp.activate(ignoringOtherApps: true)
         controller.view.window?.makeKey()
         refreshHover()
-        if directoryList.superview != nil { directoryList.flashScrollers() }
+        for list in directoryLists where list.superview != nil { list.flashScrollers() }
     }
 
     private func closeReturningFocus() {
@@ -552,7 +640,9 @@ final class StatusPopoverController {
                     }
                     (row as? NativeMenuToggleRow)?.onSizeChange = { [weak self, weak row] in
                         self?.layoutRows()
-                        if let row { self?.directoryList.reveal(row) }
+                        if let row, let list = self?.directoryLists.first(where: { $0.rows.contains(where: { $0 === row }) }) {
+                            list.reveal(row)
+                        }
                     }
                     (row as? NativeMenuToggleRow)?.holdOpen = { [weak self] in self?.holdOpen() ?? {} }
                 }
@@ -635,9 +725,12 @@ final class StatusPopoverController {
             return
         }
         if let reading = rows.lazy.compactMap({ $0.view as? NativeMenuToggleRow }).first(where: \.isShowingProgress) {
-            directoryList.reveal(reading)
-            let frame = directoryList.rows.contains(where: { $0 === reading }) ? directoryList.frame : reading.frame
-            content.scrollToVisible(frame)
+            if let list = directoryLists.first(where: { $0.rows.contains(where: { $0 === reading }) }) {
+                list.reveal(reading)
+                content.scrollToVisible(list.frame)
+            } else {
+                content.scrollToVisible(reading.frame)
+            }
             return
         }
         guard rows.contains(where: { $0.view is NativeMenuProgressRow || ($0.view as? StatusHeaderRow)?.isBusy == true })
@@ -649,17 +742,18 @@ final class StatusPopoverController {
     private func layoutRows() {
         var y: CGFloat = 8
         var index = 0
-        var usesDirectoryList = false
+        var listSlot = 0
         while index < rows.count {
             let row = rows[index]
-            // More than four directories scroll inside their own list.
+            // More than four directories in any section scroll inside their own virtualized list.
             var end = index
             while end < rows.count, rows[end].view is NativeMenuToggleRow { end += 1 }
             if end - index > StatusDirectoryList.visibleRows {
-                let height = directoryList.layout(rows[index..<end].map(\.view), width: width - 16 - row.inset)
-                directoryList.frame.origin = NSPoint(x: 8 + row.inset, y: y)
-                if directoryList.superview !== content { content.addSubview(directoryList) }
-                usesDirectoryList = true
+                let list = directoryList(at: listSlot)
+                listSlot += 1
+                let height = list.layout(rows[index..<end].map(\.view), width: width - 16 - row.inset)
+                list.frame.origin = NSPoint(x: 8 + row.inset, y: y)
+                if list.superview !== content { content.addSubview(list) }
                 y += height
                 index = end
                 continue
@@ -677,7 +771,9 @@ final class StatusPopoverController {
             y += height
             index += 1
         }
-        if !usesDirectoryList { directoryList.removeFromSuperview() }
+        for unused in listSlot..<directoryLists.count {
+            directoryLists[unused].removeFromSuperview()
+        }
         let height = y + 8
         let maxHeight = min(650, (NSScreen.main?.visibleFrame.height ?? 800) - 64)
         let visibleHeight = min(height, maxHeight)

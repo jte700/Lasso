@@ -26,7 +26,7 @@ export class IndexControlService {
     this.dependencies = dependencies;
     // A snapshot's drawing problems never change. The work directory list asks
     // for them on every refresh, so they are read once per snapshot.
-    this.drawingProblems = new BoundedCache({ maxEntries: 32 });
+    this.drawingProblems = new BoundedCache({ maxEntries: 512 });
     // Consulted by TimelineService.scanProject.
     timeline.scanPolicy = {
       exclusionFilter: (projectId) => this.exclusionFilter(projectId),
@@ -68,6 +68,7 @@ export class IndexControlService {
       INSERT INTO index_exclusions(id, project_id, path_prefix, reason, created_at)
       VALUES (?, ?, ?, ?, ?) ON CONFLICT(project_id, path_prefix) DO NOTHING
     `).run(crypto.randomUUID(), projectId, prefix, reason, now());
+    this.timeline.invalidateExclusionCache?.(projectId);
     return { pathPrefix: prefix };
   }
 
@@ -77,6 +78,7 @@ export class IndexControlService {
     const removed = this.db.prepare('DELETE FROM index_exclusions WHERE project_id = ? AND path_prefix = ?')
       .run(projectId, prefix);
     if (!removed.changes) throw new HttpError(404, `${prefix} is not excluded.`);
+    this.timeline.invalidateExclusionCache?.(projectId);
     return { pathPrefix: prefix };
   }
 

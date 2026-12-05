@@ -16,6 +16,10 @@ enum WorkspaceAPI {
         ["active": active, "actor": actor]
     }
 
+    static func batchToggleDirectoriesBody(_ changes: [(id: String, active: Bool)]) -> [String: Any] {
+        ["changes": changes.map { ["id": $0.id, "active": $0.active] }, "actor": actor]
+    }
+
     static func removeDirectoriesBody(_ projectIds: [String]) -> [String: Any] {
         ["projectIds": projectIds, "actor": actor]
     }
@@ -212,5 +216,67 @@ struct DirectoryIssue: Equatable {
               let message = issue["message"] as? String, !message.isEmpty else { return nil }
         self.message = message
         fixLabel = (issue["fix"] as? [String: Any])?["label"] as? String
+    }
+}
+
+/// Per-launch bearer authentication for Lasso's local HTTP server.
+/// Only attaches the Authorization header to requests targeting the configured
+/// loopback host and port, so tokens never leak to external origins.
+enum LocalAPIAuth {
+    private static let lock = NSLock()
+    private static var configuredPort: Int = 0
+    private static var configuredToken: String?
+
+    static func configure(port: Int, token: String?) {
+        lock.lock()
+        configuredPort = port
+        configuredToken = token
+        lock.unlock()
+    }
+
+    static func reset() {
+        configure(port: 0, token: nil)
+    }
+
+    static func authorized(_ request: URLRequest) -> URLRequest {
+        lock.lock()
+        let port = configuredPort
+        let token = configuredToken
+        lock.unlock()
+        guard let token, !token.isEmpty, port > 0,
+              let url = request.url,
+              let host = url.host?.lowercased(),
+              (host == "127.0.0.1" || host == "localhost"),
+              url.port == port,
+              request.value(forHTTPHeaderField: "Authorization") == nil else {
+            return request
+        }
+        var copy = request
+        copy.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        return copy
+    }
+
+    static func authorized(_ url: URL) -> URLRequest {
+        authorized(URLRequest(url: url))
+    }
+
+    @discardableResult
+    static func dataTask(with request: URLRequest, in session: URLSession = .shared,
+                         completionHandler: @escaping (Data?, URLResponse?, Error?) -> Void) -> URLSessionDataTask {
+        session.dataTask(with: authorized(request), completionHandler: completionHandler)
+    }
+
+    @discardableResult
+    static func dataTask(with url: URL, in session: URLSession = .shared,
+                         completionHandler: @escaping (Data?, URLResponse?, Error?) -> Void) -> URLSessionDataTask {
+        session.dataTask(with: authorized(url), completionHandler: completionHandler)
+    }
+
+    static func dataTask(with request: URLRequest, in session: URLSession = .shared) -> URLSessionDataTask {
+        session.dataTask(with: authorized(request))
+    }
+
+    static func dataTask(with url: URL, in session: URLSession = .shared) -> URLSessionDataTask {
+        session.dataTask(with: authorized(url))
     }
 }

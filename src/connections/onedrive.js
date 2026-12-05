@@ -21,16 +21,36 @@ const SITE_LIMIT = 50;
 const LIBRARY_LIMIT = 20;
 const SHAREPOINT = 'SharePoint';
 
-async function deltaItems(url, { accessToken, fetchImpl }) {
+async function deltaItems(url, { accessToken, fetchImpl, deltaLink = null }) {
   const items = [];
-  let next = `${url}?${new URLSearchParams({ $select: FIELDS })}`;
+  let next = deltaLink || `${url}?${new URLSearchParams({ $select: FIELDS })}`;
+  let nextDeltaLink = null;
+  let usedCursor = Boolean(deltaLink);
   for (let pages = 0; next && pages < PAGE_LIMIT; pages++) {
-    const page = await json(NAME, next, { fetchImpl, token: await accessToken() });
+    let page;
+    try {
+      page = await json(NAME, next, { fetchImpl, token: await accessToken() });
+    } catch (error) {
+      // An expired or reset deltaLink falls back cleanly to a full drive walk.
+      if (usedCursor && pages === 0) {
+        usedCursor = false;
+        next = `${url}?${new URLSearchParams({ $select: FIELDS })}`;
+        page = await json(NAME, next, { fetchImpl, token: await accessToken() });
+      } else {
+        throw error;
+      }
+    }
     items.push(...(page.value ?? []));
     next = page['@odata.nextLink'] ?? null;
+    if (page['@odata.deltaLink']) nextDeltaLink = page['@odata.deltaLink'];
   }
   // An item renamed or moved while the pages are read comes again; its last state counts.
-  return { items: [...new Map(items.map((item) => [item.id, item])).values()], partial: Boolean(next) };
+  return {
+    items: [...new Map(items.map((item) => [item.id, item])).values()],
+    partial: Boolean(next),
+    deltaLink: next ? null : nextDeltaLink,
+    usedCursor,
+  };
 }
 
 /**
@@ -79,24 +99,43 @@ async function sharePointLibraries(context) {
 }
 
 /** The files to mirror, newest edits first; each downloads only when asked. */
-export async function fetchOneDrive({ accessToken, settings, fetchImpl, previous = {} }) {
+export async function fetchOneDrive({ accessToken, settings, fetchImpl, previous = {}, cursor = null }) {
   const context = { accessToken, fetchImpl, previous };
   const parts = settings?.parts ?? ['files'];
+  const partsKey = [...parts].sort().join(',');
+  const savedLinks = cursor && cursor.partsKey === partsKey && cursor.links ? cursor.links : {};
+  const nextLinks = {};
   const files = [];
+  const deletedIds = [];
   let partial = false;
+  let allIncremental = Boolean(Object.keys(savedLinks).length);
+
   if (parts.includes('files')) {
-    const listing = await deltaItems(`${GRAPH}/me/drive/root/delta`, context);
+    const listing = await deltaItems(`${GRAPH}/me/drive/root/delta`, { ...context, deltaLink: savedLinks.files ?? null });
     partial ||= listing.partial;
+    allIncremental &&= listing.usedCursor;
+    if (listing.deltaLink) nextLinks.files = listing.deltaLink;
+    for (const item of listing.items) { if (item.deleted) deletedIds.push(item.id); }
     files.push(...driveFiles(listing, { ...context, top: [NAME], itemsUrl: `${GRAPH}/me/drive/items` }));
   }
   if (parts.includes('sharepoint')) {
     for (const library of await sharePointLibraries(context)) {
       const base = `${GRAPH}/drives/${encodeURIComponent(library.id)}`;
-      const listing = await deltaItems(`${base}/root/delta`, context);
+      const key = `sp:${library.id}`;
+      const listing = await deltaItems(`${base}/root/delta`, { ...context, deltaLink: savedLinks[key] ?? null });
       partial ||= listing.partial;
+      allIncremental &&= listing.usedCursor;
+      if (listing.deltaLink) nextLinks[key] = listing.deltaLink;
+      for (const item of listing.items) { if (item.deleted) deletedIds.push(`${library.id}:${item.id}`); }
       files.push(...driveFiles(listing, { ...context, top: [SHAREPOINT, library.site, library.name], itemsUrl: `${base}/items`,
         idPrefix: `${library.id}:` }));
     }
   }
-  return { partial, items: newestFirst(files, (file) => file.edited, ITEM_LIMIT).map((file) => file.entry) };
+  return {
+    partial,
+    incremental: allIncremental && !partial,
+    deletedIds,
+    cursor: Object.keys(nextLinks).length ? { partsKey, links: nextLinks } : null,
+    items: newestFirst(files, (file) => file.edited, ITEM_LIMIT).map((file) => file.entry),
+  };
 }

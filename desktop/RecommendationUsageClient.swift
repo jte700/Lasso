@@ -21,7 +21,7 @@ enum RecommendationUsageClient {
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.timeoutInterval = 3
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        URLSession.shared.dataTask(with: request) { _, _, _ in }.resume()
+        LocalAPIAuth.dataTask(with: request) { _, _, _ in }.resume()
     }
 
     /// Persisted highlights keep their source identity across directory toggles.
@@ -29,7 +29,7 @@ enum RecommendationUsageClient {
         var request = URLRequest(url: serverURL.appendingPathComponent("api/dependency-objects")
             .appendingPathComponent(objectId))
         request.timeoutInterval = 3
-        URLSession.shared.dataTask(with: request) { data, response, _ in
+        LocalAPIAuth.dataTask(with: request) { data, response, _ in
             guard (response as? HTTPURLResponse)?.statusCode == 200, let data,
                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let object = root["object"] as? [String: Any],

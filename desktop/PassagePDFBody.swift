@@ -94,7 +94,7 @@ final class PassagePDFBody: NSView, PassagePickerBody {
     private func load(_ url: URL) {
         var urlRequest = URLRequest(url: url)
         urlRequest.timeoutInterval = 30
-        request = URLSession.shared.dataTask(with: urlRequest) { [weak self] data, response, _ in
+        request = LocalAPIAuth.dataTask(with: urlRequest) { [weak self] data, response, _ in
             let ok = ((response as? HTTPURLResponse)?.statusCode ?? 0) == 200
             let pdf = ok ? data.flatMap(PDFDocument.init(data:)) : nil
             DispatchQueue.main.async {

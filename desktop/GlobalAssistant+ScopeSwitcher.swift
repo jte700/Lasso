@@ -74,18 +74,38 @@ extension GlobalAssistant {
         }
     }
 
-    /// ⌥Tab held on the folders: the pill grows into their list, highlighting
-    /// the folder it showed, or All when that one is not among the five used most.
+    /// ⌥Tab held on the folders: the pill grows into a scrollable, type-to-filter list.
     func holdScopeSwitcher() {
         let switcher = ScopeSwitcherController.shared
         guard switcher.isOpen, switcher.row == .folders, !switcher.isListing else { return }
-        let indexes = sourceScope.listIndexes
+        switcher.showList(buildScopeList(query: "", preferredIndex: switcher.shownIndex))
+    }
+
+    func filterScopeList(append text: String) {
+        let switcher = ScopeSwitcherController.shared
+        guard switcher.isOpen, switcher.isListing else { return }
+        let nextQuery = switcher.listQuery + text
+        switcher.updateList(buildScopeList(query: nextQuery, preferredIndex: nil))
+    }
+
+    func filterScopeListBackspace() {
+        let switcher = ScopeSwitcherController.shared
+        guard switcher.isOpen, switcher.isListing else { return }
+        var nextQuery = switcher.listQuery
+        guard !nextQuery.isEmpty else { return }
+        nextQuery.removeLast()
+        switcher.updateList(buildScopeList(query: nextQuery, preferredIndex: nil))
+    }
+
+    private func buildScopeList(query: String, preferredIndex: Int?) -> ScopeList {
+        let indexes = sourceScope.filteredIndexes(query: query)
         let chosen = sourceScope.chosenIndex
         let rows = indexes.map { ScopeListRow(index: $0, entry: sourceScope.entries[$0], isChosen: $0 == chosen) }
-        let note = sourceScope.listIsTrimmed
-            ? ScopeList.trimmedNote(shown: indexes.count - 1, of: sourceScope.entries.count - 1) : nil
-        let highlighted = indexes.firstIndex(of: switcher.shownIndex) ?? 0
-        switcher.showList(ScopeList(rows: rows, highlighted: highlighted, note: note))
+        let totalFolders = max(0, sourceScope.entries.count - 1)
+        let note = query.isEmpty && sourceScope.listIsTrimmed
+            ? ScopeList.trimmedNote(shown: rows.count, of: totalFolders) : nil
+        let highlighted = preferredIndex.flatMap { indexes.firstIndex(of: $0) } ?? 0
+        return ScopeList(rows: rows, highlighted: highlighted, note: note, query: query, totalFolders: totalFolders)
     }
 
     /// ↓ shows who writes a prompt, on the writer that row last showed; ↑ goes

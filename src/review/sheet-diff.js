@@ -132,14 +132,15 @@ function headingRow(sheet) {
 export function sheetDiff({ beforeBuffer, afterBuffer, fileType, filePath, pinned = new Set() }) {
   const before = new Map(sheetGrids(beforeBuffer, fileType, filePath).map((sheet) => [sheet.name, sheet]));
   const after = sheetGrids(afterBuffer, fileType, filePath);
-  const names = [...after.map((sheet) => sheet.name), ...[...before.keys()].filter((name) => !after.some((sheet) => sheet.name === name))];
+  const afterByName = new Map(after.map((sheet) => [sheet.name, sheet]));
+  const names = [...after.map((sheet) => sheet.name), ...[...before.keys()].filter((name) => !afterByName.has(name))];
   const counts = { cells: 0, recalculated: 0, rowsAdded: 0, rowsRemoved: 0 };
   let shown = 0;
   let truncated = false;
   const sheets = [];
   for (const name of names) {
     const was = before.get(name) ?? { rows: [], rowNumbers: [] };
-    const now = after.find((sheet) => sheet.name === name) ?? { rows: [], rowNumbers: [], formulas: new Map() };
+    const now = afterByName.get(name) ?? { rows: [], rowNumbers: [], formulas: new Map() };
     const rows = rowChanges(was, now);
     const keep = rows.map(() => false);
     rows.forEach((row, index) => {
@@ -162,9 +163,10 @@ export function sheetDiff({ beforeBuffer, afterBuffer, fileType, filePath, pinne
       const columns = gridColumns(group);
       const formulas = now.formulas ?? new Map();
       const out = group.slice(0, MAX_GRID_ROWS - shown).map((row) => {
+        const changedSet = row.kind === 'modified' ? new Set(row.changed) : null;
         const cells = columns.map((column) => {
           const value = (row.after ?? row.before)?.[column] ?? '';
-          if (row.kind !== 'modified' || !row.changed.includes(column)) return { value };
+          if (!changedSet || !changedSet.has(column)) return { value };
           const recalculated = formulas.get(row.afterNumber)?.has(column) === true;
           return { value, before: row.before[column] ?? '', changed: true, ...(recalculated ? { recalculated } : {}) };
         });
@@ -190,11 +192,18 @@ export function sheetDiff({ beforeBuffer, afterBuffer, fileType, filePath, pinne
   return { sheets, counts, truncated, csv: isCsv(fileType) };
 }
 
-/** A cell's shown value in a version, or null when the sheet or cell is not there. */
-export function cellValue(buffer, fileType, filePath, { sheet, row, column }) {
-  const grid = sheetGrids(buffer, fileType, filePath).find((candidate) => candidate.name === sheet)
-    ?? (isCsv(fileType) ? sheetGrids(buffer, fileType, filePath)[0] : null);
+/** Looks up a cell's shown value in already-parsed `grids`, avoiding repeated workbook parses. */
+export function cellValueInGrids(grids, fileType, { sheet, row, column }) {
+  const grid = grids.find((candidate) => candidate.name === sheet) ?? (isCsv(fileType) ? grids[0] : null);
   if (!grid) return null;
-  const index = grid.rowNumbers.indexOf(row);
-  return index < 0 ? null : (grid.rows[index]?.[column] ?? '');
+  if (!grid.rowIndexByNumber) {
+    grid.rowIndexByNumber = new Map(grid.rowNumbers.map((number, index) => [number, index]));
+  }
+  const index = grid.rowIndexByNumber.get(row);
+  return index === undefined ? null : (grid.rows[index]?.[column] ?? '');
+}
+
+/** A cell's shown value in a version, or null when the sheet or cell is not there. */
+export function cellValue(buffer, fileType, filePath, anchor) {
+  return cellValueInGrids(sheetGrids(buffer, fileType, filePath), fileType, anchor);
 }

@@ -36,8 +36,12 @@ struct LoopListItem: Identifiable {
     var copy: (() -> Void)? = nil
     /// The file on this Mac, for dragging out.
     var localURL: URL? = nil
+    /// Lazy disk lookup used on drag or double-click so rendering lists never blocks the main thread on stat().
+    var resolveLocalURL: (() -> URL?)? = nil
     /// Opens the share dialog for it, from a button at the end of its row.
     var share: (() -> Void)? = nil
+
+    var effectiveLocalURL: URL? { localURL ?? resolveLocalURL?() }
 }
 
 /// The names of the columns after Source and Directory.
@@ -307,7 +311,7 @@ private struct LoopListTableRow: View {
         .onHover { hovering = $0 }
         .onTapGesture { click((NSApp.currentEvent?.clickCount ?? 1) >= 2) }
         .id(item.id)
-        .modifier(LoopListDrag(url: item.localURL))
+        .modifier(LoopListDrag(url: item.localURL, resolve: item.resolveLocalURL))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { click(false) }
@@ -317,10 +321,13 @@ private struct LoopListTableRow: View {
 /// A file can be dragged out to Mail, Finder or any app that takes files.
 private struct LoopListDrag: ViewModifier {
     let url: URL?
+    let resolve: (() -> URL?)?
 
     func body(content: Content) -> some View {
         if let url {
             content.onDrag { NSItemProvider(contentsOf: url) ?? NSItemProvider() }
+        } else if let resolve {
+            content.onDrag { resolve().flatMap { NSItemProvider(contentsOf: $0) } ?? NSItemProvider() }
         } else {
             content
         }
@@ -391,8 +398,9 @@ struct LoopListGrid: View {
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 270, maximum: 440), spacing: 12)], spacing: 12) {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                LoopListCard(item: item, columns: columns, chosen: chosen == item.id, menu: menu(item)) { choose(item, $0) }
-                    .contextMenu { menu(item) }
+                let itemMenu = menu(item)
+                LoopListCard(item: item, columns: columns, chosen: chosen == item.id, menu: itemMenu) { choose(item, $0) }
+                    .contextMenu { itemMenu }
                     .loopRise(index, since: since)
             }
         }
@@ -460,7 +468,7 @@ private struct LoopListCard: View {
         .onHover { hovering = $0 }
         .onTapGesture { click((NSApp.currentEvent?.clickCount ?? 1) >= 2) }
         .id(item.id)
-        .modifier(LoopListDrag(url: item.localURL))
+        .modifier(LoopListDrag(url: item.localURL, resolve: item.resolveLocalURL))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { click(false) }

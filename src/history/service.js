@@ -21,6 +21,8 @@ import { SavedHere } from './saved-here.js';
 
 // A watcher capture that fails, for example on a locked database, is retried this many times.
 const MAX_WATCHER_RETRIES = 3;
+// Global cap on concurrent watcher captures so a multi-folder sync cannot stampede SQLite.
+const MAX_CONCURRENT_WATCHER_CAPTURES = 3;
 // Events are listed a page at a time, newest first.
 export const DEFAULT_EVENT_PAGE = 100;
 const MAX_EVENT_PAGE = 500;
@@ -75,6 +77,8 @@ export class TimelineService {
     this.pendingTimers = new Map();
     this.pendingPaths = new Map();
     this.scanCaches = new Map();
+    this.trackedDirectories = new Map();
+    this.exclusionFilterCache = new Map();
     // The stat values unchanged files were last read under, kept across restarts.
     this.verifiedStats = new VerifiedFileStats(db);
     // Environment directories each project's last scan skipped, by project.
@@ -83,8 +87,11 @@ export class TimelineService {
     // as the last scan found them; they are not read until downloaded.
     this.cloudOnly = new Map();
     this.placeholders = config.cloudPlaceholders ?? macPlaceholders;
-    // Watcher captures in progress, by project: one per folder at a time.
+    // Watcher captures in progress, by project: one per folder at a time,
+    // bounded globally by MAX_CONCURRENT_WATCHER_CAPTURES.
     this.capturing = new Map();
+    this.activeWatcherCaptures = 0;
+    this.watcherCaptureQueue = [];
     // Captures and imports reading right now, of any kind (capture-tracking.js).
     this.activeCaptures = 0;
     this.closed = false;
@@ -129,6 +136,7 @@ export class TimelineService {
     });
     this.environments.set(project.id, environments);
     this.cloudOnly.set(project.id, cloudOnly);
+    this.recordTrackedDirectories(project.id, cache.keys());
     this.drives?.assertOnline(project.id);
     if (this.drives?.projectState(project.id).removableDriveId && failures.some(failure => ['DISAPPEARED', 'DEVICE_UNAVAILABLE'].includes(failure.code) || failure.path === '.')) {
       throw new HttpError(409, 'The drive changed or became unreadable during indexing. Its last complete snapshot was kept.');
@@ -143,13 +151,38 @@ export class TimelineService {
     return files;
   }
 
+  recordTrackedDirectories(projectId, filePaths) {
+    const dirs = new Set();
+    for (const filePath of filePaths) {
+      let slash = filePath.lastIndexOf('/');
+      while (slash > 0) {
+        const dir = filePath.slice(0, slash);
+        if (dirs.has(dir)) break;
+        dirs.add(dir);
+        slash = dir.lastIndexOf('/');
+      }
+    }
+    this.trackedDirectories.set(projectId, dirs);
+  }
+
+  invalidateExclusionCache(projectId = null) {
+    if (projectId) this.exclusionFilterCache.delete(projectId);
+    else this.exclusionFilterCache.clear();
+  }
+
   scanExclusion(rootPath, projectId = null) {
+    if (projectId) {
+      const cached = this.exclusionFilterCache.get(projectId);
+      if (cached && cached.rootPath === rootPath) return cached.fn;
+    }
     const userExclude = projectId ? this.scanPolicy?.exclusionFilter?.(projectId) : null;
     const storagePaths = this.storagePaths
       .map((storage) => path.relative(rootPath, storage).split(path.sep).join('/'))
       .filter((relative) => relative !== '..' && !relative.startsWith('../') && !path.isAbsolute(relative));
-    return (relative, isDirectory) => storagePaths.some((storage) => storage === ''
+    const fn = (relative, isDirectory) => storagePaths.some((storage) => storage === ''
       || relative === storage || relative.startsWith(`${storage}/`)) || Boolean(userExclude?.(relative, isDirectory));
+    if (projectId) this.exclusionFilterCache.set(projectId, { rootPath, fn });
+    return fn;
   }
 
   onCapture(listener) {
@@ -175,6 +208,9 @@ export class TimelineService {
     this.pendingTimers.clear();
     this.pendingPaths.clear();
     this.scanCaches.clear();
+    this.trackedDirectories.clear();
+    this.exclusionFilterCache.clear();
+    this.watcherCaptureQueue.length = 0;
     this.cloudOnly.clear();
     this.verifiedStats.clear();
     this.files.clear();
@@ -313,6 +349,7 @@ export class TimelineService {
 
     if (options.driveId) this.scanPolicy?.recordFailures?.(projectId, failures);
     this.scanCaches.set(projectId, fileCache);
+    this.recordTrackedDirectories(projectId, fileCache.keys());
     this.environments.set(projectId, environments);
     this.cloudOnly.set(projectId, cloudOnly);
     const result = { project: this.getProject(projectId), imported: true, event: this.getEvent(eventId) };
@@ -384,24 +421,42 @@ export class TimelineService {
 
     const usedBefore = new Set();
     const usedAfter = new Set();
-    const matchRename = (predicate) => {
+    const matchRenameByKey = (keyOf) => {
+      const beforeByKey = new Map();
+      for (let beforeIndex = 0; beforeIndex < unmatchedBefore.length; beforeIndex += 1) {
+        if (usedBefore.has(beforeIndex)) continue;
+        const key = keyOf(unmatchedBefore[beforeIndex]);
+        if (key == null) continue;
+        let bucket = beforeByKey.get(key);
+        if (!bucket) { bucket = []; beforeByKey.set(key, bucket); }
+        bucket.push(beforeIndex);
+      }
       for (let afterIndex = 0; afterIndex < unmatchedAfter.length; afterIndex += 1) {
         if (usedAfter.has(afterIndex)) continue;
-        const candidates = unmatchedBefore
-          .map((before, beforeIndex) => ({ before, beforeIndex }))
-          .filter(({ before, beforeIndex }) => !usedBefore.has(beforeIndex) && predicate(before, unmatchedAfter[afterIndex]));
-        if (candidates.length !== 1) continue;
-        const { before, beforeIndex } = candidates[0];
+        const key = keyOf(unmatchedAfter[afterIndex]);
+        if (key == null) continue;
+        const bucket = beforeByKey.get(key);
+        if (!bucket) continue;
+        let matchIndex = -1;
+        let count = 0;
+        for (const beforeIndex of bucket) {
+          if (usedBefore.has(beforeIndex)) continue;
+          matchIndex = beforeIndex;
+          count += 1;
+          if (count > 1) break;
+        }
+        if (count !== 1) continue;
+        const before = unmatchedBefore[matchIndex];
         const after = { ...unmatchedAfter[afterIndex], projectFileId: before.projectFileId };
-        usedBefore.add(beforeIndex);
+        usedBefore.add(matchIndex);
         usedAfter.add(afterIndex);
         assigned.push(after);
         changes.push({ changeType: classifyPathChange(before.path, after.path), before, after });
       }
     };
 
-    matchRename((before, after) => before.device === after.device && before.inode === after.inode);
-    matchRename((before, after) => before.contentHash === after.contentHash);
+    matchRenameByKey((file) => (file.device != null && file.inode != null ? `${file.device}:${file.inode}` : null));
+    matchRenameByKey((file) => file.contentHash ?? null);
 
     unmatchedBefore.forEach((before, index) => {
       if (!usedBefore.has(index)) changes.push({ changeType: 'DELETED', before, after: null });
@@ -653,8 +708,7 @@ export class TimelineService {
         if (knownPath && !isTrackedFile(knownPath)) {
           let isDirectory = false;
           try { isDirectory = fs.lstatSync(path.join(project.rootPath, knownPath)).isDirectory(); } catch { /* deleted path */ }
-          const hadChildren = [...(this.scanCaches.get(projectId)?.keys() ?? [])]
-            .some((filePath) => filePath.startsWith(`${knownPath}/`));
+          const hadChildren = Boolean(this.trackedDirectories.get(projectId)?.has(knownPath));
           if (!isDirectory && !hadChildren) return;
         }
         this.savedHere.note(projectId, project.rootPath, knownPath);
@@ -707,6 +761,12 @@ export class TimelineService {
       });
       return;
     }
+    if (this.activeWatcherCaptures >= MAX_CONCURRENT_WATCHER_CAPTURES) {
+      if (!this.watcherCaptureQueue.some((item) => item.projectId === projectId)) {
+        this.watcherCaptureQueue.push({ projectId, actor });
+      }
+      return;
+    }
     this.pendingPaths.delete(projectId);
     const project = this.getProject(projectId);
     const failed = (error) => {
@@ -724,19 +784,33 @@ export class TimelineService {
       this.pendingTimers.set(projectId, setTimeout(() => this.runWatcherCapture(projectId, actor),
         this.config.watchDebounceMs));
     };
+    this.activeWatcherCaptures += 1;
     let capture;
     try {
       capture = Promise.resolve(this.captureFromWatcher(projectId, actor, {
         source: 'WATCHER', dirtyPaths: pending.unknown ? null : [...pending.paths],
       })).catch(failed);
     } catch (error) {
+      this.activeWatcherCaptures = Math.max(0, this.activeWatcherCaptures - 1);
       failed(error);
+      this.drainWatcherCaptureQueue();
       return;
     }
     const tracked = capture.finally(() => {
+      this.activeWatcherCaptures = Math.max(0, this.activeWatcherCaptures - 1);
       if (this.capturing.get(projectId) === tracked) this.capturing.delete(projectId);
+      this.drainWatcherCaptureQueue();
     });
     this.capturing.set(projectId, tracked);
+  }
+
+  drainWatcherCaptureQueue() {
+    while (!this.closed && this.activeWatcherCaptures < MAX_CONCURRENT_WATCHER_CAPTURES && this.watcherCaptureQueue.length) {
+      const next = this.watcherCaptureQueue.shift();
+      if (this.pendingPaths.has(next.projectId) && !this.capturing.has(next.projectId)) {
+        this.runWatcherCapture(next.projectId, next.actor);
+      }
+    }
   }
 
   /**
@@ -761,6 +835,8 @@ export class TimelineService {
   unwatchProject(projectId) {
     this.watchers.get(projectId)?.close();
     this.watchers.delete(projectId);
+    this.trackedDirectories.delete(projectId);
+    this.exclusionFilterCache.delete(projectId);
     clearTimeout(this.pendingTimers.get(projectId));
     this.pendingTimers.delete(projectId);
     this.pendingPaths.delete(projectId);

@@ -213,6 +213,7 @@ struct LoopRootView: View {
             // A source's share dialog, over the whole window.
             if let source = store.sharing {
                 LoopShareFlow(store: store, source: source)
+                    .equatable()
                     .id(source.id)
                     .transition(.opacity)
             }

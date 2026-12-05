@@ -288,7 +288,7 @@ extension GlobalAssistant {
         let expectedRevision = workspaceRevision
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
-        let task = URLSession.shared.dataTask(with: request) { [weak self] data, _, _ in
+        let task = LocalAPIAuth.dataTask(with: request) { [weak self] data, _, _ in
             guard let self else { return }
             guard let data else {
                 DispatchQueue.main.async {

@@ -537,6 +537,10 @@ final class GlobalAssistant {
             switchScopeRow(by: steps)
         case .scopeHold:
             holdScopeSwitcher()
+        case .scopeFilterAppend(let text):
+            filterScopeList(append: text)
+        case .scopeFilterBackspace:
+            filterScopeListBackspace()
         case .writePrompt, .dismissWriterPrompt, .stopWriter:
             performWriterKey(action)
         }

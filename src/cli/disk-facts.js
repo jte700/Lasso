@@ -39,7 +39,7 @@ const SPOTLIGHT_NAMES = [
 
 /** Files of one size hashed to find copies; past these the search stops. */
 const MAX_COPY_CANDIDATES = 40;
-const MAX_COPY_BYTES = 4 * 1024 ** 3;
+const MAX_COPY_BYTES = 256 * 1024 ** 2;
 const MAX_NAMES_LIKE = 6;
 
 export const hasSpotlight = (system) => system.platform === 'darwin';

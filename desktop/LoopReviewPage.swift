@@ -49,8 +49,8 @@ struct LoopReviewPage: View {
 
     private var chips: some View {
         HStack(spacing: 12) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: shownFolders.count + shownRequests.count > 6) {
+                LazyHStack(spacing: 8) {
                     if shownFolders.count + shownRequests.count > 1 || !shownRequests.isEmpty {
                         folderChips
                         ForEach(shownRequests) { asked in requestChip(asked) }

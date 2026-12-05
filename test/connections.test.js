@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseCalendar, describeRule, parseDate } from '../src/connections/ics.js';
 import { relativePathFor, renderItem } from '../src/connections/providers.js';
+import { openSecretJson } from '../src/secrets.js';
 import { application, network, settled } from './fixtures/connections.js';
 
 const day = 86_400_000;
@@ -81,10 +82,12 @@ test('a calendar feed is indexed as a connected app, listed apart from folders, 
   assert.deepEqual(fs.readdirSync(path.join(folder, 'Calendar')).length, 2);
   assert.ok(app.workspace.search('Slab pour', { limit: 20 }).some((object) => object.projectId === ready.projectId));
 
-  // The secret address stays out of the database and in a file only this user can read.
+  // The secret address stays out of the database and encrypted at rest in a 0600 file.
   const credentials = path.join(dataDir, 'connection-credentials.json');
   assert.equal(fs.statSync(credentials).mode & 0o777, 0o600);
-  assert.match(fs.readFileSync(credentials, 'utf8'), /calendar\.example\.com\/feed\.ics/);
+  const rawCredentials = fs.readFileSync(credentials, 'utf8');
+  assert.doesNotMatch(rawCredentials, /calendar\.example\.com\/feed\.ics/);
+  assert.match(JSON.stringify(openSecretJson(dataDir, rawCredentials)), /calendar\.example\.com\/feed\.ics/);
   assert.doesNotMatch(JSON.stringify(app.db.prepare('SELECT * FROM app_connections').all()), /feed\.ics/);
 
   // A sync rewrites only what changed and removes what the calendar dropped.

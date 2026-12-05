@@ -248,7 +248,7 @@ final class DependencyHighlighter {
             let url = serverURL
                 .appendingPathComponent("api/dependency-objects")
                 .appendingPathComponent(objectId)
-            URLSession.shared.dataTask(with: url) { [weak self] data, response, _ in
+            LocalAPIAuth.dataTask(with: url) { [weak self] data, response, _ in
                 let root = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
                 let object = root?["object"] as? [String: Any]
                 DispatchQueue.main.async {

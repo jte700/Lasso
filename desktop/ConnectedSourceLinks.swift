@@ -24,7 +24,7 @@ enum ConnectedSourceLinks {
         guard let serverURL, signature != loadedSignature else { return }
         loadedSignature = signature
         let url = serverURL.appendingPathComponent("api/connections/links")
-        URLSession.shared.dataTask(with: url) { data, response, _ in
+        LocalAPIAuth.dataTask(with: url) { data, response, _ in
             guard (response as? HTTPURLResponse)?.statusCode == 200, let data,
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let listed = object["links"] as? [String: String] else {

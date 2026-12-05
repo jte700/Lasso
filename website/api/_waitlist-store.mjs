@@ -40,9 +40,15 @@ export function redis(env = process.env) {
   };
 }
 
+const MAX_BODY_BYTES = 16 * 1024;
+
 export async function readBody(request) {
   try {
-    const body = await request.json();
+    const length = Number(request.headers.get('content-length') || 0);
+    if (length > MAX_BODY_BYTES) return null;
+    const raw = await request.text();
+    if (Buffer.byteLength(raw, 'utf8') > MAX_BODY_BYTES) return null;
+    const body = JSON.parse(raw);
     return body && typeof body === 'object' ? body : null;
   } catch (err) {
     return null;
@@ -50,7 +56,11 @@ export async function readBody(request) {
 }
 
 export async function withinRateLimit(run, request) {
-  const ip = (request.headers.get('x-forwarded-for') || '').split(',')[0].trim() || 'unknown';
+  // Prefer Vercel's trusted edge header rather than the spoofable leftmost x-forwarded-for.
+  const vercelIp = (request.headers.get('x-vercel-forwarded-for') || '').split(',')[0].trim();
+  const realIp = (request.headers.get('x-real-ip') || '').trim();
+  const forwarded = (request.headers.get('x-forwarded-for') || '').split(',').map((s) => s.trim()).filter(Boolean).at(-1) || '';
+  const ip = vercelIp || realIp || forwarded || 'unknown';
   const [hits] = await run([['INCR', `waitlist:rl:${ip}`], ['EXPIRE', `waitlist:rl:${ip}`, 3600, 'NX']]);
   return hits <= REQUESTS_PER_HOUR;
 }

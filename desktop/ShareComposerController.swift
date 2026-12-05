@@ -162,7 +162,7 @@ final class ShareComposerController: NSObject {
             self?.loadMarkupPages(objectId: objectId, versionId: versionId, serverURL: serverURL, token: token)
         }
         view.actionTitle = actionTitle
-        let statusRequest = URLSession.shared.dataTask(with: serverURL.appendingPathComponent("api/sharing/status")) { [weak self] data, _, _ in
+        let statusRequest = LocalAPIAuth.dataTask(with: serverURL.appendingPathComponent("api/sharing/status")) { [weak self] data, _, _ in
             DispatchQueue.main.async {
                 guard let self, token == self.generation, let data,
                       let status = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
@@ -216,7 +216,7 @@ final class ShareComposerController: NSObject {
             guard let url = components?.url else { continue }
             var urlRequest = URLRequest(url: url)
             urlRequest.timeoutInterval = 20
-            let task = URLSession.shared.dataTask(with: urlRequest) { [weak self] data, _, _ in
+            let task = LocalAPIAuth.dataTask(with: urlRequest) { [weak self] data, _, _ in
                 DispatchQueue.main.async {
                     guard let self, token == self.generation else { return }
                     if endpoint == "preview" {
@@ -263,7 +263,7 @@ final class ShareComposerController: NSObject {
         view.isPDFLoading = true
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
-        let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+        let task = LocalAPIAuth.dataTask(with: request) { [weak self] data, response, _ in
             let document: PDFDocument?
             if let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode),
                let data, let parsed = PDFDocument(data: data), !parsed.isLocked, parsed.pageCount > 0 {
@@ -289,7 +289,7 @@ final class ShareComposerController: NSObject {
         view.isPictureLoading = true
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
-        let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+        let task = LocalAPIAuth.dataTask(with: request) { [weak self] data, response, _ in
             let ok = (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
             let picture = ok ? data.flatMap(NSImage.init(data:)) : nil
             DispatchQueue.main.async {
@@ -314,7 +314,7 @@ final class ShareComposerController: NSObject {
         view.markupPagesError = nil
         var request = URLRequest(url: url)
         request.timeoutInterval = Self.markupPagesTimeout
-        let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+        let task = LocalAPIAuth.dataTask(with: request) { [weak self] data, response, error in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             let pages = (200..<300).contains(status) ? data.flatMap(PDFDocument.init(data:)).flatMap { $0.pageCount > 0 ? $0 : nil } : nil
             let failure = pages == nil ? WorkspaceAPI.errorMessage(data: data, response: response, error: error) : nil

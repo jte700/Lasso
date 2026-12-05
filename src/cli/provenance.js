@@ -89,11 +89,12 @@ export class Provenance {
   /**
    * @param {{ db: import('node:sqlite').DatabaseSync, timeline: object, dependencies: object, workspace: object }} engine
    */
-  constructor({ db, timeline, dependencies, workspace }, { now = () => Date.now() } = {}) {
+  constructor({ db, timeline, dependencies, workspace, config = null }, { now = () => Date.now() } = {}) {
     this.db = db;
     this.timeline = timeline;
     this.dependencies = dependencies;
     this.workspace = workspace;
+    this.dataDir = config?.dataDir ?? timeline?.config?.dataDir ?? '';
     this.now = now;
   }
 
@@ -561,27 +562,35 @@ export class Provenance {
     // What they held once: every value a recorded change replaced or removed. Far fewer rows than every version.
     const names = new Map(folders.map((folder) => [folder.id, folder]));
     const seen = new Set();
-    const rows = this.db.prepare(`SELECT c.object_id, b.value_text, b.label, b.path, b.anchor_json, b.metadata_json, s.project_id
-      FROM object_changes c
-      JOIN snapshots s ON s.id = c.snapshot_id
-      JOIN scientific_objects o ON o.id = c.object_id
-      JOIN scientific_object_versions b ON b.id = c.before_version_id
-      WHERE s.project_id IN (${folders.map(() => '?').join(',')}) AND c.kind IN ('modified', 'removed')
-        AND o.object_type IN (${VALUE_TYPES.map(() => '?').join(',')})`).all(...folders.map((folder) => folder.id), ...VALUE_TYPES);
-    for (const row of rows) {
-      const key = numberKey(row.value_text);
-      if (!key || !keys.has(key) || seen.has(`${key}|${row.object_id}`)) continue;
-      seen.add(`${key}|${row.object_id}`);
-      const current = now.get(row.object_id)?.object ?? null;
-      if (current && numberKey(current.valueText) === key) continue;
-      const folder = names.get(row.project_id);
-      if (isOwn(folder.id, current?.path ?? row.path)) continue;
-      // A newer reader can name a file's cells anew, recording the old names as removed. The cell is still there.
-      if (!current && present.has(`${folder.id}|${row.path}|${row.label}`)) continue;
-      add(key, { objectId: row.object_id, folder: folder.name, path: current?.path ?? row.path, label: current?.label ?? row.label,
-        value: row.value_text, currentValue: current?.valueText ?? null, removed: !current, current: false,
-        place: current ? placeOf(current.anchor ?? null, current.metadata ?? {}, current.path)
-          : placeOf(parseJson(row.anchor_json), parseJson(row.metadata_json, {}), row.path) });
+    const MAX_HISTORICAL_ROWS = 200_000;
+    const folderIds = folders.map((folder) => folder.id);
+    const BATCH = 400;
+    let scanned = 0;
+    for (let offset = 0; offset < folderIds.length && scanned < MAX_HISTORICAL_ROWS; offset += BATCH) {
+      const slice = folderIds.slice(offset, offset + BATCH);
+      const iter = this.db.prepare(`SELECT c.object_id, b.value_text, b.label, b.path, b.anchor_json, b.metadata_json, s.project_id
+        FROM object_changes c
+        JOIN snapshots s ON s.id = c.snapshot_id
+        JOIN scientific_objects o ON o.id = c.object_id
+        JOIN scientific_object_versions b ON b.id = c.before_version_id
+        WHERE s.project_id IN (${slice.map(() => '?').join(',')}) AND c.kind IN ('modified', 'removed')
+          AND o.object_type IN (${VALUE_TYPES.map(() => '?').join(',')})`).iterate(...slice, ...VALUE_TYPES);
+      for (const row of iter) {
+        if (++scanned > MAX_HISTORICAL_ROWS) break;
+        const key = numberKey(row.value_text);
+        if (!key || !keys.has(key) || seen.has(`${key}|${row.object_id}`)) continue;
+        seen.add(`${key}|${row.object_id}`);
+        const current = now.get(row.object_id)?.object ?? null;
+        if (current && numberKey(current.valueText) === key) continue;
+        const folder = names.get(row.project_id);
+        if (isOwn(folder.id, current?.path ?? row.path)) continue;
+        // A newer reader can name a file's cells anew, recording the old names as removed. The cell is still there.
+        if (!current && present.has(`${folder.id}|${row.path}|${row.label}`)) continue;
+        add(key, { objectId: row.object_id, folder: folder.name, path: current?.path ?? row.path, label: current?.label ?? row.label,
+          value: row.value_text, currentValue: current?.valueText ?? null, removed: !current, current: false,
+          place: current ? placeOf(current.anchor ?? null, current.metadata ?? {}, current.path)
+            : placeOf(parseJson(row.anchor_json), parseJson(row.metadata_json, {}), row.path) });
+      }
     }
     return byKey;
   }

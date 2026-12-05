@@ -53,7 +53,7 @@ final class SourceChooserController: NSObject, NSTableViewDataSource, NSTableVie
         generation += 1
         let token = generation
         request?.cancel()
-        request = URLSession.shared.dataTask(with: serverURL.appendingPathComponent("api/workspace/source-library")) { [weak self] data, response, _ in
+        request = LocalAPIAuth.dataTask(with: serverURL.appendingPathComponent("api/workspace/source-library")) { [weak self] data, response, _ in
             DispatchQueue.main.async {
                 guard let self, token == self.generation, self.isVisible else { return }
                 guard (response as? HTTPURLResponse)?.statusCode == 200, let data,
