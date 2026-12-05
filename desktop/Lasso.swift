@@ -449,6 +449,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let driveMonitor = ExternalDriveMonitor()
     private let driveMenu = ExternalDriveMenu()
     private var hasUnreadDriveChange = false
+    /// How many things wait on the person, shown as a dot on the mascot.
+    private let notificationCounter = StatusNotificationCounter()
+    private let statusDot = StatusDotView()
     private var pendingDriveDialog = false
     private var driveNotice: ExternalDriveNoticePanel?
     private var driveNoticeDismissal: DispatchWorkItem?
@@ -711,13 +714,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func buildStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
-            button.image = MascotMark.menuBarImage()
+            button.image = StatusBadge.image(waiting: false)
+            statusDot.frame = button.bounds
+            statusDot.autoresizingMask = [.width, .height]
+            button.addSubview(statusDot)
             button.toolTip = "Lasso work directories"
             button.target = self
             button.action = #selector(toggleStatusPopover(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
             statusDrop = StatusItemDrop(button: button) { [weak self] paths in self?.showDocumentCheck(paths: paths) }
         }
+        notificationCounter.onChange = { [weak self] _ in self?.updateStatusBadge() }
         statusMenu.autoenablesItems = false
         addIsland.onHoldEnded = { [weak self] in
             self?.folderAddition = nil
@@ -730,7 +737,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = self.endRemovingDirectories()
             self.sortSwitchedOnFirst()
         }
+        updateStatusBadge()
         rebuildMenu()
+    }
+
+    /// A blue dot on the mascot while anything The Loop's bell lists, or an
+    /// unread drive change, waits on the person.
+    private func updateStatusBadge() {
+        guard let button = statusItem?.button else { return }
+        let count = notificationCounter.count + (hasUnreadDriveChange ? 1 : 0)
+        if statusDot.showing != (count > 0) {
+            button.image = StatusBadge.image(waiting: count > 0)
+            statusDot.showing = count > 0
+        }
+        button.setAccessibilityTitle(count == 0 ? "Lasso" : "Lasso, \(count) waiting")
     }
 
     /// Directories switched off while the menu was open move below the ones
@@ -1075,6 +1095,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func refreshWorkspace() {
+        if isServerReady { notificationCounter.refresh(base: server.url) }
         guard isServerReady, busyMessage == nil, workspaceRequest == nil,
               let base = server.url, let url = WorkspaceAPI.stateURL(base: base) else { return }
         workspaceGeneration += 1
@@ -1106,7 +1127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         drivePulseTimer?.invalidate()
         drivePulseTimer = nil
         statusItem.button?.alphaValue = 1
-        statusItem.button?.title = ""
+        updateStatusBadge()
         statusItem.button?.toolTip = "Lasso work directories"
         statusItem.button?.setAccessibilityLabel("Lasso")
         dismissDriveNotice()
@@ -1126,8 +1147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func announceDriveChange(_ message: String) {
         hasUnreadDriveChange = true
         guard let button = statusItem.button else { return }
-        button.title = " •"
-        button.imagePosition = .imageLeading
+        updateStatusBadge()
         button.toolTip = "Lasso — " + message
         button.setAccessibilityLabel("Lasso. " + message)
         drivePulseTimer?.invalidate()
