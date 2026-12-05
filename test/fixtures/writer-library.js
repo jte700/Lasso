@@ -49,10 +49,10 @@ export async function writerLibrary(t, { tools, environment = {}, overrides = {}
   return { app, sandbox, base: `http://127.0.0.1:${app.server.address().port}` };
 }
 
-/** A prompt posted to `agent`, and the events it answered with. */
-export async function written(base, agent, body) {
-  const response = await fetch(`${base}/api/writing`, { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ agent, ...body }) });
+/** A prompt posted to `agent`, and the events it answered with; `apiToken` is sent when the server asks for one. */
+export async function written(base, agent, body, { apiToken = null } = {}) {
+  const response = await fetch(`${base}/api/writing`, { method: 'POST', body: JSON.stringify({ agent, ...body }),
+    headers: { 'content-type': 'application/json', ...(apiToken ? { authorization: `Bearer ${apiToken}` } : {}) } });
   assert.equal(response.status, 200);
   return (await response.text()).trim().split('\n').map((entry) => JSON.parse(entry));
 }

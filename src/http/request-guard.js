@@ -8,6 +8,7 @@
 //    client that sends no Origin, such as the desktop app.
 
 import crypto from 'node:crypto';
+import { TOOL_PATH } from '../writing/tool-endpoint.js';
 
 const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -15,6 +16,10 @@ const SESSION_COOKIE = 'lasso_session';
 // Routes reachable without a per-launch bearer token: health probe and OAuth
 // callback (which verifies its own single-use cryptographic state token).
 const PUBLIC_API_PATHS = new Set(['/api/health', '/api/connections/callback']);
+// An AI writer's lookups (writing/tool-endpoint.js) are reached by a command line
+// tool Lasso starts, which cannot be handed the bearer token without it showing
+// in the process list and the tool's own logs. Each address carries a token of
+// its own, open only while that one run writes, and answers 404 to any other.
 
 function parseHost(value) {
   if (typeof value !== 'string' || !value) return null;
@@ -59,7 +64,7 @@ function cookieValue(header, name) {
 }
 
 export function requiresApiAuth(pathname) {
-  return pathname.startsWith('/api/') && !PUBLIC_API_PATHS.has(pathname);
+  return pathname.startsWith('/api/') && !PUBLIC_API_PATHS.has(pathname) && !pathname.startsWith(TOOL_PATH);
 }
 
 export function hasBearerToken(request, apiToken) {
