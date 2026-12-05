@@ -1,147 +1,146 @@
-// The picture at the top of The Loop's share dialog, after the invite card
-// the person chose: a spotlight falls on two phones; Lasso's 3D mascot pops
-// onto each, hearts drift up from them, and a glowing link appears between
-// them, leaving a few rays and a sparkle. It plays once as the step opens and
-// then holds still: a clock left running redraws the whole window every frame,
-// which took most of a core and made the dialog lag.
+// The share card's pieces (LoopShareFlow.swift), in The Loop's own look:
+// a way to share as a row, a setting as a row in a grouped box, the field
+// that turns typed addresses into tokens, and the card's close button.
 
-import Cocoa
 import SwiftUI
 
-/// The share dialog's colours: deep indigo under a cool spotlight.
-enum LoopShareLook {
-    static let top = LoopLook.rgb(0x2C2F8A)
-    static let middle = LoopLook.rgb(0x4044A8)
-    static let bottom = LoopLook.rgb(0x1B1E57)
-    static let light = LoopLook.rgb(0xCFEBFF)
-    static let lavender = LoopLook.rgb(0xB9B9F2)
-    static let ink = Color.white
-    static let ink2 = LoopLook.rgb(0xD9DAFF, 0.72)
-    static let ink3 = LoopLook.rgb(0xD9DAFF, 0.5)
-    static let field = Color.white.opacity(0.1)
-    static let chip = Color.white.opacity(0.08)
-    static let button = LoopLook.rgb(0xF2F3FF)
-    static let onButton = LoopLook.rgb(0x15174A)
-    /// A warning's amber, as Redacted's dot.
-    static let warning = LoopLook.rgb(0xFFC56B)
-}
-
-struct LoopShareScene: View {
-    @State private var start = Date()
-    /// Set once the intro has played; the clock stops and the last frame stays.
-    @State private var played = false
-    private let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    static let size = CGSize(width: 440, height: 230)
-    /// Seconds the intro takes: the last heart has risen and the badge's glow has gone by then.
-    static let introLength = 3.0
+/// A small heading over a group, as New Review's.
+struct LoopShareSectionLabel: View {
+    let text: String
 
     var body: some View {
-        TimelineView(.animation(paused: still || played)) { context in
-            let elapsed = still || played ? Self.introLength : context.date.timeIntervalSince(start)
-            let time = LoopDemoTime(t: elapsed, loop: .infinity)
-            ZStack(alignment: .topLeading) {
-                spotlight
-                phone(lean: -13).position(x: 150, y: 150)
-                phone(lean: 13).position(x: 290, y: 150)
-                hearts(time)
-                badge(time)
+        Text(text).font(LoopTheme.sectionFont).foregroundStyle(LoopLook.ink3)
+    }
+}
+
+/// One way of sharing: its icon, name and what it means, a check when chosen.
+struct LoopShareWayRow: View {
+    let way: LoopShareWay
+    /// Why this file cannot be shared this way; the row is dimmed and says so.
+    let reason: String?
+    let chosen: Bool
+    let choose: () -> Void
+
+    var body: some View {
+        LoopHover { hovering in
+            Button(action: choose) {
+                HStack(spacing: 12) {
+                    LoopLucideIcon(icon: way.icon, size: 15, color: chosen ? LoopLook.ink : LoopLook.ink2)
+                        .frame(width: 30, height: 30)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(LoopLook.lift))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(way.title).font(LoopLook.font(13.5, .medium)).foregroundStyle(LoopLook.ink)
+                        Text(reason ?? way.detail).font(LoopLook.font(12)).foregroundStyle(LoopLook.ink3)
+                            .lineLimit(1).truncationMode(.tail)
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(LoopLook.sky)
+                        .opacity(chosen ? 1 : 0)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 50)
+                .background(RoundedRectangle(cornerRadius: LoopLook.rowRadius, style: .continuous)
+                    .fill(chosen ? LoopLook.raise : (hovering && reason == nil ? LoopTheme.cardHover : .clear)))
+                .overlay(RoundedRectangle(cornerRadius: LoopLook.rowRadius, style: .continuous)
+                    .strokeBorder(chosen ? LoopLook.line : .clear, lineWidth: 1))
+                .contentShape(Rectangle())
             }
-            .frame(width: Self.size.width, height: Self.size.height)
+            .buttonStyle(.plain)
+            .disabled(reason != nil)
+            .opacity(reason == nil ? 1 : 0.45)
+            .animation(.easeOut(duration: 0.12), value: chosen)
         }
-        // The mascots draw themselves, outside the clock: each pops in once and then follows the pointer.
-        .overlay(alignment: .topLeading) {
-            LoopMascot3D(look: (.sky, .happy), entrance: 0.35)
-                .frame(width: 104, height: 104)
-                .offset(x: 128, y: 60)
-            LoopMascot3D(look: (.rope, .happy), entrance: 0.55)
-                .frame(width: 104, height: 104)
-                .offset(x: 208, y: 60)
+        .accessibilityLabel("\(way.title). \(reason ?? way.detail)")
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
+/// A setting in the send step's grouped box: icon and name at the left, its control at the right.
+struct LoopShareSettingRow<Control: View>: View {
+    let icon: LoopLucide
+    let title: String
+    @ViewBuilder var control: () -> Control
+
+    var body: some View {
+        HStack(spacing: 10) {
+            LoopLucideIcon(icon: icon, size: 14, color: LoopLook.ink2).frame(width: 20)
+            Text(title).font(LoopLook.font(13)).foregroundStyle(LoopLook.ink)
+            Spacer(minLength: 8)
+            control()
         }
-        .frame(width: Self.size.width, height: Self.size.height)
-        .clipped()
-        .accessibilityHidden(true)
-        .task {
-            guard (try? await Task.sleep(nanoseconds: UInt64(Self.introLength * 1_000_000_000))) != nil else { return }
-            played = true
+        .padding(.horizontal, 10)
+        .frame(height: 40)
+    }
+}
+
+/// Addresses as tokens, and a field for one more.
+struct LoopShareAddressField: View {
+    @Binding var recipients: [String]
+    @Binding var draft: String
+    var focused: FocusState<Bool>.Binding
+    let submit: () -> Void
+    let typed: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            LoopLucideIcon(icon: .mail, size: 14, color: LoopLook.ink3)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(recipients, id: \.self, content: token)
+                    TextField("", text: $draft, prompt: Text(verbatim: recipients.isEmpty ? "Add an email" : "Add another")
+                        .foregroundColor(LoopLook.ink3))
+                        .textFieldStyle(.plain)
+                        .font(LoopLook.font(13))
+                        .foregroundStyle(LoopLook.ink)
+                        .frame(minWidth: 150)
+                        .focused(focused)
+                        .onSubmit(submit)
+                        .onChange(of: draft) { _ in typed() }
+                }
+            }
         }
+        .padding(.horizontal, 10)
+        .frame(height: 38)
+        .background(RoundedRectangle(cornerRadius: LoopLook.rowRadius, style: .continuous).fill(LoopLook.raise))
+        .overlay(RoundedRectangle(cornerRadius: LoopLook.rowRadius, style: .continuous)
+            .strokeBorder(focused.wrappedValue ? LoopLook.sky.opacity(0.55) : LoopLook.line, lineWidth: 1))
+        .contentShape(Rectangle())
+        .onTapGesture { focused.wrappedValue = true }
     }
 
-    /// A cone of cool light from the top, and a lighter band where the phones stand.
-    private var spotlight: some View {
-        ZStack {
-            RadialGradient(colors: [LoopShareLook.light.opacity(0.95), LoopShareLook.lavender.opacity(0.45), .clear],
-                           center: UnitPoint(x: 0.5, y: -0.05), startRadius: 4, endRadius: 190)
-                .scaleEffect(x: 0.9, y: 1.25, anchor: .top)
-            LinearGradient(colors: [.clear, LoopShareLook.lavender.opacity(0.22), .clear],
-                           startPoint: UnitPoint(x: 0.5, y: 0.62), endPoint: UnitPoint(x: 0.5, y: 0.98))
-        }
-        .frame(width: Self.size.width, height: Self.size.height)
-        .allowsHitTesting(false)
-    }
-
-    /// A phone standing at a lean, its screen catching the light.
-    private func phone(lean: Double) -> some View {
-        ZStack(alignment: .top) {
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .fill(LinearGradient(colors: [LoopLook.rgb(0xE9E9F6), LoopLook.rgb(0xA4A5C8)], startPoint: .top, endPoint: .bottom))
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .strokeBorder(Color.black, lineWidth: 4)
-            Capsule().fill(Color.black).frame(width: 22, height: 5).padding(.top, 6)
-        }
-        .frame(width: 76, height: 140)
-        .shadow(color: .black.opacity(0.35), radius: 10, y: 6)
-        .rotationEffect(.degrees(lean))
-    }
-
-    /// Little hearts that drift up from each mascot and hang there, bobbing.
-    private func hearts(_ time: LoopDemoTime) -> some View {
-        let drifting: [(x: CGFloat, y: CGFloat, size: CGFloat, color: Color, at: Double)] = [
-            (122, 150, 15, LoopLook.rgb(0x7884FF), 1.0), (196, 66, 13, LoopLook.rgb(0x8E97FF), 1.2),
-            (318, 156, 16, Color.white.opacity(0.9), 1.1), (246, 62, 12, Color.white.opacity(0.8), 1.35),
-        ]
-        return ZStack(alignment: .topLeading) {
-            ForEach(Array(drifting.enumerated()), id: \.offset) { index, heart in
-                let shown = time.ramp(heart.at, heart.at + 0.5, curve: .back)
-                let rise = 22 * CGFloat(time.ramp(heart.at, heart.at + 1.2, curve: .out))
-                let bob = 3 * CGFloat(sin(time.t * 1.8 + Double(index)))
-                Image(systemName: "heart.fill")
-                    .font(.system(size: heart.size))
-                    .foregroundStyle(heart.color)
-                    .shadow(color: heart.color.opacity(0.6), radius: 6)
-                    .scaleEffect(shown)
-                    .opacity(min(1, shown))
-                    .position(x: heart.x, y: heart.y - rise + (time.t > heart.at + 1.2 ? bob : 0))
+    private func token(_ address: String) -> some View {
+        HStack(spacing: 5) {
+            Text(address).font(LoopLook.font(12.5, .medium)).foregroundStyle(LoopLook.ink).lineLimit(1)
+            Button { recipients = recipients.filter { $0 != address } } label: {
+                LoopLucideIcon(icon: .x, size: 10, color: LoopLook.ink2)
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Remove \(address)")
         }
+        .padding(.leading, 9).padding(.trailing, 7)
+        .frame(height: 24)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(LoopLook.lift))
     }
+}
 
-    /// A glowing link between the two that swells and fades, leaving rays and a sparkle.
-    private func badge(_ time: LoopDemoTime) -> some View {
-        let glow = time.span(1.5, 2.6, edge: 0.3)
-        let pop = time.ramp(1.5, 1.85, curve: .back)
-        let rays = time.ramp(1.8, 2.3, curve: .out)
-        return ZStack {
-            Circle().fill(Color.white.opacity(0.9)).frame(width: 80, height: 80).blur(radius: 24).opacity(glow)
-            ZStack {
-                Circle().fill(RadialGradient(colors: [Color.white, LoopShareLook.light], center: .center, startRadius: 2, endRadius: 30))
-                Circle().strokeBorder(Color.white, lineWidth: 2)
-                LoopLucideIcon(icon: .link, size: 22, color: LoopLook.rgb(0x4F5BEF))
+/// The card's close button, at its top right.
+struct LoopShareCloseButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        LoopHover { hovering in
+            Button(action: action) {
+                LoopLucideIcon(icon: .x, size: 13, color: hovering ? LoopLook.ink : LoopLook.ink2)
+                    .frame(width: 26, height: 26)
+                    .background(Circle().fill(hovering ? LoopLook.raise : .clear))
+                    .contentShape(Circle())
             }
-            .frame(width: 54, height: 54)
-            .scaleEffect(pop)
-            .opacity(glow)
-            ForEach(0..<5, id: \.self) { ray in
-                Capsule().fill(Color.white.opacity(0.75))
-                    .frame(width: 2.5, height: 9)
-                    .offset(y: -42)
-                    .rotationEffect(.degrees(Double(ray - 2) * 22))
-                    .opacity(rays * (time.t > 2.6 ? 0.85 : 1))
-            }
-            Image(systemName: "sparkle").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.white)
-                .offset(x: 46, y: -40)
-                .scaleEffect(rays)
-                .opacity(rays * (0.75 + 0.25 * sin(time.t * 2.4)))
+            .buttonStyle(.plain)
+            .keyboardShortcut(.cancelAction)
+            .help("Close")
+            .accessibilityLabel("Close")
         }
-        .position(x: 220, y: 62)
     }
 }

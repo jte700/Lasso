@@ -5477,22 +5477,15 @@ do {
         check(LoopShareAddress.valid("sam@harbor.co") && !LoopShareAddress.valid("sam@harbor")
               && !LoopShareAddress.valid("sam harbor.co") && !LoopShareAddress.valid(""),
               "only what looks like an email address becomes a recipient")
-        var rows = LoopSpringRows(count: 3, row: 56, pad: 6)
-        rows.hover(0)
-        check(rows.highlight.top == 6 && rows.highlight.height == 56, "the highlight starts on its row at once, with no slide")
-        for _ in 0..<72 { rows.step(1.0 / 240) }
-        rows.hover(2)
-        var stretched = 0.0
-        for _ in 0..<120 { rows.step(1.0 / 240); stretched = max(stretched, rows.highlight.height) }
-        check(stretched > 80, "moving down two rows, the highlight stretches as its leading edge runs ahead")
-        for _ in 0..<480 { rows.step(1.0 / 240) }
-        check(abs(rows.highlight.top - 118) < 0.5 && abs(rows.highlight.height - 56) < 0.5,
-              "and settles on the new row, its own height again")
-        rows.choose(1)
-        check(rows.presses[1].x == 0.955 && rows.ticks[1].t == 1 && rows.ticks[0].t == 0,
-              "choosing a row draws its check and gives it a little press")
-        check(LoopSpringRows.delay(0) == 0.05 && abs(LoopSpringRows.delay(2) - 0.14) < 1e-9,
-              "rows fall in 45 milliseconds apart, as the component's stagger is")
+        let sheetOptions = LoopShareOptions(filename: "deck-loads.xlsx")
+        check(sheetOptions.first == .whole && sheetOptions.allows(.redacted) && sheetOptions.reason(.marked) != nil,
+              "the share card works out once which ways a spreadsheet allows, and why marking up is not one")
+        check(sheetOptions.step(from: .whole, by: 1) == .redacted && sheetOptions.step(from: .redacted, by: 1) == nil
+              && sheetOptions.step(from: .redacted, by: -1) == .whole,
+              "down and up pass over a way the file cannot use and stop at either end")
+        let videoOptions = LoopShareOptions(filename: "site.mp4")
+        check(videoOptions.step(from: .whole, by: 1) == nil && videoOptions.first == .whole,
+              "a video offers no other way to move to")
         typealias Chips = LoopChipSearch
         let recents = ["dashboards", "empty states", "pricing pages"]
         let terms = ["dashboards", "data tables", "dark mode", "empty states", "onboarding", "pricing pages"]

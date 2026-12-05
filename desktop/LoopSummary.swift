@@ -405,104 +405,43 @@ enum LoopShareWay: CaseIterable, Identifiable {
 enum LoopShareAddress {
     /// Whether what was typed looks enough like an address to become a token.
     static func valid(_ text: String) -> Bool {
-        text.range(of: #"^[^@\s]+@[^@\s]+\.[^@\s]+$"#, options: .regularExpression) != nil
+        pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
+
+    /// Compiled once: the field checks what was typed on every key.
+    private static let pattern = try! NSRegularExpression(pattern: #"^[^@\s]+@[^@\s]+\.[^@\s]+$"#)
 }
 
-/// The Spring Dropdown's rows without the dropdown (designbookmark.com
-/// motion studies): rows that fall in one after another, a highlight that
-/// stretches from row to row, its leading edge stiff and its trailing edge
-/// soft, a check that draws itself on the chosen row, and a small press as a
-/// row is chosen. Its springs are the component's own.
-struct LoopSpringRows {
-    static let enter = (k: 300.0, c: 24.0)
-    static let tick = (k: 260.0, c: 26.0)
-    static let lead = (k: 620.0, c: 36.0)
-    static let trail = (k: 200.0, c: 20.0)
-    static let fade = (k: 400.0, c: 32.0)
-    static let press = (k: 500.0, c: 18.0)
-    /// Rows fall in this far apart, after a short wait.
-    static let stagger = 0.045
-    static let firstDelay = 0.05
+/// What the share card works out once for a file, rather than on every
+/// redraw: which ways it can be shared, why the others cannot, the way it
+/// opens on, and the way ↑ or ↓ reaches from another.
+struct LoopShareOptions {
+    private let reasons: [LoopShareWay: String]
 
-    let count: Int
-    let row: Double
-    let pad: Double
-    let reduce: Bool
-    private(set) var top: LoopSpring
-    private(set) var bottom: LoopSpring
-    private(set) var glow = LoopSpring(0, fade.k, fade.c)
-    private(set) var shown: [LoopSpring]
-    private(set) var ticks: [LoopSpring]
-    private(set) var presses: [LoopSpring]
-    private(set) var hovered: Int?
-
-    init(count: Int, row: Double, pad: Double, reduce: Bool = false) {
-        self.count = count
-        self.row = row
-        self.pad = pad
-        self.reduce = reduce
-        top = LoopSpring(pad, Self.lead.k, Self.lead.c)
-        bottom = LoopSpring(pad + row, Self.lead.k, Self.lead.c)
-        shown = (0..<count).map { _ in LoopSpring(0, Self.enter.k, reduce ? 2 * Self.enter.k.squareRoot() : Self.enter.c) }
-        ticks = (0..<count).map { _ in LoopSpring(0, Self.tick.k, reduce ? 2 * Self.tick.k.squareRoot() : Self.tick.c) }
-        presses = (0..<count).map { _ in LoopSpring(1, Self.press.k, reduce ? 2 * Self.press.k.squareRoot() : Self.press.c) }
+    init(filename: String) {
+        reasons = Dictionary(uniqueKeysWithValues: LoopShareWay.allCases.compactMap { way in
+            way.unavailable(for: filename).map { (way, $0) }
+        })
     }
 
-    /// When each row starts to fall in.
-    static func delay(_ index: Int) -> Double { firstDelay + Double(index) * stagger }
+    /// Why this file cannot be shared that way, or nil when it can.
+    func reason(_ way: LoopShareWay) -> String? { reasons[way] }
 
-    mutating func show(_ index: Int) { shown[index].t = 1 }
+    func allows(_ way: LoopShareWay) -> Bool { reasons[way] == nil }
 
-    /// Moves the highlight to a row: at once the first time, and otherwise
-    /// with the edge it moves toward leading and the other trailing, so it stretches.
-    mutating func hover(_ index: Int) {
-        guard index != hovered, index >= 0, index < count else { return }
-        let from = pad + Double(index) * row
-        if hovered == nil || glow.x < 0.05 {
-            top.x = from; top.t = from; top.v = 0
-            bottom.x = from + row; bottom.t = from + row; bottom.v = 0
-        } else {
-            let down = index > (hovered ?? index)
-            if down { bottom.tune(Self.lead, reduce: reduce); top.tune(Self.trail, reduce: reduce) }
-            else { top.tune(Self.lead, reduce: reduce); bottom.tune(Self.trail, reduce: reduce) }
-            top.t = from
-            bottom.t = from + row
+    /// The first way this file can be shared.
+    var first: LoopShareWay { LoopShareWay.allCases.first(where: allows) ?? .whole }
+
+    /// The way above (-1) or below (1), passing over ones this file cannot use; nil at either end.
+    func step(from way: LoopShareWay, by direction: Int) -> LoopShareWay? {
+        let ways = LoopShareWay.allCases
+        guard var index = ways.firstIndex(of: way) else { return nil }
+        index += direction
+        while ways.indices.contains(index) {
+            if allows(ways[index]) { return ways[index] }
+            index += direction
         }
-        hovered = index
-        glow.t = 1
-    }
-
-    /// Chooses a row: its check draws, the others' fade, and it gives a little under the press.
-    mutating func choose(_ index: Int) {
-        for i in 0..<count { ticks[i].t = i == index ? 1 : 0 }
-        presses[index].x = 0.955
-    }
-
-    /// Chosen before the rows have shown, as the choice a page opens with: drawn already.
-    mutating func settle(on index: Int) {
-        for i in 0..<count {
-            ticks[i].x = i == index ? 1 : 0
-            ticks[i].t = ticks[i].x
-        }
-    }
-
-    mutating func step(_ dt: Double) {
-        top.step(dt); bottom.step(dt); glow.step(dt)
-        for i in 0..<count { shown[i].step(dt); ticks[i].step(dt); presses[i].step(dt) }
-    }
-
-    var settled: Bool {
-        top.settled && bottom.settled && glow.settled && shown.allSatisfy(\.settled) && ticks.allSatisfy(\.settled)
-            && presses.allSatisfy(\.settled)
-    }
-
-    /// The highlight's top and height, kept at least a little tall and inside the panel.
-    var highlight: (top: Double, height: Double) {
-        let lowest = pad + Double(count) * row
-        let upper = min(max(min(top.x, bottom.x - 16), pad), lowest - 16)
-        let lower = min(max(bottom.x, upper + 16), lowest)
-        return (upper, lower - upper)
+        return nil
     }
 }
 
