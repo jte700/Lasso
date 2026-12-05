@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import { createApplication } from '../src/server.js';
+import { openDatabase } from '../src/db.js';
 import { fairDirectoryBudgets, MAX_LOOP_REVIEW } from '../src/loop/service.js';
 import { recentHistory, MAX_HISTORY_ENTRIES } from '../src/loop/history.js';
 import { linkReviewItems } from '../src/loop/review.js';
@@ -22,7 +24,7 @@ async function httpJson(baseUrl, pathname, { method = 'GET', body = null } = {})
   return { status: response.status, headers: response.headers, json: text ? JSON.parse(text) : null };
 }
 
-test('Migration 038 installs scalability indexes and notification dismissal table idempotently', async (t) => {
+test('Migration 039 installs scalability indexes and notification dismissal table idempotently', async (t) => {
   // Arrange
   const dataDir = tempDir('lasso-mig38-');
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
@@ -49,6 +51,33 @@ test('Migration 038 installs scalability indexes and notification dismissal tabl
     'review_comments_approval_idx',
   ]) {
     assert.ok(indexes.has(name), `expected index ${name} to exist`);
+  }
+});
+
+test('A library that ran this branch\'s migration as 038 still gains review priority and the dismissal table', () => {
+  // Arrange: every migration through 037, then the scalability migration recorded as 38.
+  const root = tempDir('lasso-mig38-clash-');
+  const databasePath = path.join(root, 'test.sqlite');
+  try {
+    const legacy = new DatabaseSync(databasePath);
+    for (const name of fs.readdirSync('migrations').sort().filter((item) => Number(item.split('_')[0]) <= 37)) {
+      legacy.exec(fs.readFileSync(path.join('migrations', name), 'utf8'));
+    }
+    legacy.exec(fs.readFileSync(path.join('migrations', '039_scalability_and_notifications.sql'), 'utf8')
+      .replace('VALUES (39,', 'VALUES (38,'));
+    legacy.close();
+
+    // Act
+    const db = openDatabase({ databasePath });
+    const priority = db.prepare('PRAGMA table_info(review_requests)').all().some((column) => column.name === 'priority');
+    const dismissals = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'loop_dismissed_notifications'").get();
+    db.close();
+
+    // Assert
+    assert.ok(priority, 'review_requests.priority is added though version 38 was already recorded');
+    assert.ok(dismissals, 'the dismissal table is kept');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 

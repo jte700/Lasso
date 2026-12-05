@@ -235,7 +235,7 @@ export class ReviewRecords {
       }
     }
     return rows.map((row) => ({
-      id: row.id, projectId: row.project_id, number: row.number, title: row.title, note: row.note, at: row.created_at,
+      id: row.id, projectId: row.project_id, number: row.number, title: row.title, note: row.note, priority: row.priority, at: row.created_at,
       requestedBy: actorOf(row, 'by'),
       approved: row.approved_at ? { at: row.approved_at, by: actorOf(row, 'approver') } : null,
       paths: filesByReq.get(row.id) ?? [],

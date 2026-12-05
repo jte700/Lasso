@@ -147,6 +147,13 @@ export function openDatabase(config) {
     }
   }
 
+  // A library run on the scalability branch before it merged recorded that
+  // branch's migration as 38, so main's 038 (review priority) was never applied.
+  if (hasTable('review_requests') && !columnsOf('review_requests').has('priority')) {
+    db.exec(fs.readFileSync(path.join(migrationDirectory, '038_review_priority.sql'), 'utf8')
+      .replace(/INSERT OR IGNORE INTO schema_migrations[\s\S]*$/, ''));
+  }
+
   // Directory identity columns are added idempotently, because maintenance
   // and upgrade paths replay numbered migrations over an existing schema.
   // Removing a folder from the menu keeps its history for re-adding; a

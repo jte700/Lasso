@@ -42,4 +42,4 @@ CREATE TABLE IF NOT EXISTS loop_dismissed_notifications (
 ) WITHOUT ROWID;
 
 INSERT OR IGNORE INTO schema_migrations(version, applied_at)
-VALUES (38, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+VALUES (39, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
