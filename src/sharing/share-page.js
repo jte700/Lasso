@@ -7,7 +7,9 @@ import { recipientExcerptText, shareDownloadOptions } from './share-download.js'
 import { shareConversions } from './share-conversion.js';
 import { MARKDOWN_STYLE, isMarkdownPath, markdownBlockHtml, markdownInlineHtml } from './markdown.js';
 import { isPresentationPath } from '../dependencies/presentation-extraction.js';
-import { RECIPIENT_FAVICON, RECIPIENT_STYLE } from './share-page-style.js';
+import { RECIPIENT_STYLE } from './share-page-style.js';
+import { LOGO_FAVICON, logoImage } from './lasso-logo.js';
+import { RECIPIENT_FONT_FACE } from './share-font.js';
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (character) => (
@@ -84,21 +86,21 @@ const STYLE = `
 function page(title, body, bodyClass = '', { recipientStyle = bodyClass === 'shared-recipient' } = {}) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">${bodyClass === 'shared-recipient' ? `<link rel="icon" href="${RECIPIENT_FAVICON}">` : ''}
-<title>${escapeHtml(title)}</title><style>${STYLE}${MARKDOWN_STYLE}${CODE_SYNTAX_STYLE}${recipientStyle ? RECIPIENT_STYLE : ''}</style></head>
+<meta name="viewport" content="width=device-width, initial-scale=1">${bodyClass === 'shared-recipient' ? `<link rel="icon" href="${LOGO_FAVICON}">` : ''}
+<title>${escapeHtml(title)}</title><style>${STYLE}${MARKDOWN_STYLE}${CODE_SYNTAX_STYLE}${recipientStyle ? RECIPIENT_FONT_FACE + RECIPIENT_STYLE : ''}</style></head>
 <body class="${escapeHtml(bodyClass)}"><main>${body}</main></body></html>`;
 }
 
 /** The bar across every recipient page: Lasso's name, what the page is, and the downloads if there are any. */
 function recipientToolbar({ label = 'Shared source', actions = '' } = {}) {
-  return `<header class="shared-toolbar"><div class="shared-brand">${icon('lasso')}<span>Lasso</span>${label ? `<span class="shared-toolbar-label">${label}</span>` : ''}</div>${actions}</header>`;
+  return `<header class="shared-toolbar"><div class="shared-brand">${logoImage(24)}<span>Lasso</span>${label ? `<span class="shared-toolbar-label">${label}</span>` : ''}</div>${actions}</header>`;
 }
 
 /** A page with one thing to say: why a link shows nothing, or where Lasso is. */
 function messagePage(title, heading, message, label) {
   return page(title, `
     ${recipientToolbar({ label })}
-    <section class="shared-state"><span class="shared-state-mark">${icon('lasso')}</span><h1>${escapeHtml(heading)}</h1><p>${escapeHtml(message)}</p></section>
+    <section class="shared-state"><span class="shared-state-mark">${logoImage(64)}</span><h1>${escapeHtml(heading)}</h1><p>${escapeHtml(message)}</p></section>
   `, 'shared-recipient');
 }
 
@@ -190,8 +192,6 @@ function renderFullDocument(document, redactions, requireRedacted = false) {
 }
 
 function icon(name) {
-  // Use the same mark as the main website, with the toolbar's theme color.
-  if (name === 'lasso') return '<svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><g stroke-width="2"><ellipse cx="15" cy="12" rx="11" ry="7.5" transform="rotate(-10 15 12)"/><path d="M19.5 18.6c1.6 3.2 4.6 4.6 7.6 9.4"/><circle cx="19.3" cy="18.4" r="2" fill="currentColor" stroke="none"/></g></svg>';
   const paths = {
     check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     document: '<path d="M6 3.5h8l4 4V21H6Z"/><path d="M14 3.5v4h4M9 12h6M9 16h6"/>',
@@ -351,7 +351,7 @@ function recipientView(resolved, token, preview, document = null) {
     : !redacted && scope !== 'MARKED' && source.location && source.location !== '—' ? source.location : '';
   const counted = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
   const stats = hasTable ? `${counted(preview.rows.length, 'row')} · ${counted(preview.headers.length, 'column')}`
-    : redacted && document?.kind === 'table' ? `${document.sheets?.length ?? 0} worksheets`
+    : redacted && document?.kind === 'table' ? `${document.sheets?.length ?? 0} worksheet${document.sheets?.length === 1 ? '' : 's'}`
       : drawing && document?.kind === 'model-plan' ? 'Plan view'
         : model && document?.kind === 'model-plan' ? escapeHtml(document.view ?? '')
           : deck && scope === 'DOCUMENT' && document?.styles ? `${document.styles.filter((style) => style.type === 'heading').length} slides` : '';

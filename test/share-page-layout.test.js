@@ -94,7 +94,7 @@ test('Recipient pages carry the Lasso mark as their tab icon, inside what the pa
   const html = renderSharePage(resolved(), 'token', tablePreview);
 
   // Assert
-  assert.match(html, /<link rel="icon" href="data:image\/svg\+xml,/);
+  assert.match(html, /<link rel="icon" href="data:image\/svg\+xml;base64,/);
 });
 
 test('On a phone the page keeps a 16px gutter and its downloads fill their own row', () => {
@@ -154,4 +154,42 @@ test('Scrollbars on a shared table are a quiet grey, not a dark bar', () => {
 
   // Assert
   assert.match(html, /\.shared-recipient :is\(\.document-table,\.shared-context-table\)::-webkit-scrollbar-thumb\{background:color-mix\(in srgb,var\(--text\) 28%,transparent\)/);
+});
+
+test('Recipient pages wear the app icon: the mascot on its ink tile in the toolbar and as the tab icon', () => {
+  // Act
+  const html = renderSharePage(resolved(), 'token', tablePreview);
+  const toolbar = between(html, '<header class="shared-toolbar">', '</header>');
+  const picture = (source) => Buffer.from(source.split('base64,')[1], 'base64').toString('utf8');
+  const logo = toolbar.match(/<img class="lasso-logo" src="(data:image\/svg\+xml;base64,[^"]+)" width="24" height="24" alt="">/);
+  const favicon = html.match(/<link rel="icon" href="([^"]+)"/)[1];
+
+  // Assert
+  assert.ok(logo, 'the toolbar shows the logo');
+  assert.match(picture(logo[1]), /fill="#0a0b0d"/);
+  assert.match(picture(favicon), /fill="#0a0b0d"/);
+  assert.doesNotMatch(html, /<ellipse cx="15" cy="12"/, 'the old lariat mark is gone');
+});
+
+test('The logo is a picture carried in the page, so its drawing never reads as shared text', () => {
+  // Act
+  const html = renderUnavailable('EXPIRED');
+  const body = between(html, '<body', '</body>');
+
+  // Assert
+  assert.doesNotMatch(body, /<path /);
+  assert.match(between(html, '<section class="shared-state">', '</section>'), /<img class="lasso-logo"[^>]*width="64"/);
+});
+
+test('Recipient pages are set in Figtree, carried in the page, which the page\'s policy lets it load', async () => {
+  // Arrange
+  const { SHARE_PAGE_HEADERS } = await import('../src/http/responses.js');
+
+  // Act
+  const html = renderSharePage(resolved(), 'token', tablePreview);
+
+  // Assert
+  assert.match(html, /@font-face\{font-family:"Figtree";[^}]*src:url\(data:font\/woff;base64,[A-Za-z0-9+/=]{1000,}\)/);
+  assert.match(html, /body\.shared-recipient\{[^}]*font-family:"Figtree"/);
+  assert.match(SHARE_PAGE_HEADERS['content-security-policy'], /font-src data:/);
 });
