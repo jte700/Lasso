@@ -10,15 +10,27 @@
     el.addEventListener('click', act);
     el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); act(); } });
   };
-  const replay = (el, cls, ms) => {
-    el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls);
-    clearTimeout(el._quirkTimer);
-    el._quirkTimer = setTimeout(() => el.classList.remove(cls), ms);
-  };
-
-  // Security: pressing the mascot makes it shake its head, and the ring shows it is locked.
+  // Security: pressing the mascot makes it shake its head while the ring lights up, the shield
+  // bumps and shines, and "Stays on your computer" shows. These play over the hero's own looping
+  // animations rather than replacing them, so nothing they interrupt restarts or jumps afterwards;
+  // each starts and ends on whatever the loop is showing at that moment.
+  const SKY = (a) => `rgb(142 197 244 / ${a})`;
   function vault(pet) {
-    pressable(pet, () => replay(pet, 'nope', 1600));
+    const $ = (s) => pet.querySelector(s);
+    const face = $('.pet-face');
+    const ring = $('.vault-ring');
+    const shield = $('.vault-shield svg');
+    const glint = $('.shield-glint');
+    const lock = $('.vault-lock');
+    const ease = 'cubic-bezier(.22, 1, .36, 1)';
+    pressable(pet, () => {
+      if (still) return;
+      face?.animate([{ rotate: '0deg' }, { rotate: '-9deg', offset: .2 }, { rotate: '8deg', offset: .45 }, { rotate: '-4deg', offset: .7 }, { rotate: '0deg' }], { duration: 600, easing: 'ease-in-out' });
+      ring?.animate([{ offset: .2, borderColor: SKY(1), boxShadow: `0 0 0 5px ${SKY(.2)}, 0 0 36px ${SKY(.4)}` }], { duration: 900, easing: 'ease-out' });
+      shield?.animate([{ scale: 1, rotate: '0deg' }, { scale: 1.14, rotate: '-7deg', offset: .25 }, { scale: .97, rotate: '2deg', offset: .6 }, { scale: 1, rotate: '0deg' }], { duration: 600, easing: ease });
+      glint?.animate([{ transform: 'translateX(-60px)' }, { transform: 'translateX(70px)' }], { duration: 700, easing: 'ease-out' });
+      lock?.animate([{ offset: .1, opacity: 1, scale: 1 }, { offset: .8, opacity: 1, scale: 1 }], { duration: 1600, easing: ease });
+    });
   }
 
   // Benchmarks: real prompts from the typing test, typed a key at a time.

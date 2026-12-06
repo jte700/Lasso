@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lasso recordings</title>
+<!-- The homepage's films, drawn as close-up screen recordings in the manner of superlogical.com/rex: Outlook's
+     compose window rebuilt from a capture of it (kit.js), Lasso's own card and pills at their measured sizes,
+     and a lens that keeps the working part sharp. ?film=<name from films/>&theme=light|dark, ?t=<ms> to hold. -->
+<link rel="stylesheet" href="kit.css">
+</head>
+<body>
+<div id="stage">
+  <div id="screen"><div class="wall"></div><div id="scene"></div></div>
+  <div class="lens" id="lens"></div>
+</div>
+<script type="module">
+  const film = new URLSearchParams(location.search).get('film') || 'hero';
+  await import(`./films/${film}.js`);
+</script>
+</body>
+</html>

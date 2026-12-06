@@ -1,0 +1,181 @@
+/* The recordings' parts. Sizes are the Mac's points; film.js scales the screen into the stage, and render.mjs
+   pictures the stage at twice its size. Outlook's numbers are measured from its own compose window
+   (Outlook 16.115, macOS 26), Lasso's card from AssistBoxView. */
+@font-face { font-family: Aptos; src: url("/outlook-fonts/Aptos.ttf"); }
+@font-face { font-family: Aptos; font-weight: 600; src: url("/outlook-fonts/Aptos-SemiBold.ttf"); }
+:root {
+  --ink: #000; --ghost: rgba(0, 0, 0, .5); --caret: #0a6cff; --select: #b3d7ff;
+  --glass: rgba(241, 241, 241, .9); --label: rgba(0, 0, 0, .85); --second: rgba(0, 0, 0, .5);
+  --sep: rgba(0, 0, 0, .075); --rowsep: rgba(0, 0, 0, .06);
+  --tint: 31, 122, 240; --sel-a: .16;
+  --green: #34c759; --green-row: rgba(52, 199, 89, .14); --green-ink: #28a745;
+  --table: #fbfbfb; --table-edge: rgba(0, 0, 0, .1); --grid: rgba(0, 0, 0, .06);
+  --key-face: #fff; --key-lip: #bdbdbd; --key-edge: rgba(0, 0, 0, .12);
+  --btn-main: #fff; --btn-main-ink: #000; --btn: rgba(0, 0, 0, .075);
+  /* Outlook in its light look, Fluent's neutral colours. */
+  --ol-title: #f6f6f6; --ol-title-ink: #242424; --ol-bar: #ebebeb; --ol-panel: #fff; --ol-line: #e0e0e0;
+  --ol-label: #707070; --ol-text: #242424; --ol-icon: #424242; --ol-quiet: #8a8a8a; --ol-box: #f3f3f3;
+  --ol-send: #fff; --ol-send-edge: rgba(0, 0, 0, .14); --ol-send-ink: #a6a6a6; --ol-chip: #ebebeb; --ol-edge: rgba(0, 0, 0, .22);
+  --wall: #eef3f9; --wall-2: #dfe8f3;
+  --sheet-bg: #fff; --sheet-shade: #f0f0f0; --sheet-line: rgba(0, 0, 0, .1);
+}
+:root[data-theme="dark"] {
+  --ink: #fff; --ghost: rgba(255, 255, 255, .5); --caret: #3b8cff; --select: #3f638b;
+  --glass: rgba(52, 52, 52, .9); --label: rgba(255, 255, 255, .88); --second: rgba(255, 255, 255, .55);
+  --sep: rgba(255, 255, 255, .07); --rowsep: rgba(255, 255, 255, .06); --sel-a: .22;
+  --green: #30d158; --green-row: rgba(48, 209, 88, .16); --green-ink: #31b752;
+  --table: #262626; --table-edge: rgba(255, 255, 255, .1); --grid: rgba(255, 255, 255, .06);
+  --key-face: #575757; --key-lip: #2b2b2b; --key-edge: rgba(0, 0, 0, .45);
+  --btn: rgba(255, 255, 255, .1);
+  /* Outlook's dark look, as captured. */
+  --ol-title: #141414; --ol-title-ink: #fff; --ol-bar: #4d494a; --ol-panel: #1e1e1e; --ol-line: #4f4f4f;
+  --ol-label: #8b8b8b; --ol-text: #fff; --ol-icon: #c8c8c8; --ol-quiet: #b3b3b3; --ol-box: #303030;
+  --ol-send: #646061; --ol-send-edge: rgba(255, 255, 255, .18); --ol-send-ink: #919291; --ol-chip: #3a3a3a; --ol-edge: rgba(0, 0, 0, .6);
+  --wall: #0d131b; --wall-2: #142030;
+  --sheet-bg: #1e1e1e; --sheet-shade: #2b2b2b; --sheet-line: rgba(255, 255, 255, .1);
+}
+html, body { margin: 0; background: var(--wall); overflow: hidden; }
+body { font-family: -apple-system, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+#stage { position: relative; overflow: hidden; background: var(--wall); }
+#screen { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+
+/* The desk behind the window: light from the upper left, as in a bright room. */
+.wall { position: absolute; left: -1200px; top: -800px; width: 3600px; height: 2600px;
+  background: radial-gradient(40% 40% at 38% 34%, var(--wall) 0, var(--wall-2) 100%); }
+
+/* ---------- Outlook's compose window ---------- */
+.ol { position: absolute; left: 0; top: 0; border-radius: 15px; overflow: hidden; background: var(--ol-bar); color: var(--ol-text);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, .28), 0 8px 24px rgba(0, 0, 0, .12), 0 0 0 .5px var(--ol-edge); }
+:root[data-theme="dark"] .ol { box-shadow: 0 30px 80px rgba(0, 0, 0, .6), 0 8px 24px rgba(0, 0, 0, .4), 0 0 0 .5px var(--ol-edge), inset 0 0 0 .5px rgba(255, 255, 255, .12); }
+.ol .abs { position: absolute; white-space: nowrap; }
+.ol .titlebar { position: absolute; left: 0; top: 0; right: 0; height: 52px; background: var(--ol-title); }
+.ol .light { position: absolute; top: 19px; width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .18); }
+.ol .title { top: 17.5px; left: 0; right: 0; text-align: center; font: 600 13px/17px -apple-system, system-ui; color: var(--ol-title-ink); }
+.ol .glyph { position: absolute; background: var(--ol-icon); -webkit-mask: var(--m) no-repeat 0 0 / 100% 100%; mask: var(--m) no-repeat 0 0 / 100% 100%; }
+.ol .tool { top: 64.5px; font: 14px/17px -apple-system, system-ui; color: var(--ol-icon); }
+.ol .send { position: absolute; left: 7px; top: 55px; width: 114px; height: 34px; border-radius: 17px; background: var(--ol-send);
+  box-shadow: inset 0 0 0 .5px var(--ol-send-edge), inset 0 1px 0 rgba(255, 255, 255, .18); }
+.ol .panel { position: absolute; left: 8px; right: 8px; top: 98px; bottom: 8px; border-radius: 12px; background: var(--ol-panel); }
+:root:not([data-theme="dark"]) .ol .panel { box-shadow: 0 0 0 .5px rgba(0, 0, 0, .08); }
+.ol .flabel { font: 15px/19px -apple-system, system-ui; color: var(--ol-label); }
+.ol .ftext { font: 15px/19px -apple-system, system-ui; color: var(--ol-text); }
+.ol .fsmall { font: 14px/18px -apple-system, system-ui; color: var(--ol-icon); }
+.ol .fline { position: absolute; height: 1px; background: var(--ol-line); }
+.ol .chip { display: inline-block; padding: 0 7px; border-radius: 4px; background: var(--ol-chip); }
+.ol .box { position: absolute; top: 254px; height: 34px; border-radius: 8px; background: var(--ol-box); }
+.ol .boxtext { top: 262.5px; font: 600 14px/17px -apple-system, system-ui; color: var(--ol-text); opacity: .72; }
+.ol .vbar { position: absolute; width: 1px; height: 20px; top: 261px; background: var(--ol-line); }
+.ol .quiet { font: 13px/16px -apple-system, system-ui; color: var(--ol-quiet); }
+.ol .body { position: absolute; left: 41.5px; top: 313px; color: var(--ol-text); font: 16px/20px Aptos, -apple-system, sans-serif; white-space: pre; }
+.ol .body .ln { height: 20px; }
+
+/* ---------- what Lasso draws in the field ---------- */
+.caret { display: inline-block; width: 1.5px; height: 18.5px; margin: 0 -1.5px 0 0; background: var(--ol-text); vertical-align: top; }
+.pill { border-radius: 4.8px; padding: 1px 2.5px; margin: 0 -2.5px; }
+.gh { display: inline-block; white-space: pre; }
+.tabkey { display: inline-block; position: relative; vertical-align: top; width: 18px; height: 15px; margin-top: 2.5px; margin-left: 6.4px; }
+.tabkey i, .kc i { position: absolute; inset: .5px; border-radius: 3.75px; background: var(--key-lip); box-shadow: 0 .5px 1.5px rgba(0, 0, 0, .16); }
+.tabkey b, .kc b { position: absolute; left: .5px; right: .5px; top: .5px; bottom: 2px; border-radius: 3.75px; background: var(--key-face); }
+.tabkey u, .kc u { position: absolute; inset: .5px; border-radius: 3.75px; box-shadow: inset 0 0 0 .5px var(--key-edge); }
+.tabkey s, .kc s { position: absolute; left: 0; right: 0; top: 0; bottom: 1.5px; display: flex; align-items: center; justify-content: center;
+  font: 500 8.4px/1 -apple-system, system-ui; color: var(--label); text-decoration: none; }
+.sel-band { position: absolute; left: -1px; top: 0; height: 20px; background: var(--select); opacity: 0; }
+.sel-band + .ln { position: relative; }   /* the selected line's words stay over the band */
+
+/* ---------- Lasso's suggestion card: 760 x 396 pt with its pointer, body radius 18, list 366 wide ---------- */
+.card { position: absolute; width: 760px; height: 396px; opacity: 0; color: var(--label); }
+.card .shadow { position: absolute; left: 0; top: 12px; width: 760px; height: 384px; border-radius: 18px;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, .2), 0 3px 10px rgba(0, 0, 0, .08); }
+:root[data-theme="dark"] .card .shadow { box-shadow: 0 22px 60px rgba(0, 0, 0, .55), 0 3px 10px rgba(0, 0, 0, .3); }
+.card .glass { position: absolute; inset: 0; background: var(--glass); -webkit-backdrop-filter: blur(28px) saturate(170%); backdrop-filter: blur(28px) saturate(170%);
+  clip-path: path('M18,12 H160.5 L169.6,1.6 Q171,0 172.4,1.6 L181.5,12 H742 A18,18 0 0 1 760,30 V378 A18,18 0 0 1 742,396 H18 A18,18 0 0 1 0,378 V30 A18,18 0 0 1 18,12 Z'); }
+.card .rim { position: absolute; left: 0; top: 12px; width: 760px; height: 384px; border-radius: 18px; box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .55), inset 0 1px 0 rgba(255, 255, 255, .5); pointer-events: none; }
+:root[data-theme="dark"] .card .rim { box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .14), inset 0 1px 0 rgba(255, 255, 255, .1); }
+.card .abs { position: absolute; white-space: nowrap; }
+.card .hdr { left: 20px; top: 21px; font: 500 11px/16px -apple-system, system-ui; color: var(--second); }
+.card .selrow { position: absolute; left: 10px; width: 346px; height: 63px; border-radius: 10px;
+  background: rgba(var(--tint), var(--sel-a)); box-shadow: inset 0 0 0 .75px rgba(var(--tint), .45); }
+.card .ico { position: absolute; width: 32px; height: 32px; }
+.card .lab { font: 600 12.5px/17px -apple-system, system-ui; color: var(--label); overflow: hidden; text-overflow: ellipsis; }
+.card .det { font: 600 11.5px/17px -apple-system, system-ui; color: var(--label); text-align: right; }
+.card .crumb { font: 11px/15px -apple-system, system-ui; color: var(--second); overflow: hidden; text-overflow: ellipsis; }
+.card .hint { font: 500 11px/15px -apple-system, system-ui; color: var(--second); }
+.card .rsep { position: absolute; height: .5px; left: 26px; width: 330px; background: var(--rowsep); }
+.card .vsep { left: 366px; top: 22px; width: .5px; height: 364px; background: var(--sep); }
+.card .hsep { height: .5px; background: var(--sep); }
+.card .kc { position: absolute; height: 19px; top: 355px; }
+.card .kc s { font-size: 11.5px; }
+.card .ktitle { top: 357px; font: 12px/15px -apple-system, system-ui; color: var(--second); }
+.card .close { left: 731px; top: 24.5px; width: 12px; height: 12px; }
+.card .close::before, .card .close::after { content: ""; position: absolute; left: -1px; top: 5.25px; width: 14px; height: 1.5px; border-radius: 1px; background: var(--second); transform: rotate(45deg); }
+.card .close::after { transform: rotate(-45deg); }
+.card .fname { left: 429px; top: 31px; font: 600 12.5px/19px -apple-system, system-ui; color: var(--label); }
+.card .fwhere { left: 429px; top: 51px; font: 10px/15px -apple-system, system-ui; color: var(--second); }
+.card .tbl { position: absolute; left: 384px; top: 83.5px; width: 358px; height: 191px; border-radius: 10px; overflow: hidden;
+  background: var(--table); box-shadow: inset 0 0 0 .75px var(--table-edge); }
+.card .tbl .c { position: absolute; font: 10.3px/15px -apple-system, system-ui; color: var(--label); white-space: nowrap; }
+.card .tbl .c.num { text-align: right; }
+.card .tbl .lt { font: 10.3px/13px -apple-system, system-ui; color: var(--second); }
+.card .tbl .hd { font: 600 11.3px/14.5px -apple-system, system-ui; }
+.card .tbl .gl { position: absolute; background: var(--grid); }
+.card .tbl .rn { color: var(--second); text-align: right; font-size: 11.3px; }
+.card .tbl .hit { color: var(--green-ink); font-weight: 600; }
+.card .tbl .band { position: absolute; background: var(--green-row); }
+.card .tbl .box { position: absolute; box-shadow: inset 0 0 0 1.5px var(--green); border-radius: 1px; }
+.card .matched { left: 384px; top: 317.5px; font: 10.5px/15px -apple-system, system-ui; color: var(--second); }
+.card .btn { position: absolute; top: 349.5px; height: 30px; border-radius: 15px; display: flex; align-items: center; justify-content: center; gap: 8px;
+  font: 600 12px/16px -apple-system, system-ui; color: var(--label); padding-bottom: 3px; box-sizing: border-box; }
+.card .btn.main { left: 384px; width: 174.5px; background: var(--btn-main); color: var(--btn-main-ink); box-shadow: 0 1px 3px rgba(0, 0, 0, .12), 0 0 0 .5px rgba(0, 0, 0, .06); }
+.card .btn.alt { left: 567px; width: 175px; background: var(--btn); }
+.card .btn svg { width: 13px; height: 13px; }
+
+/* The pointer, from NSCursor at four times its size. */
+.pointer { position: absolute; left: 0; top: 0; opacity: 0; }
+
+/* The lens: the screen sharp where the hand is working, softer the further from it, as a close-up camera sees it. */
+.lens { position: absolute; inset: 0; pointer-events: none; }
+.lens i { position: absolute; inset: 0; }
+
+.measure { position: absolute; left: -9999px; top: 0; white-space: pre; }
+
+/* ---------- the AI writer's pill by the caret (WriterPill.swift): Liquid Glass, 36 pt tall ---------- */
+.wpill { position: absolute; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px 0 12px; box-sizing: border-box; border-radius: 18px;
+  background: rgba(255, 255, 255, .62); -webkit-backdrop-filter: blur(18px) saturate(180%); backdrop-filter: blur(18px) saturate(180%);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .16), 0 1px 4px rgba(0, 0, 0, .08), inset 0 0 0 .5px rgba(0, 0, 0, .1), inset 0 1px 0 rgba(255, 255, 255, .9);
+  color: rgba(0, 0, 0, .85); white-space: nowrap; transform-origin: 18px 50%; }
+:root[data-theme="dark"] .wpill { background: rgba(58, 58, 60, .62);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .5), 0 1px 4px rgba(0, 0, 0, .3), inset 0 0 0 .5px rgba(255, 255, 255, .16), inset 0 1px 0 rgba(255, 255, 255, .14); color: rgba(255, 255, 255, .9); }
+.wpill .logo { width: 16px; height: 16px; flex: none; background: currentColor; -webkit-mask: url(/app-glyphs/chatgpt.png) center / 13px 13px no-repeat; mask: url(/app-glyphs/chatgpt.png) center / 13px 13px no-repeat; }
+.wpill .say { font: 500 13px/17px -apple-system, system-ui; }
+.wpill .say.think { font-weight: 600; display: flex; }
+.wpill .say.think span { display: inline-block; white-space: pre; }
+.wpill .key { height: 22px; padding: 0 7px; border-radius: 11px; display: flex; align-items: center; font: 600 11px/1 -apple-system, system-ui;
+  color: rgba(0, 0, 0, .5); background: rgba(0, 0, 0, .08); }
+:root[data-theme="dark"] .wpill .key { color: rgba(255, 255, 255, .55); background: rgba(255, 255, 255, .1); }
+.wpill.thinking { padding-right: 14px; }
+
+/* ---------- Liquid Glass surfaces: menus, panels and pickers Lasso draws ---------- */
+.lg { position: absolute; box-sizing: border-box; border-radius: 16px; color: var(--label);
+  background: rgba(247, 247, 247, .8); -webkit-backdrop-filter: blur(26px) saturate(180%); backdrop-filter: blur(26px) saturate(180%);
+  box-shadow: 0 20px 56px rgba(0, 0, 0, .2), 0 2px 8px rgba(0, 0, 0, .08), inset 0 0 0 .5px rgba(0, 0, 0, .1), inset 0 1px 0 rgba(255, 255, 255, .85); }
+:root[data-theme="dark"] .lg { background: rgba(46, 46, 48, .8);
+  box-shadow: 0 20px 56px rgba(0, 0, 0, .55), 0 2px 8px rgba(0, 0, 0, .3), inset 0 0 0 .5px rgba(255, 255, 255, .15), inset 0 1px 0 rgba(255, 255, 255, .1); }
+.lg .abs, .sys { position: absolute; white-space: nowrap; font-family: -apple-system, system-ui, sans-serif; }
+.lg .t13 { font: 500 13px/18px -apple-system, system-ui; }
+.lg .t11 { font: 11px/15px -apple-system, system-ui; color: var(--second); }
+.lg .tag { display: inline-block; margin-left: 6px; padding: 0 5.5px; height: 15px; border-radius: 7.5px; vertical-align: 1px;
+  font: 500 10px/14px -apple-system, system-ui; color: var(--second); box-shadow: inset 0 0 0 .5px var(--second); }
+.lg .hov { position: absolute; border-radius: 10px; background: rgba(0, 0, 0, .06); }
+:root[data-theme="dark"] .lg .hov { background: rgba(255, 255, 255, .09); }
+.sym { position: absolute; color: var(--second); }
+.sym svg { display: block; width: 100%; height: 100%; }
+
+/* A switch, as AppKit draws a small one. */
+.switch { position: absolute; width: 32px; height: 19px; border-radius: 10px; background: rgba(0, 0, 0, .12); }
+:root[data-theme="dark"] .switch { background: rgba(255, 255, 255, .18); }
+.switch.on, :root[data-theme="dark"] .switch.on { background: #0a84ff; }
+.switch i { position: absolute; top: 1.5px; left: 1.5px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .25); }
+
+/* A link in a mail message, as Outlook marks one. */
+.mlink { color: #0f6cbd; text-decoration: underline; text-underline-offset: 2px; }
+:root[data-theme="dark"] .mlink { color: #479ef5; }

@@ -1,5 +1,6 @@
 // Captures the card scenes in scenes.html as the pictures and clips the pages use, in light and dark.
 // Serve the site first (see README.txt), then:  node media-src/render.mjs [scene ...]
+// With no names it leaves out the scenes whose files the homepage's recordings now make (RECORDED below).
 // Stills are WebP from Chrome itself; clips are H.264 MP4 from ffmpeg, with a WebP poster.
 // Each frame is drawn by the scene's own tick(t), so a clip is the same every time it is made.
 import { spawn } from 'node:child_process';
@@ -97,7 +98,9 @@ async function clip(cdp, scene, theme) {
   await page.close();
 }
 
-const wanted = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(JOBS);
+// These names' files are now the homepage's recordings (media-src/recordings): made from here only when named.
+const RECORDED = new Set(['writer', 'share', 'loop', 'picker', 'provenance', 'mcp']);
+const wanted = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(JOBS).filter((scene) => !RECORDED.has(scene));
 mkdirSync(OUT, { recursive: true });
 const { chrome, ws, profile } = await launch();
 const cdp = await connect(ws);

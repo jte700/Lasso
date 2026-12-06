@@ -41,23 +41,23 @@
   --tint-floor: 9%;
 }
 :root[data-theme="light"] {
-  --bg: #f7f5ed;
-  --panel: #fffdf7;
-  --raise: #efece1;
-  --ink: #1b1f17;
-  --ink-2: rgb(27 31 23 / .66);
-  --ink-3: rgb(27 31 23 / .46);
-  --line: rgb(27 31 23 / .11);
-  --line-2: rgb(27 31 23 / .065);
-  --track: rgb(27 31 23 / .09);
+  --bg: #ffffff;
+  --panel: #f6f6f7;
+  --raise: #f0f0f2;
+  --ink: #161618;
+  --ink-2: rgb(22 22 24 / .66);
+  --ink-3: rgb(22 22 24 / .46);
+  --line: rgb(22 22 24 / .1);
+  --line-2: rgb(22 22 24 / .06);
+  --track: rgb(22 22 24 / .08);
   --pop: #2a6db0;
   --pop-soft: rgb(42 109 176 / .1);
-  --on-pop: #f7f5ed;
-  --on-ink: #f7f5ed;
-  --glass: rgb(255 253 247 / .8);
+  --on-pop: #ffffff;
+  --on-ink: #ffffff;
+  --glass: rgb(255 255 255 / .82);
   --edge: rgb(255 255 255 / .9);
-  --shadow: 0 30px 70px -40px rgb(40 50 20 / .35);
-  --scrim: rgb(220 216 200 / .6);
+  --shadow: 0 30px 70px -40px rgb(0 0 0 / .28);
+  --scrim: rgb(236 236 238 / .6);
   --tint-mix: 55%;
   --tint-floor: 16%;
 }
@@ -175,7 +175,7 @@ kbd { background: var(--raise); box-shadow: inset 0 0 0 1px var(--line), 0 1px 0
   background: radial-gradient(closest-side, color-mix(in srgb, var(--look, var(--sky)) 26%, transparent), transparent); }
 :root[data-theme="light"] .stage-mascot::before { background: radial-gradient(closest-side, color-mix(in srgb, var(--look, var(--sky)) 40%, transparent), transparent); }
 .stage-mascot::after { content: ""; position: absolute; left: 26%; right: 26%; bottom: 5%; height: 7%; z-index: -1; border-radius: 50%; background: radial-gradient(closest-side, rgb(0 0 0 / .55), transparent); }
-:root[data-theme="light"] .stage-mascot::after { background: radial-gradient(closest-side, rgb(40 50 20 / .28), transparent); }
+:root[data-theme="light"] .stage-mascot::after { background: radial-gradient(closest-side, rgb(0 0 0 / .28), transparent); }
 .mascot3d { transition: --look .9s ease; }
 .mascot3d canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .mascot-still, .mascot-flat { position: absolute; inset: 14%; width: 72%; height: 72%; }
@@ -240,7 +240,7 @@ kbd { background: var(--raise); box-shadow: inset 0 0 0 1px var(--line), 0 1px 0
 .demo-ins, .av-quote, .lasso-link { color: inherit; padding: 2px 1px 1px; margin: 0 -1px; border-radius: 4px; background: rgb(23 125 255 / .08); box-shadow: none;
   /* the underline is a straight line under the text, not part of the rounded wash */
   text-decoration: underline 1.25px rgb(23 125 255 / .9); text-decoration-skip-ink: none; text-underline-offset: .2em; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-:root[data-theme="light"] .demo-win { background: #fff; color: #1d1d1f; box-shadow: 0 0 0 1px rgb(0 0 0 / .1), 0 40px 90px -40px rgb(40 50 20 / .45); }
+:root[data-theme="light"] .demo-win { background: #fff; color: #1d1d1f; box-shadow: 0 0 0 1px rgb(0 0 0 / .1), 0 40px 90px -40px rgb(0 0 0 / .45); }
 :root[data-theme="light"] .demo-bar { background: linear-gradient(#f6f6f6, #ececec); box-shadow: inset 0 -1px 0 rgb(0 0 0 / .1); }
 :root[data-theme="light"] .demo-title { color: rgb(0 0 0 / .72); }
 :root[data-theme="light"] .demo-status, :root[data-theme="light"] .demo-head { color: rgb(0 0 0 / .4); }
@@ -290,6 +290,10 @@ kbd { background: var(--raise); box-shadow: inset 0 0 0 1px var(--line), 0 1px 0
 .film-pause svg { width: 14px; height: 14px; }
 .film-pause .i-play, .film[data-paused] .film-pause .i-pause { display: none; }
 .film[data-paused] .film-pause .i-play { display: block; }
+/* The homepage film: a 16:10 screen recording of Lasso in TextEdit, drawn by media-src/hero-film. */
+.ag-media.rec-media { max-width: 1000px; margin: 0 auto; aspect-ratio: 16 / 10; border-radius: clamp(10px, 1.6vw, 18px); --card-bg: #eef3f9;
+  box-shadow: 0 40px 90px -40px rgb(0 0 0 / .5); }
+:root[data-theme="dark"] .ag-media.rec-media { --card-bg: #0d131b; }
 @supports (animation-timeline: view()) {
   .film { animation: film-grow linear both; animation-timeline: view(); animation-range: entry 0% cover 38%; }
   @keyframes film-grow { from { transform: scale(.9); opacity: .5; } to { transform: none; opacity: 1; } }
@@ -419,7 +423,7 @@ kbd { background: var(--raise); box-shadow: inset 0 0 0 1px var(--line), 0 1px 0
 .ex-list { position: relative; width: 100%; max-width: 620px; justify-self: end; }
 .ex { position: absolute; left: 0; top: 0; width: 100%; border-radius: 26px; background: var(--raise); overflow: hidden; cursor: pointer; will-change: transform, height, opacity;
   box-shadow: inset 0 0 0 1px var(--line-2); }
-:root[data-theme="light"] .ex { background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-2), 0 20px 40px -32px rgb(40 50 20 / .3); }
+:root[data-theme="light"] .ex { background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-2), 0 20px 40px -32px rgb(0 0 0 / .3); }
 .ex:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 /* the picture's panel appears only as the card opens; a closed row shows the mascot on the row itself */
 .ex-thumb { position: absolute; left: 12px; top: 12px; overflow: hidden; display: grid; place-items: center; }

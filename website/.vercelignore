@@ -1,5 +1,6 @@
-# Kept in the repo, not served: the card scene sources, and the notes and launcher for viewing the site locally.
+# Kept in the repo, not served: the card scene sources, the notes and launcher for viewing the site locally, and a film half written by the renderer.
 media-src
 README.txt
 Open Lasso site.command
 .DS_Store
+*.part.mp4

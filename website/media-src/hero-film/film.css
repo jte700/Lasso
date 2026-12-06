@@ -1,0 +1,117 @@
+/* Sizes are the Mac's points: #screen is 1120 x 700 pt of a Retina screen, scaled into a 1000 x 625 stage
+   and rendered at twice that, so the film is 2000 x 1250. Card numbers are AssistBoxView's. */
+:root {
+  --ink: #000; --ghost: rgba(0, 0, 0, .5); --caret: #0a6cff; --select: #b3d7ff;
+  --glass: rgba(241, 241, 241, .9); --label: rgba(0, 0, 0, .85); --second: rgba(0, 0, 0, .5);
+  --sep: rgba(0, 0, 0, .075); --rowsep: rgba(0, 0, 0, .06);
+  --tint: 31, 122, 240; --pill-words: #1c6ed8; --wash: .07; --wash-hover: .12;
+  --green: #34c759; --green-row: rgba(52, 199, 89, .14); --green-ink: #28a745;
+  --table: #fbfbfb; --table-edge: rgba(0, 0, 0, .1); --grid: rgba(0, 0, 0, .06); --head: #f6f6f6;
+  --key-face: #fff; --key-lip: #bdbdbd; --key-edge: rgba(0, 0, 0, .12);
+  --btn-main: #fff; --btn-main-ink: #000; --btn: rgba(0, 0, 0, .075);
+  --hud: rgba(28, 28, 30, .72);
+}
+:root[data-theme="dark"] {
+  --ink: #fff; --ghost: rgba(255, 255, 255, .5); --caret: #3b8cff; --select: #3f638b;
+  --glass: rgba(52, 52, 52, .9); --label: rgba(255, 255, 255, .88); --second: rgba(255, 255, 255, .55);
+  --sep: rgba(255, 255, 255, .07); --rowsep: rgba(255, 255, 255, .06);
+  --pill-words: #62a2f4; --wash: .15; --wash-hover: .23; --sel-a: .22;
+  --green: #30d158; --green-row: rgba(48, 209, 88, .16); --green-ink: #31b752;
+  --table: #262626; --table-edge: rgba(255, 255, 255, .1); --grid: rgba(255, 255, 255, .06); --head: #2d2d2d;
+  --key-face: #575757; --key-lip: #2b2b2b; --key-edge: rgba(0, 0, 0, .45);
+  --btn-main: #fff; --btn-main-ink: #000; --btn: rgba(255, 255, 255, .1);
+  --hud: rgba(20, 20, 22, .74);
+}
+html, body { margin: 0; background: #000; overflow: hidden; }
+body { font-family: -apple-system, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+#stage { position: relative; width: 1000px; height: 625px; overflow: hidden; }
+#screen { position: absolute; left: 0; top: 0; width: 1120px; height: 700px; transform-origin: 0 0; }
+
+/* The desktop behind the window: a plain wallpaper of soft sky light. */
+.wall { position: absolute; left: -400px; top: -300px; width: 1920px; height: 1300px;
+  background:
+    radial-gradient(60% 55% at 22% 24%, #cfe4fb 0, rgba(207, 228, 251, 0) 70%),
+    radial-gradient(55% 60% at 88% 86%, #dfe7f3 0, rgba(223, 231, 243, 0) 70%),
+    linear-gradient(160deg, #eaf1f9, #f5f7fa 55%, #e9eef5); }
+:root[data-theme="dark"] .wall { background:
+    radial-gradient(60% 55% at 22% 24%, #1c3550 0, rgba(28, 53, 80, 0) 70%),
+    radial-gradient(55% 60% at 88% 86%, #1b2533 0, rgba(27, 37, 51, 0) 70%),
+    linear-gradient(160deg, #111925, #0b0f15 55%, #121822); }
+
+/* The TextEdit window as captured with its shadow: 1212 x 872 pt, the window itself 1100 x 760 at (56, 38). */
+.win { position: absolute; left: 8px; top: 14px; width: 1212px; height: 872px; }
+
+.doc { position: absolute; left: 69px; top: 154px; color: var(--ink); font: 16px/18.4px Helvetica, Arial, sans-serif; }
+.doc .ln { height: 18.4px; white-space: pre; }
+.doc .title { font: bold 22px/25.3px Helvetica, Arial, sans-serif; height: 25.3px; }
+.sel-band { position: absolute; left: 69px; height: 18.4px; width: 1090px; background: var(--select); opacity: 0; }
+
+.caret { display: inline-block; width: 2px; height: 18.4px; margin: 0 -2px 0 0; background: var(--caret); vertical-align: top; border-radius: 1px; }
+.pill { border-radius: 4.8px; padding: 1px 2.5px; margin: 0 -2.5px; }
+.gh { display: inline-block; white-space: pre; }
+.tabkey { display: inline-block; position: relative; vertical-align: top; width: 18px; height: 15px; margin-top: 1.7px; margin-left: 6.4px; }
+.tabkey i, .kc i { position: absolute; inset: .5px; border-radius: 3.75px; background: var(--key-lip); box-shadow: 0 .5px 1.5px rgba(0, 0, 0, .16); }
+.tabkey b, .kc b { position: absolute; left: .5px; right: .5px; top: .5px; bottom: 2px; border-radius: 3.75px; background: var(--key-face); }
+.tabkey u, .kc u { position: absolute; inset: .5px; border-radius: 3.75px; box-shadow: inset 0 0 0 .5px var(--key-edge); }
+.tabkey s, .kc s { position: absolute; left: 0; right: 0; top: 0; bottom: 1.5px; display: flex; align-items: center; justify-content: center;
+  font: 500 8.4px/1 -apple-system, system-ui; color: var(--label); text-decoration: none; }
+
+/* Lasso's suggestion card: 760 x 396 pt with its pointer, body radius 18, list 366 wide. */
+.card { position: absolute; width: 760px; height: 396px; opacity: 0; color: var(--label); }
+.card .shadow { position: absolute; left: 0; top: 12px; width: 760px; height: 384px; border-radius: 18px;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, .2), 0 3px 10px rgba(0, 0, 0, .08); }
+:root[data-theme="dark"] .card .shadow { box-shadow: 0 22px 60px rgba(0, 0, 0, .55), 0 3px 10px rgba(0, 0, 0, .3); }
+.card .glass { position: absolute; inset: 0; background: var(--glass); -webkit-backdrop-filter: blur(28px) saturate(170%); backdrop-filter: blur(28px) saturate(170%);
+  clip-path: path('M18,12 H160.5 L169.6,1.6 Q171,0 172.4,1.6 L181.5,12 H742 A18,18 0 0 1 760,30 V378 A18,18 0 0 1 742,396 H18 A18,18 0 0 1 0,378 V30 A18,18 0 0 1 18,12 Z'); }
+.card .rim { position: absolute; left: 0; top: 12px; width: 760px; height: 384px; border-radius: 18px; box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .55), inset 0 1px 0 rgba(255, 255, 255, .5); pointer-events: none; }
+:root[data-theme="dark"] .card .rim { box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .14), inset 0 1px 0 rgba(255, 255, 255, .1); }
+.card .abs { position: absolute; white-space: nowrap; }
+.card .hdr { left: 20px; top: 21px; font: 500 11px/16px -apple-system, system-ui; color: var(--second); }
+.card .selrow { position: absolute; left: 10px; width: 346px; height: 63px; border-radius: 10px;
+  background: rgba(var(--tint), var(--sel-a, .16)); box-shadow: inset 0 0 0 .75px rgba(var(--tint), .45); }
+.card .ico { position: absolute; width: 32px; height: 32px; }
+.card .lab { font: 600 12.5px/17px -apple-system, system-ui; color: var(--label); overflow: hidden; text-overflow: ellipsis; }
+.card .det { font: 600 11.5px/17px -apple-system, system-ui; color: var(--label); text-align: right; }
+.card .det.dim { font-weight: 500; color: var(--second); }
+.card .crumb { font: 11px/15px -apple-system, system-ui; color: var(--second); overflow: hidden; text-overflow: ellipsis; word-spacing: 0; }
+.card .hint { font: 500 11px/15px -apple-system, system-ui; color: var(--second); }
+.card .rsep { position: absolute; height: .5px; left: 26px; width: 330px; background: var(--rowsep); }
+.card .vsep { left: 366px; top: 22px; width: .5px; height: 364px; background: var(--sep); }
+.card .hsep { height: .5px; background: var(--sep); }
+.card .kc { position: absolute; height: 19px; top: 355px; }
+.card .kc s { font-size: 11.5px; }
+.card .ktitle { top: 357px; font: 12px/15px -apple-system, system-ui; color: var(--second); }
+.card .close { left: 731px; top: 24.5px; width: 12px; height: 12px; }
+.card .close::before, .card .close::after { content: ""; position: absolute; left: -1px; top: 5.25px; width: 14px; height: 1.5px; border-radius: 1px; background: var(--second); transform: rotate(45deg); }
+.card .close::after { transform: rotate(-45deg); }
+.card .pv { position: absolute; left: 0; top: 0; width: 760px; height: 396px; }
+.card .fname { left: 429px; top: 31px; font: 600 12.5px/19px -apple-system, system-ui; color: var(--label); }
+.card .fwhere { left: 429px; top: 51px; font: 10px/15px -apple-system, system-ui; color: var(--second); }
+.card .tbl { position: absolute; left: 384px; top: 83.5px; width: 358px; height: 191px; border-radius: 10px; overflow: hidden;
+  background: var(--table); box-shadow: inset 0 0 0 .75px var(--table-edge); }
+.card .tbl .c { position: absolute; font: 10.3px/15px -apple-system, system-ui; color: var(--label); white-space: nowrap; }
+.card .tbl .c.num { text-align: right; }
+.card .tbl .lt { font: 10.3px/13px -apple-system, system-ui; color: var(--second); }
+.card .tbl .hd { font: 600 11.3px/14.5px -apple-system, system-ui; }
+.card .tbl .gl { position: absolute; background: var(--grid); }
+.card .tbl .rn { color: var(--second); text-align: right; font-size: 11.3px; }
+.card .tbl .hit { color: var(--green-ink); font-weight: 600; }
+.card .tbl .band { position: absolute; background: var(--green-row); }
+.card .tbl .box { position: absolute; box-shadow: inset 0 0 0 1.5px var(--green); border-radius: 1px; }
+.card .matched { left: 384px; top: 317.5px; font: 10.5px/15px -apple-system, system-ui; color: var(--second); }
+.card .btn { position: absolute; top: 349.5px; height: 30px; border-radius: 15px; display: flex; align-items: center; justify-content: center; gap: 8px;
+  font: 600 12px/16px -apple-system, system-ui; color: var(--label); padding-bottom: 3px; box-sizing: border-box; }
+.card .btn.main { left: 384px; width: 174.5px; background: var(--btn-main); color: var(--btn-main-ink); box-shadow: 0 1px 3px rgba(0, 0, 0, .12), 0 0 0 .5px rgba(0, 0, 0, .06); }
+.card .btn.alt { left: 567px; width: 175px; background: var(--btn); }
+.card .btn svg { width: 13px; height: 13px; }
+
+/* The pointer, from NSCursor at four times its size. */
+.pointer { position: absolute; left: 0; top: 0; opacity: 0; }
+
+/* Keys pressed, as a screen recorder shows them. */
+.hud { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); display: flex; gap: 6px; pointer-events: none; }
+.hud span { min-width: 34px; height: 34px; padding: 0 11px; box-sizing: border-box; border-radius: 10px; background: var(--hud);
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); display: flex; align-items: center; justify-content: center;
+  color: #fff; font: 500 16px/1 -apple-system, system-ui; box-shadow: 0 6px 18px rgba(0, 0, 0, .18), inset 0 0 0 .5px rgba(255, 255, 255, .12); }
+
+.measure { position: absolute; left: -9999px; top: 0; font: 16px/18.4px Helvetica, Arial, sans-serif; white-space: pre; }
