@@ -53,6 +53,15 @@ struct LoopListColumns {
     var showsDirectory = true
     /// Whether rows end with a Share button.
     var share = false
+    /// The ranking shown and what a click on the detail or date column's name
+    /// does; nil where a list cannot be ranked.
+    var ranking: LoopListRanking? = nil
+}
+
+/// The sources table's Usage and Last edited columns, whose names rank the files when clicked.
+struct LoopListRanking {
+    let current: LoopRank?
+    let rank: (LoopRank.Column) -> Void
 }
 
 enum LoopListLayout: String {
@@ -194,8 +203,10 @@ struct LoopListTable: View {
             if fits.kind { Text(columns.kind).frame(width: LoopTableColumns.kindWidth, alignment: .leading) }
             if fits.directory { Text("Directory").frame(width: LoopTableColumns.directoryWidth, alignment: .leading) }
             Text(columns.status).frame(width: LoopTableColumns.statusWidth, alignment: .leading)
-            if fits.usage { Text(columns.detail).frame(width: LoopTableColumns.usageWidth, alignment: .leading) }
-            Text(columns.when).frame(width: LoopTableColumns.whenWidth, alignment: .leading)
+            if fits.usage {
+                columnName(columns.detail, ranks: .usage).frame(width: LoopTableColumns.usageWidth, alignment: .leading)
+            }
+            columnName(columns.when, ranks: .edited).frame(width: LoopTableColumns.whenWidth, alignment: .leading)
             if columns.share { Color.clear.frame(width: LoopListShareButton.width) }
         }
         .font(LoopLook.font(12.5))
@@ -203,6 +214,15 @@ struct LoopListTable: View {
         .lineLimit(1)
         .padding(.horizontal, 20)
         .frame(height: 42)
+    }
+
+    @ViewBuilder
+    private func columnName(_ title: String, ranks column: LoopRank.Column) -> some View {
+        if let ranking = columns.ranking {
+            LoopRankHeader(title: title, column: column, ranking: ranking)
+        } else {
+            Text(title)
+        }
     }
 
     /// ↑ and ↓ choose the thing above or below, once a row has been clicked.
@@ -216,6 +236,34 @@ struct LoopListTable: View {
             next = current.map { min(items.count - 1, $0 + 1) } ?? 0
         }
         choose(items[next], false)
+    }
+}
+
+/// A column's name that ranks the files by it, with an arrow for the way it ranks them.
+private struct LoopRankHeader: View {
+    let title: String
+    let column: LoopRank.Column
+    let ranking: LoopListRanking
+
+    var body: some View {
+        let on = ranking.current?.column == column ? ranking.current : nil
+        Button { ranking.rank(column) } label: {
+            LoopHover { hovering in
+                HStack(spacing: 5) {
+                    Text(title)
+                    Image(systemName: on.map { $0.mostFirst ? "arrow.down" : "arrow.up" } ?? "arrow.up.arrow.down")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .opacity(on != nil ? 1 : hovering ? 0.7 : 0)
+                }
+                .foregroundStyle(on != nil || hovering ? LoopLook.ink : LoopLook.ink3)
+                .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+        .help(LoopRank.help(ranking.current, clicking: column))
+        .accessibilityLabel(title)
+        .accessibilityValue(on?.order ?? "")
+        .accessibilityAddTraits(on != nil ? .isSelected : [])
     }
 }
 

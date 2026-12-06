@@ -187,9 +187,9 @@ final class LoopStore: ObservableObject {
     @Published var directoryOrder: LoopOrder {
         didSet { defaults.set(directoryOrder.rawValue, forKey: LoopOrder.directoryKey); rebuildDirectoryCaches() }
     }
-    @Published var itemOrder: LoopOrder {
-        didSet { defaults.set(itemOrder.rawValue, forKey: LoopOrder.itemKey); clearLists() }
-    }
+    /// Files are listed last edited first; the sources table's Usage and Last
+    /// edited columns rank them otherwise when clicked (`LoopRank`).
+    let itemOrder = LoopOrder.lastEdited
     @Published var kindFilter: LoopKindFilter {
         didSet { defaults.set(kindFilter.rawValue, forKey: LoopKindFilter.key); clearLists() }
     }
@@ -274,7 +274,6 @@ final class LoopStore: ObservableObject {
         self.defaults = defaults
         self.session = session
         directoryOrder = LoopOrder.saved(LoopOrder.directoryKey, defaults: defaults)
-        itemOrder = LoopOrder.saved(LoopOrder.itemKey, defaults: defaults)
         kindFilter = defaults.string(forKey: LoopKindFilter.key).flatMap(LoopKindFilter.init(rawValue:)) ?? .all
         sidebarHidden = defaults.bool(forKey: Self.sidebarKey)
         searchRecents = Array((defaults.stringArray(forKey: Self.recentsKey) ?? []).prefix(LoopChipSearch.maxRecents))

@@ -1074,7 +1074,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             GlobalAssistant.shared.serverURL = server.url
             DependencyHighlighter.shared.serverURL = server.url
             AIAuthorshipHighlighter.shared.serverURL = server.url
-            if loopLoaded { loop.store.serverURL = server.url }
+            if loopLoaded { loop.store.serverURL = server.url } else { prepareLoop() }
             if documentCheckLoaded { documentCheck.store.serverURL = server.url }
             if let url = server.url { driveMonitor.start(serverURL: url, token: server.driveToken) }
             driveMenu.refresh(base: server.url)
@@ -1859,6 +1859,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.documentCheck.show(paths: paths, serverURL: self.isServerReady ? self.server.url : nil)
         }
     }
+
+    /// A moment after the server is ready, The Loop's window is made and its
+    /// library read, hidden, so opening it later shows it at once: made on
+    /// demand, it held the screen for about a second.
+    private func prepareLoop() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.loopPrepareDelay) { [weak self] in
+            guard let self, !self.loopLoaded, self.isServerReady, let url = self.server.url else { return }
+            self.loopLoaded = true
+            self.loop.prepare(serverURL: url)
+        }
+    }
+
+    /// Long enough for Lasso's own start to settle first.
+    private static let loopPrepareDelay: TimeInterval = 3
 
     /// The Loop opens as a regular app window, like Settings, on `section` when given.
     private func showLoop(section: LoopStore.Section? = nil) {

@@ -576,7 +576,7 @@ struct LoopTree: Equatable {
     }
 }
 
-/// The four ways to order directories, and, chosen separately, the files in one.
+/// The four ways to order directories; files are listed last edited first.
 enum LoopOrder: String, CaseIterable, Identifiable {
     case lastEdited, recentlyUsed, oldest, newest
 
@@ -624,9 +624,7 @@ enum LoopOrder: String, CaseIterable, Identifiable {
         }, name: \.path)
     }
 
-    /// Kept apart: ordering directories never changes the order inside one.
     static let directoryKey = "LoopDirectoryOrder"
-    static let itemKey = "LoopItemOrder"
 
     static func saved(_ key: String, defaults: UserDefaults = .standard) -> LoopOrder {
         defaults.string(forKey: key).flatMap(LoopOrder.init(rawValue:)) ?? .lastEdited

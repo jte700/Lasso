@@ -5291,8 +5291,8 @@ do {
         let defaults = MemoryDirectoryDefaults()
         defaults.set(LoopOrder.oldest.rawValue, forKey: LoopOrder.directoryKey)
         check(LoopOrder.saved(LoopOrder.directoryKey, defaults: defaults) == .oldest
-              && LoopOrder.saved(LoopOrder.itemKey, defaults: defaults) == .lastEdited,
-              "directory and file orders are remembered under separate keys")
+              && LoopOrder.saved("LoopUnsetOrder", defaults: defaults) == .lastEdited,
+              "the directory order is remembered, and an order never chosen is last edited")
 
         let renameSuite = "LassoLoopRenameCheck-\(UUID().uuidString)"
         let renamed = UserDefaults(suiteName: renameSuite)!
@@ -5343,22 +5343,22 @@ do {
                 == ["Both are named \u{201C}bracket\u{201D}, likely one thing in two forms"],
               "a mention names the file by its own name, and a shared name is quoted")
 
-        // The sources page's overview, counted from the same library.
+        // The sources page's top row, counted from the same library.
         let today = ISO8601DateFormatter().date(from: "2026-10-23T12:00:00Z")!
         let whole = LoopLibrarySummary(sources: overview.sources, history: overview.history,
                                         links: overview.links.outgoing, directoryId: nil, now: today)
-        check(whole.total == 4 && whole.usedCount == 4 && whole.totalUses == 12 && overview.sources[0].counts.total == 3,
-              "the overview adds up every way a file was used")
-        check(whole.kinds.map(\.kind) == ["spreadsheet"] && whole.kinds.first?.count == 4,
-              "the overview counts files by kind")
-        check(whole.changedThisWeek == 1 && whole.changedFiles.map(\.id) == ["b"],
-              "a file edited in the last week counts as changed; a directory being added does not")
+        check(whole.total == 4 && whole.kinds.map(\.kind) == ["spreadsheet"] && whole.kinds.first?.count == 4,
+              "the top row counts files by kind")
+        check(whole.count(of: .spreadsheets) == 4 && whole.count(of: .all) == 4 && whole.count(of: .pdfs) == 0,
+              "the Filter menu says how many files each type keeps")
+        check(whole.changedThisWeek == 1,
+              "a file edited in the last week counts as edited; a directory being added does not")
         check(whole.activeLinks == 1 && whole.allLinks == 1 && whole.expiringLinks == 1 && whole.driftedLinks == 0,
               "a working link that ends within a week is counted as expiring soon")
         let models = LoopLibrarySummary(sources: overview.sources, history: overview.history,
                                          links: overview.links.outgoing, directoryId: "d2", now: today)
-        check(models.total == 2 && models.changedThisWeek == 0 && models.allLinks == 0 && models.top.map(\.id) == ["c", "d"],
-              "one directory's overview counts only its own files, changes and links")
+        check(models.total == 2 && models.changedThisWeek == 0 && models.allLinks == 0,
+              "one directory's top row counts only its own files, changes and links")
         let later = LoopLibrarySummary(sources: overview.sources, history: overview.history,
                                         links: overview.links.outgoing, directoryId: nil,
                                         now: today.addingTimeInterval(30 * 24 * 3600))
@@ -5366,27 +5366,43 @@ do {
         check(LoopUseFilter.used.keeps(overview.sources[0]) && !LoopUseFilter.shared.keeps(overview.sources[0])
               && LoopUseFilter.all.keeps(overview.sources[0]),
               "In use keeps files that were used, Shared those with a working link")
-        let busy = LoopLibrarySummary(sources: [], history: [], links: [], directoryId: nil)
-        check(busy.total == 0 && !busy.anyUsed && busy.top.isEmpty && busy.kinds.isEmpty,
-              "an empty library has an empty overview")
-        check(LoopLibrarySummary.short(46) == "46" && LoopLibrarySummary.short(2140) == "2.1k"
-              && LoopLibrarySummary.short(18400) == "18k",
-              "a count too long for its circle is written in thousands")
-        let box = CGSize(width: 260, height: 150)
-        let circles = LoopCirclePacking.pack([1412, 806, 482, 147], in: box)
-        var apart = true
-        for first in circles.indices {
-            for second in circles.indices where second > first {
-                let distance = hypot(circles[first].x - circles[second].x, circles[first].y - circles[second].y)
-                if distance < (circles[first].d + circles[second].d) / 2 { apart = false }
-            }
+        let empty = LoopLibrarySummary(sources: [], history: [], links: [], directoryId: nil)
+        check(empty.total == 0 && empty.kinds.isEmpty && empty.changedThisWeek == 0 && empty.activeLinks == 0,
+              "an empty library counts nothing")
+
+        // Clicking the Usage or Last edited column ranks the files.
+        let many = (0..<40).map { index in
+            LoopSource(id: "r\(index)", directoryId: "d1", path: "Reports/File \(index).csv", name: "File \(index).csv",
+                       kind: "spreadsheet", size: 1, contentHash: nil,
+                       modifiedAt: index == 39 ? nil : today.addingTimeInterval(Double(index) * -3600), createdAt: nil,
+                       lastUsedAt: nil, counts: LoopCounts(tabs: index % 20, opens: 0, visits: 0, shares: 0, references: 0),
+                       activeShares: 0, activity: 0)
         }
-        let inside = circles.allSatisfy { $0.x - $0.d / 2 >= -0.5 && $0.x + $0.d / 2 <= box.width + 0.5
-            && $0.y - $0.d / 2 >= -0.5 && $0.y + $0.d / 2 <= box.height + 0.5 }
-        check(apart && inside, "the kinds' circles sit inside their card without touching")
-        check(circles[0].d > circles[1].d && circles[1].d > circles[2].d && circles[2].d > circles[3].d,
-              "a kind with more files gets a larger circle")
-        check(LoopCirclePacking.pack([0, 0], in: box).allSatisfy { $0.d == 0 }, "kinds with no files draw no circle")
+        let first = LoopRank.after(nil, clicking: .usage)
+        let second = LoopRank.after(first, clicking: .usage)
+        check(first == LoopRank(column: .usage, mostFirst: true) && second == LoopRank(column: .usage, mostFirst: false)
+              && LoopRank.after(second, clicking: .usage) == nil,
+              "a column clicked once ranks most first, twice least first, and a third time lists every file again")
+        check(LoopRank.after(first, clicking: .edited) == LoopRank(column: .edited, mostFirst: true),
+              "clicking the other column starts its ranking most first")
+        let mostUsed = first!.ranked(many)
+        check(mostUsed.count == 30 && mostUsed.first?.counts.total == 19 && mostUsed.map(\.id).prefix(2) == ["r19", "r39"]
+              && zip(mostUsed, mostUsed.dropFirst()).allSatisfy { $0.counts.total >= $1.counts.total },
+              "the top 30 by usage come most used first, ties newest edit first and undated last")
+        let leastUsed = second!.ranked(many)
+        check(leastUsed.count == 30 && leastUsed.first?.id == "r0"
+              && zip(leastUsed, leastUsed.dropFirst()).allSatisfy { $0.counts.total <= $1.counts.total },
+              "the bottom 30 by usage come least used first")
+        let newest = LoopRank(column: .edited, mostFirst: true).ranked(many)
+        let oldest = LoopRank(column: .edited, mostFirst: false).ranked(many)
+        check(newest.count == 30 && newest.first?.id == "r0" && newest.last?.id == "r29"
+              && oldest.first?.id == "r38" && oldest.last?.id == "r9" && !oldest.contains { $0.id == "r39" },
+              "Last edited ranks the 30 newest or the 30 oldest edits, and a file with no date sits last either way")
+        check(first!.caption(of: 82) == "Top 30 of 82 files \u{00B7} most used first"
+              && second!.caption(of: 12) == "12 files \u{00B7} least used first"
+              && LoopRank.help(second, clicking: .usage) == "Show every file again"
+              && LoopRank.help(nil, clicking: .edited) == "Show the top 30, last edited first",
+              "a ranking says what it shows, and a column's name says what a click will do")
         let wide = LoopTableColumns(width: 900, showsDirectory: true)
         let narrow = LoopTableColumns(width: 600, showsDirectory: true)
         check(wide.kind && wide.directory && wide.usage && narrow.kind && !narrow.directory && !narrow.usage

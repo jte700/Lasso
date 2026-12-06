@@ -278,7 +278,6 @@ extension SuggestionApps: SettingsAppStore {}
 
 struct SettingsGeneralView: View {
     @ObservedObject var model: SettingsModel
-    @AppStorage("LoopSkipOpeningCard") private var skipLoopOpening = false
     static let swatchSize: CGFloat = 12
 
     var body: some View {
@@ -286,10 +285,6 @@ struct SettingsGeneralView: View {
             Section {
                 Picker("Appearance", selection: model.appearanceChoice) {
                     ForEach(AppearancePreference.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                Toggle(isOn: Binding(get: { !skipLoopOpening }, set: { skipLoopOpening = !$0 })) {
-                    SettingsLabel("Show opening card in The Loop on launch",
-                                  note: "Off, The Loop opens straight to your library after a restart or update.")
                 }
             }
             Section {

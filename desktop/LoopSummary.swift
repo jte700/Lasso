@@ -1,69 +1,43 @@
-// What a sources page counts and measures before it draws: the overview's
-// figures for the whole library or one directory, where the kinds' circles
-// sit, which of the table's columns fit, and which files a choice keeps.
+// What a sources page counts and measures before it draws: the top row's
+// figures for the whole library or one directory, how a clicked column ranks
+// the files, which of the table's columns fit, and which files a choice keeps.
 // Plain values throughout, so all of it is checked without a window.
 
 import Cocoa
 
-/// What the overview's cards say about the whole library or one directory.
+/// What the sources page's top row counts for the whole library or one
+/// directory: its kinds of file for the Filter menu, the files changed this
+/// week, and the shared links.
 struct LoopLibrarySummary {
-    /// The busiest files, or the newest while nothing has been used.
-    var top: [LoopSource] = []
     var total = 0
-    var usedCount = 0
-    var totalUses = 0
-    var sharedCount = 0
     /// Kinds of file, most numerous first.
     var kinds: [(kind: String, count: Int)] = []
     var changedThisWeek = 0
-    var changedFiles: [LoopSource] = []
     var activeLinks = 0
     var allLinks = 0
     var driftedLinks = 0
     var expiringLinks = 0
 
-    var anyUsed: Bool { usedCount > 0 }
-    /// How many files the overview shows as bubbles.
-    static let bubbles = 7
-    /// How many changed files it shows as icons.
-    static let changedShown = 4
-
     init(sources: [LoopSource], history: [LoopHistoryEntry], links: [LoopOutgoingLink], directoryId: String?,
          now: Date = Date()) {
         var counts: [String: Int] = [:]
-        var busiest: [LoopSource] = []
-        var newest: [LoopSource] = []
-        var byID: [String: LoopSource] = [:]
         for source in sources where directoryId == nil || source.directoryId == directoryId {
             total += 1
-            byID[source.id] = source
             counts[source.kind, default: 0] += 1
-            let uses = source.counts.total
-            if uses > 0 {
-                usedCount += 1
-                totalUses += uses
-                Self.keep(source, in: &busiest) { $0.counts.total > $1.counts.total }
-            }
-            if source.activeShares > 0 { sharedCount += 1 }
-            Self.keep(source, in: &newest) { ($0.modifiedAt ?? .distantPast) > ($1.modifiedAt ?? .distantPast) }
         }
-        top = busiest.isEmpty ? newest : busiest
         kinds = counts.map { (kind: $0.key, count: $0.value) }.sorted { ($0.count, $1.kind) > ($1.count, $0.kind) }
 
         let week = now.addingTimeInterval(-7 * 24 * 3600)
-        var changed: [String] = []
         var changedSeen = Set<String>()
         for entry in history where directoryId == nil || entry.directoryId == directoryId {
             // A directory being added is not a change to its files.
             guard let at = entry.at, at >= week, entry.change != "directory-added" else { continue }
             if let id = entry.fileId {
-                if changedSeen.insert(id).inserted { changed.append(id) }
+                if changedSeen.insert(id).inserted { changedThisWeek += 1 }
             } else {
                 changedThisWeek += entry.fileCount ?? 0
             }
         }
-        changedThisWeek += changed.count
-        changedFiles = Array(changed.compactMap { byID[$0] }.prefix(Self.changedShown))
 
         let soon = now.addingTimeInterval(7 * 24 * 3600)
         for link in links where directoryId == nil || link.directoryId == directoryId {
@@ -75,88 +49,76 @@ struct LoopLibrarySummary {
         }
     }
 
-    /// Keeps the few that come first by `before`, in order, without sorting the whole library.
-    private static func keep(_ source: LoopSource, in best: inout [LoopSource], before: (LoopSource, LoopSource) -> Bool) {
-        let place = best.firstIndex { before(source, $0) } ?? best.count
-        guard place < bubbles else { return }
-        best.insert(source, at: place)
-        if best.count > bubbles { best.removeLast() }
-    }
-
-    /// 2,140 as "2.1k", for a count that has a small circle to fit in.
-    static func short(_ value: Int) -> String {
-        guard value >= 1000 else { return "\(value)" }
-        let thousands = Double(value) / 1000
-        return thousands >= 10 ? "\(Int(thousands.rounded()))k" : String(format: "%.1fk", thousands)
+    /// How many files the Filter menu's choice keeps.
+    func count(of filter: LoopKindFilter) -> Int {
+        filter == .all ? total : kinds.filter { LoopKindFilter.keeping($0.kind) == filter }.reduce(0) { $0 + $1.count }
     }
 }
 
-/// Where circles of different sizes sit in a box without touching.
-enum LoopCirclePacking {
-    /// Circles sized by the square root of their counts, set out from four
-    /// places in the box and nudged apart until none overlap. Where they
-    /// cannot all fit at full size, all of them shrink together until they do.
-    static func pack(_ counts: [Int], in box: CGSize) -> [(x: CGFloat, y: CGFloat, d: CGFloat)] {
-        guard let most = counts.max(), most > 0, box.width > 20, box.height > 20 else {
-            return counts.map { _ in (box.width / 2, box.height / 2, 0) }
-        }
-        let largest = min(box.height * 0.82, box.width * 0.47)
-        let smallest = min(52, largest)
-        let sizes = counts.map { smallest + (largest - smallest) * CGFloat((Double($0) / Double(most)).squareRoot()) }
-        // Circles never fill much more than half of a box they are loose in.
-        let area = sizes.reduce(0) { $0 + $1 * $1 * .pi / 4 }
-        var scale = min(1, (0.5 * box.width * box.height / area).squareRoot())
-        var circles = settle(sizes.map { $0 * scale }, in: box)
-        for _ in 0..<12 where touching(circles) {
-            scale *= 0.93
-            circles = settle(sizes.map { $0 * scale }, in: box)
-        }
-        return circles
+/// A column of the sources table clicked to rank the files by it: the first
+/// click lists the top 30, most first, the second the bottom 30, least first,
+/// and the third the whole list again.
+struct LoopRank: Equatable {
+    enum Column: Equatable { case usage, edited }
+
+    let column: Column
+    let mostFirst: Bool
+
+    static let limit = 30
+
+    /// What a click on a column's header makes of the ranking shown.
+    static func after(_ current: LoopRank?, clicking column: Column) -> LoopRank? {
+        guard let current, current.column == column else { return LoopRank(column: column, mostFirst: true) }
+        return current.mostFirst ? LoopRank(column: column, mostFirst: false) : nil
     }
 
-    private static let gap: CGFloat = 5
-
-    private static func settle(_ sizes: [CGFloat], in box: CGSize) -> [(x: CGFloat, y: CGFloat, d: CGFloat)] {
-        let starts: [(CGFloat, CGFloat)] = [(0.27, 0.48), (0.7, 0.24), (0.8, 0.68), (0.5, 0.9)]
-        var circles = sizes.enumerated().map { index, d -> (x: CGFloat, y: CGFloat, d: CGFloat) in
-            let start = starts[index % starts.count]
-            return (box.width * start.0, box.height * start.1, d)
-        }
-        for _ in 0..<120 {
-            for first in circles.indices {
-                for second in circles.indices where second > first {
-                    let dx = circles[second].x - circles[first].x
-                    let dy = circles[second].y - circles[first].y
-                    let distance = max(0.01, (dx * dx + dy * dy).squareRoot())
-                    let wanted = (circles[first].d + circles[second].d) / 2 + gap
-                    guard distance < wanted else { continue }
-                    // The larger circle gives way less.
-                    let push = wanted - distance
-                    let share = circles[first].d / (circles[first].d + circles[second].d)
-                    circles[first].x -= dx / distance * push * (1 - share)
-                    circles[first].y -= dy / distance * push * (1 - share)
-                    circles[second].x += dx / distance * push * share
-                    circles[second].y += dy / distance * push * share
+    /// The files this ranking keeps, in its order. Ties go by the newest edit,
+    /// then by name; a file with no date sits last either way.
+    func ranked(_ sources: [LoopSource]) -> [LoopSource] {
+        let sorted = sources.sorted { left, right in
+            switch column {
+            case .usage:
+                let l = left.counts.total, r = right.counts.total
+                if l != r { return mostFirst ? l > r : l < r }
+                return Self.newerFirst(left, right)
+            case .edited:
+                switch (left.modifiedAt, right.modifiedAt) {
+                case let (l?, r?) where l != r: return mostFirst ? l > r : l < r
+                case (_?, nil): return true
+                case (nil, _?): return false
+                default: return left.path.localizedStandardCompare(right.path) == .orderedAscending
                 }
             }
-            for index in circles.indices {
-                let r = circles[index].d / 2
-                circles[index].x = min(max(r, circles[index].x), max(r, box.width - r))
-                circles[index].y = min(max(r, circles[index].y), max(r, box.height - r))
-            }
         }
-        return circles
+        return Array(sorted.prefix(Self.limit))
     }
 
-    private static func touching(_ circles: [(x: CGFloat, y: CGFloat, d: CGFloat)]) -> Bool {
-        for first in circles.indices {
-            for second in circles.indices where second > first {
-                let dx = circles[second].x - circles[first].x
-                let dy = circles[second].y - circles[first].y
-                if (dx * dx + dy * dy).squareRoot() < (circles[first].d + circles[second].d) / 2 + gap * 0.4 { return true }
-            }
+    private static func newerFirst(_ left: LoopSource, _ right: LoopSource) -> Bool {
+        let l = left.modifiedAt ?? .distantPast, r = right.modifiedAt ?? .distantPast
+        return l != r ? l > r : left.path.localizedStandardCompare(right.path) == .orderedAscending
+    }
+
+    /// "most used first".
+    var order: String {
+        switch (column, mostFirst) {
+        case (.usage, true): return "most used first"
+        case (.usage, false): return "least used first"
+        case (.edited, true): return "last edited first"
+        case (.edited, false): return "edited longest ago first"
         }
-        return false
+    }
+
+    /// The list's caption, from the count before ranking: "Top 30 of 82 files · most used first".
+    func caption(of count: Int) -> String {
+        let files = count == 1 ? "1 file" : "\(count.formatted()) files"
+        let part = count > Self.limit ? "\(mostFirst ? "Top" : "Bottom") \(Self.limit) of \(files)" : files
+        return "\(part) \u{00B7} \(order)"
+    }
+
+    /// What clicking a column's header will do, said on hover.
+    static func help(_ current: LoopRank?, clicking column: Column) -> String {
+        guard let next = after(current, clicking: column) else { return "Show every file again" }
+        return "Show the \(next.mostFirst ? "top" : "bottom") \(limit), \(next.order)"
     }
 }
 

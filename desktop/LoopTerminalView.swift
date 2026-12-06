@@ -59,6 +59,8 @@ final class LoopTerminalNSView: NSView {
     private var redraw: DispatchWorkItem?
     /// A size waiting to settle before the shell is told of it.
     private var pendingSize: DispatchWorkItem?
+    /// Waits for a window made ahead of time, and not yet shown, to come on screen.
+    private var shownObserver: NSObjectProtocol?
 
     static let ground = NSColor(srgbRed: 0x0B / 255, green: 0x0B / 255, blue: 0x0A / 255, alpha: 1)
     static let ink = NSColor(srgbRed: 0xF1 / 255, green: 0xEA / 255, blue: 0xCB / 255, alpha: 1)
@@ -111,7 +113,32 @@ final class LoopTerminalNSView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard window != nil else { return }
+        stopWaitingToShow()
+        guard let window else { return }
+        // The Loop's window is built ahead of time, hidden, when Lasso starts;
+        // the shell starts only once the window is seen.
+        guard window.isVisible else {
+            shownObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                guard let self, let window = self.window, window.occlusionState.contains(.visible) else { return }
+                self.stopWaitingToShow()
+                self.startShown()
+            }
+            return
+        }
+        startShown()
+    }
+
+    private func stopWaitingToShow() {
+        if let shownObserver { NotificationCenter.default.removeObserver(shownObserver) }
+        shownObserver = nil
+    }
+
+    deinit { stopWaitingToShow() }
+
+    /// Starts the shell at the pane's size and takes the keyboard.
+    private func startShown() {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.bounds.width > 40 else { return }
             let size = self.grid
