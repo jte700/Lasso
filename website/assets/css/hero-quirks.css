@@ -1,5 +1,5 @@
 /* The mascot heroes on Security and Benchmarks, centred like the home page's, each with a
-   quirk of its own: files that stay inside a ring and a stopwatch that times a real prompt
+   quirk of its own: a shield circling inside a ring and a stopwatch that times a real prompt
    (hero-quirks.js runs the moving parts); and The Loop's logo, built by loop-mark.js. */
 
 .page-hero .wrap > .pet { animation: mascot-in 1.2s var(--spring) both; }
@@ -20,27 +20,24 @@
 :root[data-theme="light"] .pet-face::after { background: radial-gradient(closest-side, rgb(0 0 0 / .24), transparent); }
 @keyframes pet-float { 50% { translate: 0 -6px; } }
 
-/* Security: a dashed ring around the mascot that files circle inside. Now and then one
-   drifts to the edge, the ring lights up, and it is sent back in. */
-.pet--vault { --look: var(--sage); }
-.vault-ring { position: absolute; inset: 0; border-radius: 50%; border: 1.5px dashed color-mix(in srgb, var(--sage) 60%, transparent); animation: vault-turn 60s linear infinite, vault-flash 7s ease-in-out infinite; }
-.vault-orbit { position: absolute; inset: 9%; animation: vault-turn var(--t, 22s) linear infinite; animation-delay: var(--d, 0s); pointer-events: none; }
+/* Security: a shield circles the mascot inside a dashed ring, turning against its orbit so it
+   stays upright. Every 3.5 s the ring lights up and a shine crosses the shield, and every other
+   time "Stays on your computer" shows. Pressing does it all at once (hero-quirks.js plays that
+   over these loops, so they keep time). The shine rests off the shield when nothing moves it. */
+.pet--vault::before { display: none; }
+.vault-ring { position: absolute; inset: 0; border-radius: 50%; border: 1.5px dashed color-mix(in srgb, var(--ink) 22%, transparent); animation: vault-turn 60s linear infinite, vault-flash 3.5s ease-in-out infinite; }
+.vault-orbit { position: absolute; inset: 9%; animation: vault-turn 16s linear infinite; animation-delay: -2s; pointer-events: none; }
 .vault-arm { position: absolute; left: 50%; top: 0; display: block; translate: -50% -50%; }
-.vault-arm .ficon { --size: 24px; display: block; animation: vault-turn var(--t, 22s) linear infinite reverse; animation-delay: var(--d, 0s); }
-.vault-orbit--bolt .vault-arm { animation: vault-bolt 7s var(--spring) infinite; }
+.vault-shield { display: block; width: clamp(34px, 3.8vw, 42px); animation: vault-turn 16s linear infinite reverse; animation-delay: -2s; }
+.vault-shield svg { display: block; width: 100%; height: auto; overflow: visible; filter: drop-shadow(0 4px 7px rgb(0 0 0 / .2)); }
+.shield-glint { transform: translateX(-60px); animation: shield-glint 3.5s ease-in-out infinite; }
 .vault-lock { position: absolute; left: 50%; bottom: -14px; translate: -50% 0; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 8px; border-radius: 999px; background: var(--raise); box-shadow: inset 0 0 0 1px var(--line); font-size: 12px; font-weight: 600; color: var(--ink-2); white-space: nowrap; opacity: 0; scale: .8; animation: vault-lock 7s var(--spring) infinite; }
-.vault-lock svg { width: 12px; height: 12px; color: var(--sage); }
-.pet--vault.nope .pet-face { animation: pet-nope .6s ease-in-out; }
-.pet--vault.nope .vault-ring { animation: vault-turn 60s linear infinite, vault-flash-now .8s ease-out; }
-.pet--vault.nope .vault-lock { animation: vault-lock-now 1.6s var(--spring); }
+.vault-lock svg { width: 12px; height: 12px; color: var(--pop); }
 @keyframes vault-turn { to { rotate: 1turn; } }
-@keyframes vault-bolt { 0%, 52% { translate: -50% -50%; } 64% { translate: -50% -118%; } 70% { translate: -50% -30%; } 78%, 100% { translate: -50% -50%; } }
-@keyframes vault-flash { 0%, 58%, 82%, 100% { border-color: color-mix(in srgb, var(--sage) 60%, transparent); box-shadow: none; }
-  64% { border-color: var(--sage); box-shadow: 0 0 0 4px color-mix(in srgb, var(--sage) 18%, transparent), 0 0 32px color-mix(in srgb, var(--sage) 35%, transparent); } }
-@keyframes vault-flash-now { 20% { border-color: var(--sage); box-shadow: 0 0 0 5px color-mix(in srgb, var(--sage) 20%, transparent), 0 0 36px color-mix(in srgb, var(--sage) 40%, transparent); } }
-@keyframes vault-lock { 0%, 58%, 90%, 100% { opacity: 0; scale: .8; } 64%, 84% { opacity: 1; scale: 1; } }
-@keyframes vault-lock-now { 10%, 80% { opacity: 1; scale: 1; } }
-@keyframes pet-nope { 20% { rotate: -9deg; } 45% { rotate: 8deg; } 70% { rotate: -4deg; } }
+@keyframes vault-flash { 0%, 60%, 92%, 100% { border-color: color-mix(in srgb, var(--ink) 22%, transparent); box-shadow: none; }
+  70% { border-color: var(--sky); box-shadow: 0 0 0 4px color-mix(in srgb, var(--sky) 18%, transparent), 0 0 32px color-mix(in srgb, var(--sky) 35%, transparent); } }
+@keyframes shield-glint { 0%, 62% { transform: translateX(-60px); } 82%, 100% { transform: translateX(70px); } }
+@keyframes vault-lock { 0%, 31%, 62%, 100% { opacity: 0; scale: .8; } 36%, 56% { opacity: 1; scale: 1; } }
 
 /* Benchmarks: a stopwatch dial around the mascot fills one tick per keystroke while a real
    prompt from the test is typed below, then the suggestion Lasso gave lands. */
@@ -75,6 +72,6 @@
 .no-js .loop-word { position: absolute; left: 0; right: 0; top: 28%; width: auto; height: auto; clip-path: none; text-align: center; font-size: calc(190px * var(--k)); font-weight: 800; line-height: 1; letter-spacing: -.01em; }
 
 @media (prefers-reduced-motion: reduce) {
-  .pet-face, .vault-ring, .vault-orbit, .vault-arm, .vault-arm .ficon, .vault-lock, .clock-caret { animation: none !important; }
+  .pet-face, .vault-ring, .vault-orbit, .vault-shield, .vault-shield svg, .shield-glint, .vault-lock, .clock-caret { animation: none !important; }
   .vault-lock { opacity: 1; scale: 1; }
 }
