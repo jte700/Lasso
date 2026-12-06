@@ -8,7 +8,7 @@
 // drawn at the bottom and everything above it is ordinary scrollback.
 
 import readline from 'node:readline';
-import { PALETTE, box, cursor as move, padEnd, truncate, width } from './style.js';
+import { PALETTE, box, cursor as move, padEnd, printable, truncate, width } from './style.js';
 import { SPINNER_FRAMES, SPINNER_WORDS } from './pixels.js';
 import { welcomeLines } from './welcome.js';
 import { COMMANDS, commandMatches, commandNamed, complete, execute } from './commands.js';
@@ -193,7 +193,7 @@ class Shell {
   /** Replaces the live area with `lines`, leaving the caret at `caret` ({ row, column }) or hidden. */
   draw(lines, caret) {
     const columns = this.columns;
-    const safe = lines.map((line) => truncate(line, columns - 1));
+    const safe = lines.map((line) => printable(truncate(line, columns - 1)));
     let out = '\u001b[?2026h' + move.hide;
     out += move.up(this.rowsAboveCaret()) + '\r' + move.clearDown;
     out += safe.join('\n');
@@ -234,14 +234,14 @@ class Shell {
   /** Prints lines into the scrollback above the live area, then draws the live area again. */
   print(lines) {
     this.clearLive();
-    if (lines.length) this.output.write(`${lines.join('\n')}\n`);
+    if (lines.length) this.output.write(`${lines.map(printable).join('\n')}\n`);
     this.render();
   }
 
   /** Writes the live area's last state into the scrollback and starts a fresh one under it. */
   commit(lines) {
     this.clearLive();
-    this.output.write(`${lines.join('\n')}\n`);
+    this.output.write(`${lines.map(printable).join('\n')}\n`);
   }
 
   tick() {

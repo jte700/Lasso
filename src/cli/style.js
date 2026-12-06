@@ -141,11 +141,33 @@ function wide(code) {
 
 const zeroWidth = (code) => (code >= 0x300 && code <= 0x36f) || code === 0x200d || (code >= 0xfe00 && code <= 0xfe0f);
 
+// Control characters a file name can hold (macOS names a folder's icon file
+// "Icon" and a carriage return). Written raw they move the terminal's cursor,
+// so they are drawn as their Unicode control pictures and take one column.
+// A line break and ESC, which starts the colour codes, are left alone.
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u0009\u000b-\u001a\u001c-\u001f\u007f]/g;
+const isControl = (code) => (code < 32 && code !== 10 && code !== 27) || code === 0x7f;
+const picture = (char) => String.fromCodePoint(char === '\u007f' ? 0x2421 : 0x2400 + char.charCodeAt(0));
+
+/** The text with its control characters shown as control pictures (␍ for a carriage return), colour codes kept. */
+export function printable(text) {
+  const source = String(text ?? '');
+  let out = '';
+  let last = 0;
+  for (const match of source.matchAll(ANSI)) {
+    out += source.slice(last, match.index).replace(CONTROL, picture) + match[0];
+    last = match.index + match[0].length;
+  }
+  return out + source.slice(last).replace(CONTROL, picture);
+}
+
 /** Columns a string takes on screen, ignoring colour codes. */
 export function width(text) {
   let columns = 0;
   for (const char of strip(text)) {
     const code = char.codePointAt(0);
+    if (isControl(code)) { columns += 1; continue; }
     if (code < 32 || zeroWidth(code)) continue;
     columns += wide(code) ? 2 : 1;
   }

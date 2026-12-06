@@ -273,6 +273,41 @@ test('the shell opens with the mascot, runs a slash command, completes from the 
   assert.deepEqual(fs.readFileSync(path.join(library.sandbox, 'history'), 'utf8').trim().split('\n'), ['/blame Q3/Income-Statement.csv']);
 });
 
+test('a file name holding a carriage return, like a folder\'s Icon file, is drawn visibly inside the prompt box', async (t) => {
+  // Arrange: macOS names a folder's custom icon file "Icon" and a carriage return.
+  const library = buildLibrary(t);
+  await library.close();
+  fs.writeFileSync(path.join(library.sandbox, 'Icon\r'), '');
+  const screen = new Screen({ columns: 100 });
+  const output = { columns: 100, isTTY: true, write: (chunk) => screen.write(chunk), on() {} };
+  const input = new PassThrough();
+  const finished = runShell({ dataDir: library.dataDir, cwd: library.sandbox, paint: createPainter('truecolor'), version: '9.9.9',
+    intro: false, input, output, historyFile: path.join(library.sandbox, 'history') });
+  const shown = async (pattern) => {
+    const started = Date.now();
+    while (!pattern.test(screen.text())) {
+      if (Date.now() - started > 15_000) assert.fail(`never showed ${pattern}:\n${screen.text()}`);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  };
+  await shown(/for commands/);
+
+  // Act
+  for (const key of [...'/whence Ico', '\t']) {
+    input.write(key);
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
+  await shown(/\/whence Icon␍/);
+  const promptRow = screen.lines().find((line) => line.includes('/whence Icon'));
+  input.write('\u0015');
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  input.write('\u0004');
+  await finished;
+
+  // Assert
+  assert.match(promptRow, /^│ › \/whence Icon␍ +│$/);
+});
+
 test('narrowing the window leaves one prompt box, with no old borders behind it', async (t) => {
   // Arrange
   const library = buildLibrary(t);
