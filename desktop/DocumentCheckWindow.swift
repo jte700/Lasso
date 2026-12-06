@@ -24,11 +24,13 @@ final class DocumentCheckWindowController: NSWindowController, NSWindowDelegate 
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
-        window.backgroundColor = LoopTheme.nsSurface
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 640, height: 460)
         window.tabbingMode = .disallowed
         LoopGlass.prepare(window)
+        // Solid, unlike The Loop's: nothing here is glass for the desktop to show through.
+        window.isOpaque = true
+        window.backgroundColor = LoopLook.nsPage
         window.appearance = NSAppearance(named: .darkAqua)
         super.init(window: window)
         window.delegate = self
@@ -112,6 +114,7 @@ enum DocumentCheckPDF {
                                        kCGPDFContextCreator as String: "Lasso"] as CFDictionary) else { return false }
         let blocks: [AnyView] = [AnyView(DocumentCheckReportView(report: report, palette: .paper, printed: true, showsPassages: false))]
             + report.passages.map { AnyView(DocumentCheckPassageRow(passage: $0, palette: .paper).environment(\.colorScheme, .light)) }
+            + activityBlocks(report)
         let room = page.height - margin * 2
         var used: CGFloat = 0
         var open = false
@@ -141,6 +144,22 @@ enum DocumentCheckPDF {
         if open { context.endPDFPage() }
         context.closePDF()
         return true
+    }
+
+    /// The activity after the passages, each event on its own so a page breaks between them, its details shown.
+    static func activityBlocks(_ report: DocumentCheckReport) -> [AnyView] {
+        let palette = DocumentCheckPalette.paper
+        let heading = VStack(alignment: .leading, spacing: 8) {
+            Text("Activity").font(LoopLook.font(13, .medium)).foregroundStyle(palette.ink)
+            Rectangle().fill(palette.line).frame(height: 1)
+        }
+        .padding(.top, 14)
+        let events = report.activity.enumerated().map { index, event in
+            AnyView(DocumentCheckEventRow(event: event, palette: palette, last: index == report.activity.count - 1, open: true)
+                .environment(\.colorScheme, .light))
+        }
+        let note = report.activityNote.map { [AnyView(Text($0).font(LoopLook.font(12)).foregroundStyle(palette.faint))] } ?? []
+        return [AnyView(heading)] + events + note
     }
 }
 

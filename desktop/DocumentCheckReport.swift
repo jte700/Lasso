@@ -144,6 +144,10 @@ struct DocumentCheckReport: Equatable, Identifiable {
     /// A followed file's words Lasso read whole the first time it saw the file, and never saw written.
     let firstRead: DocumentCheckFirstRead?
     let passages: [DocumentCheckPassage]
+    /// What happened to the document, newest first, for the Activity tab.
+    let activity: [DocumentCheckEvent]
+    /// Saves too early to list.
+    let activityEarlier: Int
 
     var id: String { path }
     var isMissing: Bool { status == "missing" }
@@ -167,6 +171,8 @@ struct DocumentCheckReport: Equatable, Identifiable {
         lastSavedBy = Self.text((json["properties"] as? [String: Any])?["lastSavedBy"])
         firstRead = (json["firstRead"] as? [String: Any]).flatMap(DocumentCheckFirstRead.init(json:))
         passages = Self.passages(json)
+        activity = DocumentCheckEvent.list(json)
+        activityEarlier = json["activityEarlier"] as? Int ?? 0
     }
 
     /// The marked passages in reading order, each with the mark its card describes.
@@ -208,6 +214,14 @@ struct DocumentCheckReport: Equatable, Identifiable {
         let count = NumberFormatter.localizedString(from: NSNumber(value: characters), number: .decimal)
         let cut = partial ? " Only the first parts are counted." : ""
         return "\(count) characters, not counting spaces.\(cut)"
+    }
+
+    /// The Activity tab's line under its last event: saves too early to list, or that nothing was recorded.
+    var activityNote: String? {
+        if activityEarlier > 0 {
+            return "\(DocumentCheckEvent.number(activityEarlier)) earlier save\(activityEarlier == 1 ? "" : "s") not listed."
+        }
+        return activity.isEmpty ? "Nothing recorded what happened to this file, and it says nothing of itself." : nil
     }
 
     /// The marked passages' heading.

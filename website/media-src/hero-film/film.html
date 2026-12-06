@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lasso hero film: a screen recording of TextEdit</title>
+<!-- The homepage's first film, drawn as a 1:1 screen recording: a real TextEdit window (captured on
+     macOS 27 into real/), the real pointer and file icons, and Lasso's card, ghost text and source
+     pills built to the Mac app's own measurements (AssistBoxView, GhostTextOverlay, ReferenceChip).
+     render.mjs steps render(t) frame by frame; ?theme=light|dark, ?t=<ms> to hold one moment. -->
+<link rel="stylesheet" href="film.css">
+</head>
+<body>
+<div id="stage">
+  <div id="screen">
+    <div class="wall"></div>
+    <img class="win" id="win" alt="">
+    <div class="sel-band" id="selband"></div>
+    <div class="doc" id="doc">
+      <div class="ln title">Q3 board memo</div>
+      <div class="ln"> </div>
+      <div class="ln">Prepared for the November board meeting.</div>
+      <div class="ln"> </div>
+      <div class="ln" id="line"></div>
+      <div class="ln"> </div>
+      <div class="ln">Cost of goods sold rose faster than revenue, so gross margin fell from the second quarter.</div>
+      <div class="ln"> </div>
+      <div class="ln">Operating expenses stayed close to budget.</div>
+      <div class="ln"> </div>
+      <div class="ln">Cash position and hiring are covered in the appendix.</div>
+    </div>
+    <div class="card" id="card"></div>
+    <img class="pointer" id="pointer" alt="">
+  </div>
+  <div class="hud" id="hud"></div>
+</div>
+<div class="measure" id="measure"></div>
+<script type="module" src="film.js"></script>
+</body>
+</html>

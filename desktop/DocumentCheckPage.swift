@@ -135,14 +135,23 @@ struct DocumentCheckRootView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            Rectangle().fill(LoopLook.line2).frame(height: 1)
             page
-                .background(RoundedRectangle(cornerRadius: LoopGlass.panelRadius, style: .continuous).fill(LoopTheme.surface))
-                .overlay(RoundedRectangle(cornerRadius: LoopGlass.panelRadius, style: .continuous)
-                    .strokeBorder(store.isTargeted ? Color(nsColor: AIAgentStyle.person) : LoopLook.line,
-                                  lineWidth: store.isTargeted ? 2 : 1))
-                .padding([.horizontal, .bottom], LoopGlass.panelInset)
+                .overlay {
+                    // A file held over the window outlines the page in the person's colour.
+                    if store.isTargeted {
+                        RoundedRectangle(cornerRadius: LoopGlass.panelRadius, style: .continuous)
+                            .strokeBorder(Color(nsColor: AIAgentStyle.person), lineWidth: 2)
+                            .padding(LoopGlass.panelInset)
+                            .allowsHitTesting(false)
+                    }
+                }
         }
-        .background(LoopWindowBackdrop().ignoresSafeArea())
+        // The title row runs up under the window's buttons, level with them, as The Loop's does.
+        .ignoresSafeArea(.container, edges: .top)
+        // One solid ground under the title row and the page, as The Loop's
+        // page has: the window has no glass sidebar for a clear one to show.
+        .background(LoopLook.page.ignoresSafeArea())
         .onDrop(of: [.fileURL], isTargeted: $store.isTargeted) { store.drop($0) }
         .loopDark()
     }
@@ -171,7 +180,8 @@ struct DocumentCheckRootView: View {
                 .modifier(LoopNativeButton(prominent: store.phase == .waiting))
         }
         .environment(\.loopToolbar, true)
-        .padding(.leading, LoopGlass.windowButtonsWidth)
+        // As far from the window's buttons as The Loop's title row sits.
+        .padding(.leading, LoopGlass.windowButtonsWidth + 12)
         .padding(.trailing, 14)
         .frame(height: LoopTheme.titlebarHeight)
     }
@@ -192,7 +202,11 @@ struct DocumentCheckRootView: View {
         case .done:
             if let report = store.shown {
                 ScrollView {
-                    DocumentCheckReportView(report: report).padding(24).frame(maxWidth: 860, alignment: .leading)
+                    // A report opens on what happened to the file when anything did, and
+                    // each file starts afresh, not on the tab the last one was left on.
+                    DocumentCheckReportView(report: report, tab: report.activity.isEmpty ? .general : .activity)
+                        .id(report.id)
+                        .padding(24).frame(maxWidth: 860, alignment: .leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {
@@ -222,6 +236,18 @@ struct DocumentCheckDropZone: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous)
             .strokeBorder(LoopLook.line, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])).padding(18))
+    }
+}
+
+/// The list on the page's own near black, with no grey stripes running down
+/// past its last row.
+struct DocumentCheckTableGround: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 14.0, *) {
+            content.scrollContentBackground(.hidden).alternatingRowBackgrounds(.disabled)
+        } else {
+            content.scrollContentBackground(.hidden)
+        }
     }
 }
 
@@ -267,6 +293,7 @@ struct DocumentCheckTable: View {
             } primaryAction: { ids in
                 store.open(ids)
             }
+            .modifier(DocumentCheckTableGround())
         }
     }
 

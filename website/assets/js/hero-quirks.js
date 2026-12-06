@@ -1,5 +1,5 @@
-/* The moving parts of the mascot heroes on Security, Benchmarks and The Loop
-   (styles in hero-quirks.css). Each page has at most one of them. */
+/* The moving parts of the mascot heroes on Security and Benchmarks (styles in
+   hero-quirks.css). Each page has at most one of them. The Loop's logo is loop-mark.js. */
 (() => {
   'use strict';
 
@@ -10,15 +10,27 @@
     el.addEventListener('click', act);
     el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); act(); } });
   };
-  const replay = (el, cls, ms) => {
-    el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls);
-    clearTimeout(el._quirkTimer);
-    el._quirkTimer = setTimeout(() => el.classList.remove(cls), ms);
-  };
-
-  // Security: pressing the mascot makes it shake its head, and the ring shows it is locked.
+  // Security: pressing the mascot makes it shake its head while the ring lights up, the shield
+  // bumps and shines, and "Stays on your computer" shows. These play over the hero's own looping
+  // animations rather than replacing them, so nothing they interrupt restarts or jumps afterwards;
+  // each starts and ends on whatever the loop is showing at that moment.
+  const SKY = (a) => `rgb(142 197 244 / ${a})`;
   function vault(pet) {
-    pressable(pet, () => replay(pet, 'nope', 1600));
+    const $ = (s) => pet.querySelector(s);
+    const face = $('.pet-face');
+    const ring = $('.vault-ring');
+    const shield = $('.vault-shield svg');
+    const glint = $('.shield-glint');
+    const lock = $('.vault-lock');
+    const ease = 'cubic-bezier(.22, 1, .36, 1)';
+    pressable(pet, () => {
+      if (still) return;
+      face?.animate([{ rotate: '0deg' }, { rotate: '-9deg', offset: .2 }, { rotate: '8deg', offset: .45 }, { rotate: '-4deg', offset: .7 }, { rotate: '0deg' }], { duration: 600, easing: 'ease-in-out' });
+      ring?.animate([{ offset: .2, borderColor: SKY(1), boxShadow: `0 0 0 5px ${SKY(.2)}, 0 0 36px ${SKY(.4)}` }], { duration: 900, easing: 'ease-out' });
+      shield?.animate([{ scale: 1, rotate: '0deg' }, { scale: 1.14, rotate: '-7deg', offset: .25 }, { scale: .97, rotate: '2deg', offset: .6 }, { scale: 1, rotate: '0deg' }], { duration: 600, easing: ease });
+      glint?.animate([{ transform: 'translateX(-60px)' }, { transform: 'translateX(70px)' }], { duration: 700, easing: 'ease-out' });
+      lock?.animate([{ offset: .1, opacity: 1, scale: 1 }, { offset: .8, opacity: 1, scale: 1 }], { duration: 1600, easing: ease });
+    });
   }
 
   // Benchmarks: real prompts from the typing test, typed a key at a time.
@@ -86,64 +98,9 @@
     }
   }
 
-  // The Loop: the herd rides round the ring, nearer and larger at the front, and stops
-  // while the pointer is over it so a rider can be clicked. One hops now and then, and
-  // any of them when clicked.
-  const HOP_MS = 700, IDLE_HOP_MS = 3200, LAP_MS = 24000;
-  // The ring as drawn in the page, in percent of the track (cx 280, cy 133, rx 246, ry 39 of 560 by 196).
-  const RING = { cx: 50, cy: 67.9, rx: 43.9, ry: 19.9 };
-  const NEAR = { scale: [0.68, 1], opacity: [0.5, 1] };
-  const between = ([far, near], depth) => far + (near - far) * depth;
-
-  function place(rider, turn) {
-    const angle = turn * 2 * Math.PI;
-    const depth = (Math.sin(angle) + 1) / 2;
-    rider.style.setProperty('--x', `${RING.cx + RING.rx * Math.cos(angle)}%`);
-    rider.style.setProperty('--y', `${RING.cy + RING.ry * Math.sin(angle)}%`);
-    rider.style.setProperty('--s', between(NEAR.scale, depth).toFixed(3));
-    rider.style.setProperty('--o', between(NEAR.opacity, depth).toFixed(3));
-    rider.style.zIndex = String(Math.round(depth * 20));
-  }
-
-  function loopTrack(track) {
-    const lead = track.querySelector('.rider--lead');
-    const riders = [...track.querySelectorAll('.rider:not(.rider--lead)')];
-    const everyone = [lead, ...riders].filter(Boolean);
-    const phases = riders.map((r) => Number(r.style.getPropertyValue('--phase')) || 0);
-    const hop = (rider) => replay(rider, 'hop', HOP_MS);
-    everyone.forEach((rider) => rider.addEventListener('click', () => hop(rider)));
-    track.style.setProperty('--lap', `${LAP_MS / 1000}s`);
-    riders.forEach((rider, i) => place(rider, phases[i]));
-    if (still) return;
-
-    let held = false, visible = true, turn = 0, then = performance.now();
-    track.addEventListener('pointerenter', () => { held = true; });
-    track.addEventListener('pointerleave', () => { held = false; });
-    new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; }).observe(track);
-    const frame = (now) => {
-      const moving = !held && visible;
-      track.classList.toggle('is-held', !moving);
-      if (moving) turn = (turn + (now - then) / LAP_MS) % 1;
-      then = now;
-      riders.forEach((rider, i) => place(rider, phases[i] + turn));
-      requestAnimationFrame(frame);
-    };
-    requestAnimationFrame(frame);
-
-    let last = -1;
-    setInterval(() => {
-      if (document.hidden || !visible) return;
-      let next = Math.floor(Math.random() * everyone.length);
-      if (next === last) next = (next + 1) % everyone.length;
-      last = next;
-      hop(everyone[next]);
-    }, IDLE_HOP_MS);
-  }
-
   const start = () => {
     document.querySelectorAll('.pet--vault').forEach(vault);
     document.querySelectorAll('.pet--clock').forEach((pet) => { clock(pet); });
-    document.querySelectorAll('.loop-track').forEach(loopTrack);
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();
