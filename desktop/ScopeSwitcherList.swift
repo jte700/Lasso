@@ -1,6 +1,6 @@
 // ⌥Tab held down: the switcher's pill grows into a list of the switched-on
 // folders and apps, All first, so one can be picked at a glance instead of
-// rolling through them. ↑ and ↓ move the highlight, Return or a click keeps
+// rolling through them. The arrows move the highlight, Return or a click keeps
 // the folder, Escape leaves the choice as it was. Past ten folders it lists
 // the five used most (SourceScope.listIndexes) and says so at its foot.
 

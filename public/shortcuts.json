@@ -81,10 +81,10 @@
       "advanced": true,
       "note": "After ⌥⇥ opens the switcher by the caret. The card then names the one chosen beside ⌥⇥.",
       "shortcuts": [
-        { "action": "Next folder or app", "macos": "⇥" },
-        { "action": "Previous folder or app", "macos": "⇧⇥" },
-        { "action": "Choose who writes a prompt", "macos": "↓" },
-        { "action": "Back to folders and apps", "macos": "↑" },
+        { "action": "Next folder, app or writer", "macos": "→" },
+        { "action": "Previous folder, app or writer", "macos": "←" },
+        { "action": "Switch between folders and AI writers", "macos": "⇥" },
+        { "action": "Show every folder as a list", "macos": "Hold ⌥⇥" },
         { "action": "Keep what the switcher shows", "macos": "↩" },
         { "action": "Keep the one chosen before", "macos": "Esc" }
       ]

@@ -1,8 +1,9 @@
 // ⌥Tab: choosing the folder or connected app suggestions come from. The
 // switcher (ScopeSwitcher.swift) opens on the one in use; Return keeps the
 // one it shows until All is chosen again, that folder is switched off, or
-// Lasso quits. Meanwhile the card's footer names it beside ⌥⇥. ↓ shows the
-// switcher's second row, the AI writer a backslash prompt is handed to, which
+// Lasso quits. Meanwhile the card's footer names it beside ⌥⇥. The arrows
+// choose along a row; Tab shows the switcher's second row, the AI writer a
+// backslash prompt is handed to, which
 // Return keeps too, from one launch to the next. Holding ⌥Tab shows the
 // folders as a list to pick from with the arrows or a click.
 
@@ -108,16 +109,21 @@ extension GlobalAssistant {
         return ScopeList(rows: rows, highlighted: highlighted, note: note, query: query, totalFolders: totalFolders)
     }
 
-    /// ↓ shows who writes a prompt, on the writer that row last showed; ↑ goes
-    /// back to where suggestions come from.
+    /// Tab goes to the other row, on what it last showed: who writes a
+    /// prompt, or where suggestions come from. A list open on the folders folds
+    /// back into the pill first.
     func switchScopeRow(by steps: Int) {
         let switcher = ScopeSwitcherController.shared
         guard switcher.isOpen else { return }
-        if steps > 0 {
+        switcher.closeList()
+        let rows: [ScopeSwitcherRow] = [.folders, .writers]
+        let at = rows.firstIndex(of: switcher.row) ?? 0
+        switch rows[((at + steps) % rows.count + rows.count) % rows.count] {
+        case .writers:
             let index = switcher.shownWriterIndex
             switcher.show(row: .writers, entry: writer.choice.entries[index].scopeEntry,
                           isCurrent: index == writer.choice.chosenIndex)
-        } else {
+        case .folders:
             let index = switcher.shownIndex
             switcher.show(row: .folders, entry: sourceScope.entries[index], isCurrent: index == sourceScope.chosenIndex)
         }
