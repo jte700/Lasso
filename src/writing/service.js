@@ -21,6 +21,7 @@
 
 import path from 'node:path';
 import { HttpError } from '../history/errors.js';
+import { CitationCheck } from './citation-check.js';
 import { CitedText } from './cited-text.js';
 import { ClaudeWriter } from './claude.js';
 import { CodexAppServer, WriterError } from './codex.js';
@@ -100,6 +101,8 @@ export class WritingService {
     if (signal?.aborted) mine.abort();
     const sources = new WritingSources({ workspace: this.workspace, dependencies: this.dependencies, onlyProjectId });
     const answer = new CitedText();
+    // The writer's marks checked against what it was shown, and its unmarked figures and dates cited.
+    const checked = new CitationCheck(sources);
     let begun = false;
     let cited = 0;
     const deliver = (pieces) => {
@@ -123,7 +126,7 @@ export class WritingService {
         + 'Search again or open a file if this does not cover the request.' : prompt;
       await writer.engine.write({
         instructions: WRITER_INSTRUCTIONS, tools: WRITING_TOOLS, prompt: request, signal: mine.signal,
-        onText: (delta) => deliver(answer.push(delta)),
+        onText: (delta) => deliver(checked.push(answer.push(delta))),
         onTool: (name, input) => emit(name === 'lasso_open' ? { type: 'status', status: 'reading', detail: sources.source(input?.source)?.path ?? '' }
           : { type: 'status', status: 'searching', detail: (Array.isArray(input?.queries) ? input.queries : []).join(', ') }),
         callTool: (name, input) => {
@@ -132,7 +135,7 @@ export class WritingService {
           throw new Error(`There is no tool named ${name}.`);
         },
       });
-      deliver(answer.end());
+      deliver([...checked.push(answer.end()), ...checked.end()]);
       emit({ type: 'done', cited });
     } catch (error) {
       const known = error instanceof WriterError;

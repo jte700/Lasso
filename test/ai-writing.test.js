@@ -161,6 +161,26 @@ test('a writer is started on the model the account offers, not one the person\'s
   assert.equal(requests().find((entry) => entry.method === 'thread/start').params.model, 'fake-default');
 });
 
+test('a writer\'s wrong or missing citations are put right from what it was shown', async (t) => {
+  const sandboxReply = path.join(os.tmpdir(), `lasso-reply-${process.pid}-${Date.now()}.txt`);
+  // Source 2 is Travel's notes, 7 the total: neither says what is cited to it.
+  fs.writeFileSync(sandboxReply, 'Equipment comes to [[2|18,400]], travel to 4,200 and staff to [[5|31,500]]. '
+    + 'The steering group met on [[9|3 March 2026]] and capped travel at 7%. It buys [[7|two survey drones]].');
+  t.after(() => fs.rmSync(sandboxReply, { force: true }));
+  const { app, harbour } = await library(t, { environment: { FAKE_CODEX_REPLY_FILE: sandboxReply } });
+  const base = await serve(app);
+  const events = await written(base, { prompt: 'Write a message detailing the budget', onlyProjectId: harbour });
+  assert.equal(events.at(-1).type, 'done');
+  const words = events.filter((event) => ['text', 'cite'].includes(event.type));
+  assert.equal(words.map((event) => event.text).join(''), 'Equipment comes to 18,400, travel to 4,200 and staff to 31,500. '
+    + 'The steering group met on 3 March 2026 and capped travel at 7%. It buys two survey drones.');
+  const cited = words.filter((event) => event.type === 'cite')
+    .map((event) => `${event.text}=${event.source.anchor?.kind === 'table-cell' ? event.source.label : event.source.path}`);
+  assert.deepEqual(cited, ['18,400=Equipment · Amount', '4,200=Travel · Amount', '31,500=Staff · Amount',
+    '3 March 2026=Kickoff notes.md', 'two survey drones=Equipment · Notes']);
+  assert.equal(events.at(-1).cited, 5);
+});
+
 test('a writer model chosen for Lasso is used when the account offers it', async (t) => {
   const { app, requests } = await library(t, { writerModel: 'fake-other' });
   const base = await serve(app);
