@@ -24,6 +24,13 @@ keeps the old film rather than a half-written one, which would sit frozen on its
 frames to look at. It needs Google Chrome, ffmpeg, Microsoft Outlook (its Aptos font), ChatGPT and Claude (their
 logos); they are read from the apps while rendering and never copied here. Figtree comes from desktop/Fonts.
 
+The link preview Messages plays when mylasso.ca is sent (og/preview.mp4, with og/preview.png for apps that show a
+still; the tags are in index.html's head) is media-src/recordings/films/og.js: the mascot hops off the wordmark, leaps
+into a folder that bursts, and "Lasso" springs back out on the letter springs of The Loop page's logo. Make it again
+with  node media-src/recordings/render.mjs og  (about half a minute). Messages keeps the previews it has fetched, so
+look at a change through an address it has not seen, such as https://www.mylasso.ca/?v=3, and raise the ?v= on the
+tags' file addresses when the files change.
+
 The other pages' card pictures and clips are drawn from media-src/scenes.html. To make them again after changing a
 scene: start the site as above, then run  node media-src/render.mjs  (or name scenes: node media-src/render.mjs
 writer loop). It needs Google Chrome and ffmpeg. Its writer, picker, provenance, share, loop and mcp scenes no longer
