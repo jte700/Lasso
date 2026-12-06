@@ -168,6 +168,20 @@
 .head-mascot img { width: clamp(58px, 7vw, 82px); flex: none; animation: perch-bob 4.8s ease-in-out infinite; }
 .p-mascot { width: clamp(84px, 10vw, 120px); height: auto; margin-bottom: 4px; animation: perch-bob 4.8s ease-in-out infinite; }
 
+/* The canvas heroes (motion.js): one canvas over the whole hero, drawn through by the scene. */
+.motion-canvas { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; pointer-events: none; }
+
+/* The MCP intro (mcp-intro.js): "Lasso" builds, the mascot crashes into it, and both turn into
+   characters as the word becomes "Lasso MCP". The box stands for the stage from 130,168 to
+   830,396; --k is stage units per pixel. Without scripts its caption stands in for it. */
+.page-hero .wrap > .mcp-intro { animation: none; }
+.mcp-intro { --k: .9; position: relative; width: min(100%, 660px); aspect-ratio: 700 / 228; margin: 0 0 6px; }
+.mcp-intro-play { position: absolute; inset: 4% 6%; padding: 0; border: 0; border-radius: 28px; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.mcp-intro-play:focus-visible { outline-offset: 4px; }
+.mcp-intro-caption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.no-js .mcp-intro { aspect-ratio: auto; }
+.no-js .mcp-intro-caption { position: static; width: auto; height: auto; clip-path: none; white-space: normal; color: var(--ink-2); }
+
 /* the mascot that turns into characters */
 .ascii-mascot { --scan: var(--sky); position: relative; width: clamp(180px, 22vw, 260px); aspect-ratio: 1; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .ascii-mascot img, .ascii-mascot canvas { position: absolute; inset: 0; width: 100%; height: 100%; }

@@ -1,8 +1,8 @@
 /* Network first for the site's own files: every visit gets what is deployed now,
    and the cached copy answers only when the network cannot. Answering from the
    cache first left each browser one visit behind every deploy. */
-const CACHE = 'lasso-site-v6';
-const SHELL = ['/', '/security/', '/benchmarks/', '/mcp/', '/loop/', '/assets/css/site.css', '/assets/css/trial.css', '/assets/css/pages.css', '/assets/css/showcase.css', '/assets/css/hero-quirks.css', '/assets/js/data.js', '/assets/js/core.js', '/assets/js/sheet.js', '/assets/js/ui.js', '/assets/js/film-picker.js', '/assets/js/film.js', '/assets/js/hero-quirks.js', '/assets/js/media.js', '/assets/js/carousel.js', '/assets/js/voice.js', '/assets/js/ascii-mascot.js', '/assets/js/mascot3d.js'];
+const CACHE = 'lasso-site-v7';
+const SHELL = ['/', '/security/', '/benchmarks/', '/mcp/', '/loop/', '/assets/css/site.css', '/assets/css/trial.css', '/assets/css/pages.css', '/assets/css/showcase.css', '/assets/css/hero-quirks.css', '/assets/js/data.js', '/assets/js/core.js', '/assets/js/sheet.js', '/assets/js/ui.js', '/assets/js/film-picker.js', '/assets/js/film.js', '/assets/js/hero-quirks.js', '/assets/js/motion.js', '/assets/js/loop-mark.js', '/assets/js/mcp-intro.js', '/assets/js/media.js', '/assets/js/carousel.js', '/assets/js/voice.js', '/assets/js/ascii-mascot.js', '/assets/js/mascot3d.js'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));
