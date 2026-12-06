@@ -11,7 +11,7 @@
   --f-blue: #3b82f6; --f-green: #22a35a; --f-amber: #d99a1e;
 }
 :root[data-theme="light"] {
-  --os-win: #ffffff; --os-bar: #f2f2f0; --os-ink: #1d1d1f; --os-ink-2: rgb(29 29 31 / .6); --os-ink-3: rgb(29 29 31 / .4);
+  --os-win: #ffffff; --os-bar: #f2f2f3; --os-ink: #1d1d1f; --os-ink-2: rgb(29 29 31 / .6); --os-ink-3: rgb(29 29 31 / .4);
   --os-line: rgb(0 0 0 / .08); --os-desk: #dfe6ee;
   --lc-bg: rgb(246 246 246 / .98); --lc-line: rgb(0 0 0 / .08); --lc-ink: #1d1d1f; --lc-ink-2: rgb(29 29 31 / .55);
   --lc-sel: rgb(10 132 255 / .13); --lc-sel-edge: rgb(10 110 255 / .45); --lc-key: #fff;

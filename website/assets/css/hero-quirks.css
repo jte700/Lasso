@@ -17,7 +17,7 @@
 .pet.is-happy .pet-face img:first-child { opacity: 0; }
 .pet.is-happy .pet-face img + img { opacity: 1; }
 .pet-face::after { content: ""; position: absolute; left: 18%; right: 18%; bottom: -12%; height: 9%; border-radius: 50%; z-index: -1; background: radial-gradient(closest-side, rgb(0 0 0 / .5), transparent); }
-:root[data-theme="light"] .pet-face::after { background: radial-gradient(closest-side, rgb(40 50 20 / .24), transparent); }
+:root[data-theme="light"] .pet-face::after { background: radial-gradient(closest-side, rgb(0 0 0 / .24), transparent); }
 @keyframes pet-float { 50% { translate: 0 -6px; } }
 
 /* Security: a dashed ring around the mascot that files circle inside. Now and then one

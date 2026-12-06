@@ -15,7 +15,7 @@
 <meta name="twitter:site" content="@typelasso">
 <link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml">
 <script>/* light or dark follows the system setting, and keeps in step if it changes */
-(function(){var d=document.documentElement,m=matchMedia('(prefers-color-scheme: light)');try{localStorage.removeItem('lasso.theme')}catch(e){}var apply=function(){var t=m.matches?'light':'dark';d.dataset.theme=t;var c=document.querySelector('meta[name=theme-color]');if(c)c.content=t==='light'?'#f7f5ed':'#0b0b0a'};apply();m.addEventListener('change',function(){apply();document.dispatchEvent(new CustomEvent('lasso:theme'))})})();
+(function(){var d=document.documentElement,m=matchMedia('(prefers-color-scheme: light)');try{localStorage.removeItem('lasso.theme')}catch(e){}var apply=function(){var t=m.matches?'light':'dark';d.dataset.theme=t;var c=document.querySelector('meta[name=theme-color]');if(c)c.content=t==='light'?'#ffffff':'#0b0b0a'};apply();m.addEventListener('change',function(){apply();document.dispatchEvent(new CustomEvent('lasso:theme'))})})();
 ['pagereveal','pageswap'].forEach(function(n){addEventListener(n,function(e){var v=e.viewTransition;if(v){v.ready.catch(function(){});v.finished.catch(function(){})}})})</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -30,11 +30,8 @@
 <script defer src="/assets/js/core.js"></script>
 <script defer src="/assets/js/sheet.js"></script>
 <script defer src="/assets/js/ui.js"></script>
-<script defer src="/assets/js/film-picker.js"></script>
-<script defer src="/assets/js/film.js"></script>
 <script defer src="/assets/js/media.js"></script>
 <script defer src="/assets/js/carousel.js"></script>
-<script defer src="/assets/js/voice.js"></script>
 <script type="module">
   import { mountMascot } from '/assets/js/mascot3d.js';
   document.querySelectorAll('[data-mascot]').forEach((host) => {
@@ -73,30 +70,12 @@
 </section>
 
 <section class="film-sec" id="see" data-cmd="See it work" aria-label="Lasso at work">
-  <div class="film" data-film style="--tint: var(--sky)">
-    <div class="demo" data-demo>
-      <div class="demo-scene" aria-hidden="true">
-        <div class="demo-win">
-          <div class="demo-bar"><span class="demo-lights"><i></i><i></i><i></i></span><span class="demo-title">q3-board-memo.md</span><span class="demo-status">editing</span></div>
-          <div class="demo-doc"><p class="demo-head">Q3 board memo</p><p class="demo-before"></p><p class="demo-text"><span class="demo-typed"></span><span class="demo-caret"></span></p><div class="demo-after"></div></div>
-        </div>
-        <div class="demo-card"><div class="demo-shadow"></div><img class="demo-shot" alt="" decoding="async"><span class="demo-key"></span></div>
-      </div>
-    </div>
+  <div class="film" style="--tint: var(--sky)">
+    <div class="ag-media rec-media"><video data-light="/assets/media/hero-light.mp4" data-dark="/assets/media/hero-dark.mp4" data-light-poster="/assets/media/hero-light.webp" data-dark-poster="/assets/media/hero-dark.webp" muted loop playsinline preload="metadata" aria-label="An email to the board is written in Outlook. After the words Q3 operating revenue was, Lasso's card offers 4.82 from forecast_2026.xlsx; the arrow keys look at the budget and last year's actuals, Tab puts in 4.82 as a linked figure, and the budget figure follows the same way."></video><button class="ag-pause" type="button" aria-pressed="false" aria-label="Pause the clip"><svg class="i-pause" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="3" width="3" height="10" rx="1"/><rect x="9.5" y="3" width="3" height="10" rx="1"/></svg><svg class="i-play" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 3.4v9.2a.8.8 0 0 0 1.2.7l7.4-4.6a.8.8 0 0 0 0-1.4L6.2 2.7A.8.8 0 0 0 5 3.4Z"/></svg></button></div>
     <div class="film-bar">
       <div class="film-words">
-        <div class="film-caption-box"><p class="film-caption" aria-live="polite">From an Excel workbook: the cell, shown in its sheet before it is inserted.</p></div>
-        <p class="film-note">Real Lasso cards, drawn by the Mac app from example files.</p>
-      </div>
-      <div class="film-controls">
-        <div class="film-tabs" role="tablist" aria-label="Examples">
-          <button class="film-tab" type="button" role="tab" aria-selected="true" data-case="finance" data-tint="sky" data-caption="From an Excel workbook: the cell, shown in its sheet before it is inserted."><i></i><b>Excel</b><span>Finance</span></button>
-          <button class="film-tab" type="button" role="tab" aria-selected="false" data-case="legal" data-tint="sage" data-caption="From a signed lease: Tab opens the page to highlight from, and the clause goes in with its file and page."><i></i><b>PDF</b><span>Contracts</span></button>
-          <button class="film-tab" type="button" role="tab" aria-selected="false" data-case="research" data-tint="terracotta" data-caption="From a PDF report: the rest of the sentence, highlighted on its page."><i></i><b>PDF</b><span>Reports</span></button>
-          <button class="film-tab" type="button" role="tab" aria-selected="false" data-case="cad" data-tint="rope" data-caption="From the NIST CTC-01 STEP model: a hole’s depth, with the holes marked on the part. The arrow keys move between sources."><i></i><b>STEP</b><span>Engineering</span></button>
-          <button class="film-tab" type="button" role="tab" aria-selected="false" data-case="arch" data-tint="sage" data-caption="From an IFC model: a room’s net floor area, with the room marked on its plan."><i></i><b>IFC</b><span>Buildings</span></button>
-        </div>
-        <button class="film-pause" type="button" aria-pressed="false" aria-label="Pause the examples"><svg class="i-pause" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="3" width="3" height="10" rx="1"/><rect x="9.5" y="3" width="3" height="10" rx="1"/></svg><svg class="i-play" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 3.4v9.2a.8.8 0 0 0 1.2.7l7.4-4.6a.8.8 0 0 0 0-1.4L6.2 2.7A.8.8 0 0 0 5 3.4Z"/></svg></button>
+        <p class="film-caption">Writing to the board in Outlook: Lasso offers the figure from the forecast workbook, the arrow keys look at the budget and last year, and Tab puts it in with its source.</p>
+        <p class="film-note">Lasso’s card at its real size over Outlook, with example files.</p>
       </div>
     </div>
   </div>
@@ -110,57 +89,43 @@
   <div class="ag-list">
     <article class="ag rv">
       <div class="ag-copy"><p class="ag-tag">Picker <i>⇥ or fn ⇥</i></p><h3>Pick the cells or words</h3><p>Tab on a PDF, Word or deck passage opens its page to highlight the exact words. fn + Tab on a spreadsheet opens its sheet, and Tab pastes the cells you highlight as a picture. Either way the source can go in with them.</p><a class="more" href="/product/picker/">See the picker</a></div>
-      <div class="ag-media"><picture><source srcset="/assets/media/picker-dark.webp" media="(prefers-color-scheme: dark)"><img src="/assets/media/picker-light.webp" width="1088" height="1088" loading="lazy" decoding="async" alt="A forecast workbook with two rows highlighted, pasted into an email as a small table with its source."></picture></div>
+      <div class="ag-media"><video data-light="/assets/media/picker-light.mp4" data-dark="/assets/media/picker-dark.mp4" data-light-poster="/assets/media/picker-light.webp" data-dark-poster="/assets/media/picker-dark.webp" muted loop playsinline preload="none" aria-label="In a reply in Outlook, fn and Tab on the forecast suggestion opens its sheet with the revenue row highlighted; a drag adds gross margin, and Tab pastes a picture of the two rows, with their header and source, in place of the typed words."></video><button class="ag-pause" type="button" aria-pressed="false" aria-label="Pause the clip"><svg class="i-pause" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="3" width="3" height="10" rx="1"/><rect x="9.5" y="3" width="3" height="10" rx="1"/></svg><svg class="i-play" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 3.4v9.2a.8.8 0 0 0 1.2.7l7.4-4.6a.8.8 0 0 0 0-1.4L6.2 2.7A.8.8 0 0 0 5 3.4Z"/></svg></button></div>
     </article>
-    <article class="ag rv" id="cloud">
-      <div class="ag-copy"><p class="ag-tag">Cloud drives</p><h3>Your drives, as sources</h3><p>Connect Google Drive, OneDrive, Dropbox or iCloud Drive from the Lasso menu. Lasso suggests from their files, cites them, and opens a cited file on its own web page. It only reads.</p><a class="more" href="/product/#cloud">How cloud drives work</a></div>
-      <div class="ag-media"><div class="cd" role="img" aria-label="The Lasso menu’s Cloud Drives section: Google Drive, OneDrive and iCloud Drive switched on, a row to connect Dropbox, and below it a suggestion from a Google Drive file.">
-        <div class="cd-panel" aria-hidden="true">
-          <div class="cd-head"><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="m2 3.5 3 3 3-3"/></svg>Cloud Drives</div>
-          <div class="cd-row"><span class="cd-logo"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#00ac47" d="M8.67 4 12 9.8 5.33 20.4 2 14.8z"/><path fill="#2684fc" d="M5.33 20.4h13.34L22 14.8H8.67z"/><path fill="#ffba00" d="M8.67 4h6.66L22 14.8h-6.67z"/></svg></span><span>Google Drive<small>My Drive and shared drives</small></span><span class="cd-switch"></span></div>
-          <div class="cd-row"><span class="cd-logo"><svg viewBox="0 0 24 24" aria-hidden="true"><circle fill="#0364b8" cx="13.6" cy="11" r="5.4"/><circle fill="#0364b8" cx="7.6" cy="14" r="3.6"/><rect fill="#1490df" x="7.6" y="12.4" width="11.6" height="5.6" rx="1.2"/><circle fill="#1490df" cx="18.6" cy="14.6" r="3.4"/><circle fill="#1490df" cx="13.6" cy="11.4" r="4.4"/></svg></span><span>OneDrive<small>With SharePoint libraries you follow</small></span><span class="cd-switch"></span></div>
-          <div class="cd-row"><span class="cd-logo"><svg viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="cd-sky-home" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5ac8fa"/><stop offset="1" stop-color="#0a84ff"/></linearGradient></defs><path fill="url(#cd-sky-home)" d="M6.5 18h11a4 4 0 0 0 .4-7.98A5.5 5.5 0 0 0 7.6 8.6 4.75 4.75 0 0 0 6.5 18z"/></svg></span><span>iCloud Drive<small>Read where it is on this Mac</small></span><span class="cd-switch"></span></div>
-          <div class="cd-row cd-row--add"><span class="cd-logo"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#0061fe" d="m7.4 3.8 4.2 2.6-4.2 2.6-4.2-2.6zm9.2 0 4.2 2.6-4.2 2.6-4.2-2.6zM7.4 9.4l4.2 2.6-4.2 2.6-4.2-2.6zm9.2 0 4.2 2.6-4.2 2.6-4.2-2.6zM12 15.2l4.2 2.6-4.2 2.6-4.2-2.6z"/></svg></span><span>Connect Dropbox…</span><span class="cd-plus">+</span></div>
-          <div class="cd-card"><span class="cd-logo"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#00ac47" d="M8.67 4 12 9.8 5.33 20.4 2 14.8z"/><path fill="#2684fc" d="M5.33 20.4h13.34L22 14.8H8.67z"/><path fill="#ffba00" d="M8.67 4h6.66L22 14.8h-6.67z"/></svg></span><span>Retention held<small>Budget memo.docx · Google Drive</small></span><b>5%</b></div>
-        </div>
-      </div></div>
+    <article class="ag ag--band rv" id="scope">
+      <div class="ag-copy"><p class="ag-tag">Switcher <i>⌥⇥</i></p><h3>Choose where suggestions come from</h3><p>⌥Tab opens a switcher by the caret, so there is no trip to the menu bar. Tab rolls through your folders and Return keeps one. Hold ⌥Tab to see every folder at once, and ↓ chooses the AI writer: ChatGPT, Claude or Copilot.</p><a class="more" href="/product/#scope">How choosing sources works</a></div>
+      <div class="ag-media" style="--focus-x: 28%"><video data-light="/assets/media/switcher-light.mp4" data-dark="/assets/media/switcher-dark.mp4" data-light-poster="/assets/media/switcher-light.webp" data-dark-poster="/assets/media/switcher-dark.webp" muted loop playsinline preload="none" aria-label="In a reply in Outlook, Option Tab opens a pill under the caret on All. Tab rolls through the folders to Halden and Return keeps it, so the card that follows offers only Halden’s figures. Holding Option Tab opens the list of every folder, where the down arrow and Return pick Marlow Trust. Then Option Tab and the down arrow show the writers: Tab moves through ChatGPT, Claude and Copilot, and Return keeps Claude."></video><button class="ag-pause" type="button" aria-pressed="false" aria-label="Pause the clip"><svg class="i-pause" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="3" width="3" height="10" rx="1"/><rect x="9.5" y="3" width="3" height="10" rx="1"/></svg><svg class="i-play" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 3.4v9.2a.8.8 0 0 0 1.2.7l7.4-4.6a.8.8 0 0 0 0-1.4L6.2 2.7A.8.8 0 0 0 5 3.4Z"/></svg></button></div>
     </article>
+    <div class="ag-pair">
+      <article class="ag rv" id="cloud">
+        <div class="ag-copy"><p class="ag-tag">Cloud drives</p><h3>Your drives, as sources</h3><p>Connect Google Drive, OneDrive, Dropbox or iCloud Drive from the Lasso menu. Lasso suggests from their files, cites them, and opens a cited file on its own web page. It only reads.</p><a class="more" href="/product/#cloud">How cloud drives work</a></div>
+        <div class="ag-media"><video data-light="/assets/media/cloud-light.mp4" data-dark="/assets/media/cloud-dark.mp4" data-light-poster="/assets/media/cloud-light.webp" data-dark-poster="/assets/media/cloud-dark.webp" muted loop playsinline preload="none" aria-label="The Lasso menu in the menu bar: Google Drive is switched on under Cloud Drives and Lasso reads it. Back in an Outlook email, Retention held at brings up 5% from a memo in Google Drive, and Tab puts it in, linked."></video><button class="ag-pause" type="button" aria-pressed="false" aria-label="Pause the clip"><svg class="i-pause" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="3" width="3" height="10" rx="1"/><rect x="9.5" y="3" width="3" height="10" rx="1"/></svg><svg class="i-play" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 3.4v9.2a.8.8 0 0 0 1.2.7l7.4-4.6a.8.8 0 0 0 0-1.4L6.2 2.7A.8.8 0 0 0 5 3.4Z"/></svg></button></div>
+      </article>
+      <article class="ag rv" id="dictation">
+        <div class="ag-copy"><p class="ag-tag">Dictation <i>Live</i></p><h3>Say it instead</h3><p>Dictated words bring up the same card as typed ones. A pill by the microphone moves with your voice, and saying “tab” puts the figure in.</p><a class="more" href="/product/#dictation">How dictation works</a></div>
+        <div class="ag-media"><video data-light="/assets/media/dictation-light.mp4" data-dark="/assets/media/dictation-dark.mp4" data-light-poster="/assets/media/dictation-light.webp" data-dark-poster="/assets/media/dictation-dark.webp" muted loop playsinline preload="none" aria-label="A reply is dictated into Outlook. Lasso’s pill sits by the microphone with waves that follow the voice; after the words for the period was it grows into the card with 5,200 from the income statement, saying tab puts it in as a link, and the dictation goes on."></video><button class="ag-pause" type="button" aria-pressed="false" aria-label="Pause the clip"><svg class="i-pause" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="3" width="3" height="10" rx="1"/><rect x="9.5" y="3" width="3" height="10" rx="1"/></svg><svg class="i-play" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 3.4v9.2a.8.8 0 0 0 1.2.7l7.4-4.6a.8.8 0 0 0 0-1.4L6.2 2.7A.8.8 0 0 0 5 3.4Z"/></svg></button></div>
+      </article>
+    </div>
     <article class="ag rv">
-      <div class="ag-copy"><p class="ag-tag">AI writer <i>\ then ⇥</i></p><h3>An AI writer that cites</h3><p>Start a sentence with a backslash and Tab hands it to ChatGPT. It writes in place from your files and links every figure it uses.</p><a class="more" href="/product/ai-writer/">See the AI writer</a></div>
+      <div class="ag-copy"><p class="ag-tag">AI writer <i>\ then ⇥</i></p><h3>An AI writer that cites</h3><p>Start a sentence with a backslash and Tab hands it to the AI writer you chose: ChatGPT, Claude or Copilot. It writes in place from your files and links every figure it uses.</p><a class="more" href="/product/ai-writer/">See the AI writer</a></div>
       <div class="ag-media"><video data-light="/assets/media/writer-light.mp4" data-dark="/assets/media/writer-dark.mp4" data-light-poster="/assets/media/writer-light.webp" data-dark-poster="/assets/media/writer-dark.webp" muted loop playsinline preload="none" aria-label="A backslash prompt in a new email is handed to ChatGPT, which writes the reply with each figure linked to its file."></video><button class="ag-pause" type="button" aria-pressed="false" aria-label="Pause the clip"><svg class="i-pause" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="3" width="3" height="10" rx="1"/><rect x="9.5" y="3" width="3" height="10" rx="1"/></svg><svg class="i-play" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 3.4v9.2a.8.8 0 0 0 1.2.7l7.4-4.6a.8.8 0 0 0 0-1.4L6.2 2.7A.8.8 0 0 0 5 3.4Z"/></svg></button></div>
     </article>
-    <article class="ag rv" id="dictation">
-      <div class="ag-copy"><p class="ag-tag">Dictation <i>Live</i></p><h3>Say it instead</h3><p>Dictated words bring up the same card as typed ones. The glow follows your voice, and saying “tab” puts the figure in.</p><a class="more" href="/product/#dictation">How dictation works</a></div>
-      <div class="ag-media">
-        <div class="vg" data-voice-demo role="img" aria-label="Live demo: a sentence is dictated into a memo, a coloured glow rises with the voice, Lasso offers 5,200 from the income statement, and saying tab inserts it.">
-          <div class="scene" data-scene data-w="1000" data-h="1000"><div class="scene-in">
-            <canvas class="vg-glow" aria-hidden="true"></canvas>
-            <div class="vg-win">
-              <div class="vg-bar"><span class="lights"><i></i><i></i><i></i></span>Tax provision memo.docx<small data-doc-status>dictating</small></div>
-              <div class="vg-doc"><p class="vg-past">Prepared for the year-end file. Figures in CAD.</p><p data-line><span class="vg-caret"></span></p></div>
-              <div class="vg-card" aria-hidden="true"><div class="vg-card-row"><span class="ficon" style="--ft:#1f8a4c"><i>X</i></span><span>Income tax expense<small>Income-Statement.xlsx · current period</small></span><b>5,200</b></div><div class="vg-card-foot"><span>Say “tab” to insert</span><span>esc dismisses</span></div></div>
-            </div>
-            <div class="vg-said">“tab”</div>
-            <div class="vg-status"><span class="vg-mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></span><span data-status>Listening</span></div>
-          </div></div>
-        </div>
-      </div>
-    </article>
-    <article class="ag rv">
-      <div class="ag-copy"><p class="ag-tag">Provenance</p><h3>Every value keeps its source</h3><p>Inserted figures stay linked to the file and version they came from. When the file changes, you decide what happens.</p><a class="more" href="/product/provenance/">How provenance works</a></div>
-      <div class="ag-media"><picture><source srcset="/assets/media/provenance-dark.webp" media="(prefers-color-scheme: dark)"><img src="/assets/media/provenance-light.webp" width="1088" height="1088" loading="lazy" decoding="async" alt="A board memo with three linked figures; one link's menu offers Inspect Source and Change Source, and notes the source changed from 38.4% to 38.9%."></picture></div>
-    </article>
-    <article class="ag rv">
-      <div class="ag-copy"><p class="ag-tag">Sharing <i>⇧⌘↵</i></p><h3>Share the part you cited</h3><p>Make a private link to the clause, the whole file or a redacted copy. It expires after 48 hours.</p><a class="more" href="/product/sharing/">How sharing works</a></div>
-      <div class="ag-media"><video data-light="/assets/media/share-light.mp4" data-dark="/assets/media/share-dark.mp4" data-light-poster="/assets/media/share-light.webp" data-dark-poster="/assets/media/share-dark.webp" muted loop playsinline preload="none" aria-label="A linked clause is shared as a redacted copy; the private link opens a page with names and sums blacked out."></video><button class="ag-pause" type="button" aria-pressed="false" aria-label="Pause the clip"><svg class="i-pause" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="3" width="3" height="10" rx="1"/><rect x="9.5" y="3" width="3" height="10" rx="1"/></svg><svg class="i-play" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 3.4v9.2a.8.8 0 0 0 1.2.7l7.4-4.6a.8.8 0 0 0 0-1.4L6.2 2.7A.8.8 0 0 0 5 3.4Z"/></svg></button></div>
-    </article>
-    <article class="ag rv">
+    <div class="ag-pair">
+      <article class="ag rv">
+        <div class="ag-copy"><p class="ag-tag">Provenance</p><h3>Every value keeps its source</h3><p>Inserted figures stay linked to the file and version they came from. When the file changes, you decide what happens.</p><a class="more" href="/product/provenance/">How provenance works</a></div>
+        <div class="ag-media"><video data-light="/assets/media/provenance-light.mp4" data-dark="/assets/media/provenance-dark.mp4" data-light-poster="/assets/media/provenance-light.webp" data-dark-poster="/assets/media/provenance-dark.webp" muted loop playsinline preload="none" aria-label="An email with linked figures: a click on 38.4% opens its menu, Inspect Source names forecast_2026.xlsx, P&amp;L, D15, and Change Source lists the other sources for those words. Choosing the final actuals writes 38.9% in place, still linked."></video><button class="ag-pause" type="button" aria-pressed="false" aria-label="Pause the clip"><svg class="i-pause" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="3" width="3" height="10" rx="1"/><rect x="9.5" y="3" width="3" height="10" rx="1"/></svg><svg class="i-play" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 3.4v9.2a.8.8 0 0 0 1.2.7l7.4-4.6a.8.8 0 0 0 0-1.4L6.2 2.7A.8.8 0 0 0 5 3.4Z"/></svg></button></div>
+      </article>
+      <article class="ag rv">
+        <div class="ag-copy"><p class="ag-tag">Sharing <i>⇧⌘↵</i></p><h3>Share the part you cited</h3><p>Make a private link to the clause, the whole file or a redacted copy. It expires after 48 hours.</p><a class="more" href="/product/sharing/">How sharing works</a></div>
+        <div class="ag-media"><video data-light="/assets/media/share-light.mp4" data-dark="/assets/media/share-dark.mp4" data-light-poster="/assets/media/share-light.webp" data-dark-poster="/assets/media/share-dark.webp" muted loop playsinline preload="none" aria-label="In a reply, six months brings up a lease clause. Shift Command Return opens the share options; Select and redact shows the page, the landlord, the tenant and the deposit are blacked out, and Return puts the clause in as a link to the redacted copy."></video><button class="ag-pause" type="button" aria-pressed="false" aria-label="Pause the clip"><svg class="i-pause" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="3" width="3" height="10" rx="1"/><rect x="9.5" y="3" width="3" height="10" rx="1"/></svg><svg class="i-play" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 3.4v9.2a.8.8 0 0 0 1.2.7l7.4-4.6a.8.8 0 0 0 0-1.4L6.2 2.7A.8.8 0 0 0 5 3.4Z"/></svg></button></div>
+      </article>
+    </div>
+    <article class="ag ag--band rv" id="loop">
       <div class="ag-copy"><p class="ag-tag">The Loop <i>⇧⌘L</i></p><h3>Every change in one window</h3><p>The Loop lists what changed in your files, every link you inserted, and what needs review. Open a change to see exactly what moved.</p><a class="more" href="/loop/">Visit The Loop</a></div>
-      <div class="ag-media"><video data-light="/assets/media/loop-light.mp4" data-dark="/assets/media/loop-dark.mp4" data-light-poster="/assets/media/loop-light.webp" data-dark-poster="/assets/media/loop-dark.webp" muted loop playsinline preload="none" aria-label="The Loop's Recent Changes: a new change arrives and opens to show revenue moving from 4.82 to 4.86 and the cells it recalculated."></video><button class="ag-pause" type="button" aria-pressed="false" aria-label="Pause the clip"><svg class="i-pause" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="3" width="3" height="10" rx="1"/><rect x="9.5" y="3" width="3" height="10" rx="1"/></svg><svg class="i-play" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 3.4v9.2a.8.8 0 0 0 1.2.7l7.4-4.6a.8.8 0 0 0 0-1.4L6.2 2.7A.8.8 0 0 0 5 3.4Z"/></svg></button></div>
+      <div class="ag-media" style="--focus-x: 30%"><video data-light="/assets/media/loop-wide-light.mp4" data-dark="/assets/media/loop-wide-dark.mp4" data-light-poster="/assets/media/loop-wide-light.webp" data-dark-poster="/assets/media/loop-wide-dark.webp" muted loop playsinline preload="none" aria-label="The Loop’s Recent Changes: a 1 new change pill arrives, the change is listed and opens to show cell D12 going from 4.82 to 4.86, and the two cells it recalculated."></video><button class="ag-pause" type="button" aria-pressed="false" aria-label="Pause the clip"><svg class="i-pause" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="3" width="3" height="10" rx="1"/><rect x="9.5" y="3" width="3" height="10" rx="1"/></svg><svg class="i-play" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 3.4v9.2a.8.8 0 0 0 1.2.7l7.4-4.6a.8.8 0 0 0 0-1.4L6.2 2.7A.8.8 0 0 0 5 3.4Z"/></svg></button></div>
     </article>
     <article class="ag rv">
       <div class="ag-copy"><p class="ag-tag">Lasso MCP</p><h3>Your files, for AI agents</h3><p>Claude, ChatGPT and other agents ask your folders through one local tool, and get the exact row or passage back. 73% fewer tokens in live runs.</p><a class="more" href="/mcp/">Lasso MCP</a></div>
-      <div class="ag-media ag-media--night"><picture><source srcset="/assets/media/mcp-dark.webp" media="(prefers-color-scheme: dark)"><img src="/assets/media/mcp-light.webp" width="1088" height="1088" loading="lazy" decoding="async" alt="A terminal where an agent asks Lasso MCP for the West region's total and gets 4,867,231.76 back in one call."></picture></div>
+      <div class="ag-media"><video data-light="/assets/media/mcp-light.mp4" data-dark="/assets/media/mcp-dark.mp4" data-light-poster="/assets/media/mcp-light.webp" data-dark-poster="/assets/media/mcp-dark.webp" muted loop playsinline preload="none" aria-label="Claude Code in a terminal is asked for the West region’s total in Transactions 2025.xlsx; it calls Lasso’s tool once and gets 4,867,231.76 over 1,014 of 5,000 rows, then answers with it."></video><button class="ag-pause" type="button" aria-pressed="false" aria-label="Pause the clip"><svg class="i-pause" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="3" width="3" height="10" rx="1"/><rect x="9.5" y="3" width="3" height="10" rx="1"/></svg><svg class="i-play" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 3.4v9.2a.8.8 0 0 0 1.2.7l7.4-4.6a.8.8 0 0 0 0-1.4L6.2 2.7A.8.8 0 0 0 5 3.4Z"/></svg></button></div>
     </article>
   </div>
 </div></section>
