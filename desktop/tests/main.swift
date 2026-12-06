@@ -7111,6 +7111,33 @@ do {
     check(last.map(\.text) == ["Thanks."] && ending.isEmpty, "the answer's own last spaces and line breaks are not written")
     var blank = [WriterPiece(text: "\n", source: nil)]
     check(WriterPiece.batch(from: &blank, finished: false).isEmpty && blank.map(\.text) == ["\n"], "with only a line break so far, nothing is written yet")
+
+    // Cited phrases are found in the field as it reads back, whatever the host did to the words around them.
+    let due = WriterSource(["id": "due", "path": "Accounts-Payable.csv", "label": "Due Date"])!
+    let owed = WriterSource(["id": "owed", "path": "Accounts-Payable.csv", "label": "Outstanding CAD"])!
+    let answer = [WriterPiece(text: "Hi,\n\nIt is due on ", source: nil), WriterPiece(text: "September 17, 2026", source: due),
+                  WriterPiece(text: ", with ", source: nil), WriterPiece(text: "CAD 22,000", source: owed),
+                  WriterPiece(text: " left.", source: nil)]
+    func cited(_ field: String) -> [String] {
+        let units = Array(field.utf16)
+        return WriterPiece.citedRanges(answer, in: units).map {
+            "\($0.source.objectId)=\(String(decoding: units[$0.range], as: UTF16.self))"
+        }
+    }
+    let wrote = answer.map(\.text).joined()
+    check(cited("Earlier words. " + wrote) == ["due=September 17, 2026", "owed=CAD 22,000"],
+          "a write that read back as sent links each cited phrase where it was written")
+    check(cited("Earlier words. Hi,\nIt is due on September 17, 2026, with CAD 22,000 left.")
+            == ["due=September 17, 2026", "owed=CAD 22,000"],
+          "a host that keeps one line break of two still links the phrases after it")
+    check(cited("Earlier words. Hi,\n\nIt\u{2019}s due on September 17, 2026,\u{00A0}with CAD 22,000 left.")
+            == ["due=September 17, 2026", "owed=CAD 22,000"],
+          "a host that curls quotes and changes spaces still links the phrases")
+    check(cited("CAD 22,000 was last year. " + wrote).map { $0 } == ["due=September 17, 2026", "owed=CAD 22,000"]
+            && WriterPiece.citedRanges(answer, in: Array(("CAD 22,000 was last year. " + wrote).utf16)).last!.range.lowerBound > 26,
+          "the same words earlier in the document are not taken for the cited ones")
+    check(cited("Earlier words. Hi,\n\nIt is due on Sept. 17, with CAD 22,000 left.") == ["owed=CAD 22,000"],
+          "a phrase the host rewrote is left unlinked, and the rest still link")
 }
 
 print("Pills sit by an empty field's caret, and the pill's thinking line moves as Kokonut's does")

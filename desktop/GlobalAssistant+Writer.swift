@@ -1,4 +1,4 @@
-// A backslash prompt handed to the AI writer chosen with ⌥Tab ↓.
+// A backslash prompt handed to the AI writer chosen on the ⌥Tab switcher's second row.
 //
 // While a prompt ends at the caret, the pill (WriterPill.swift) stands where
 // the card would. Tab erases the prompt and sends its words to the local
@@ -277,7 +277,8 @@ extension GlobalAssistant {
         if landed {
             session.written += text
             session.refusals = 0
-            if applied, let wide { link(batch, of: text, in: wide, session: session) }
+            // Linked however it landed: written as sent, changed by the host, or typed or pasted in its place.
+            link(batch, in: wide ?? next, session: session)
         } else if session.expected.map({ $0.text == next.text && $0.absoluteCaret == next.absoluteCaret }) == true,
                   session.refusals == 0 {
             // Nothing changed: the field did not take the write. It is tried once more.
@@ -304,24 +305,10 @@ extension GlobalAssistant {
         return tail.range(of: last, options: .backwards, range: start.lowerBound..<tail.endIndex) != nil
     }
 
-    /// Links each cited phrase of a write to its source, in the field as read back.
-    private func link(_ batch: [WriterPiece], of text: String, in wide: CaretContext, session: WriterSession) {
+    /// Links each cited phrase of a write to its source, found in the field as read back.
+    private func link(_ batch: [WriterPiece], in wide: CaretContext, session: WriterSession) {
         let units = Array(wide.text.utf16)
-        let written = Array(text.utf16)
-        guard units.count >= written.count else { return }
-        let start = units.count - written.count
-        var offset = 0
-        for piece in batch {
-            let pieceUnits = Array(piece.text.utf16)
-            defer { offset += pieceUnits.count }
-            guard let source = piece.source else { continue }
-            // The pill hugs the words, not the spaces a citation was given with.
-            let leading = pieceUnits.prefix(while: { $0 == 32 || $0 == 10 }).count
-            let trailing = pieceUnits.reversed().prefix(while: { $0 == 32 || $0 == 10 }).count
-            let range = (start + offset + leading)..<(start + offset + pieceUnits.count - trailing)
-            guard range.lowerBound < range.upperBound,
-                  CompletionTransaction.equivalentHostText(Array(units[range]),
-                                                           Array(pieceUnits[leading..<(pieceUnits.count - trailing)])) else { continue }
+        for (source, range) in WriterPiece.citedRanges(batch, in: units) {
             let location = Self.sourceLocation(source.candidate)
             if let id = DependencyHighlighter.shared.recordVerifiedInsertion(
                 objectId: source.objectId, versionId: source.versionId, snapshotId: source.snapshotId,
