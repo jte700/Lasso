@@ -2,6 +2,7 @@
 //   node render.mjs video <film> [light|dark]              -> ../../assets/media/<film>-<theme>.mp4 and .webp poster (both themes by default)
 //   node render.mjs poster <film> [light|dark]             -> only the posters
 //   node render.mjs stills <film> <dir> <ms,ms,...> [light|dark]   -> PNG frames to look at
+//   node render.mjs og                                     -> ../../og/preview.mp4 and preview.png, the link preview (films/og.js)
 // Serves website/ itself, Outlook's own Aptos from the Outlook app at /outlook-fonts/, ChatGPT's and Claude's logos from
 // their apps at /app-glyphs/ (never copied) and The Loop's Figtree from desktop/Fonts at /figtree.ttf.
 // Needs Google Chrome, ffmpeg, Microsoft Outlook, ChatGPT and Claude.
@@ -9,7 +10,7 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdtempSync, writeFileSync, rmSync, renameSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, extname, normalize } from 'node:path';
+import { join, extname, normalize, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -97,16 +98,35 @@ async function poster(page, film, theme) {
   writeFileSync(join(MEDIA, `${film}-${theme}.webp`), await page.shot('webp', 88));
 }
 
-async function video(cdp, base, film, theme) {
-  const page = await openFilm(cdp, base, film, theme);
+// The link preview is drawn at twice its size like the films and scaled down to the 1200 by 630 that link cards ask for,
+// small enough for Messages to fetch at once.
+async function og(cdp, base) {
+  const page = await openFilm(cdp, base, 'og', 'light');
+  const [w, h] = page.info.size;
+  const dir = join(ROOT, 'og');
+  await page.paint(page.info.poster ?? 0);
+  writeFileSync(join(dir, 'preview.png'), await page.shot('png'));
+  const out = await video(page, join(dir, 'preview.mp4'), { scale: `${w}:${h}`, crf: process.env.CRF || '24' });
+  // The poster is taken at the page's two pixels a point; bring it to the size the tags give.
+  await new Promise((resolve, reject) => spawn('sips', ['-z', String(h), String(w), join(dir, 'preview.png')], { stdio: 'ignore' })
+    .on('exit', (code) => (code ? reject(new Error(`sips ${code}`)) : resolve())));
+  return out;
+}
+
+async function film(cdp, base, name, theme) {
+  const page = await openFilm(cdp, base, name, theme);
+  await poster(page, name, theme);
+  return video(page, join(MEDIA, `${name}-${theme}.mp4`));
+}
+
+async function video(page, out, { scale, crf = process.env.CRF || '21' } = {}) {
   const { info } = page;
-  await poster(page, film, theme);
   // The film is written beside its old copy and only takes its name once whole, so a page open
   // while it renders keeps playing the old one instead of a file with no index yet.
-  const out = join(MEDIA, `${film}-${theme}.mp4`);
-  const part = join(MEDIA, `.${film}-${theme}.part.mp4`);
+  const part = join(dirname(out), `.${basename(out, '.mp4')}.part.mp4`);
   const ffmpeg = spawn('ffmpeg', ['-v', 'error', '-y', '-f', 'image2pipe', '-framerate', String(info.fps), '-c:v', 'png', '-i', '-',
-    '-c:v', 'libx264', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-preset', 'slow', '-crf', process.env.CRF || '21',
+    ...(scale ? ['-vf', `scale=${scale}:flags=lanczos`] : []),
+    '-c:v', 'libx264', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-preset', 'slow', '-crf', crf,
     '-g', String(info.fps * 2), '-movflags', '+faststart', '-an', part], { stdio: ['pipe', 'inherit', 'inherit'] });
   const done = new Promise((resolve, reject) => ffmpeg.on('exit', (code) => (code ? reject(new Error(`ffmpeg ${code}`)) : resolve())))
     .then(() => renameSync(part, out), (err) => { rmSync(part, { force: true }); throw err; });
@@ -114,7 +134,7 @@ async function video(cdp, base, film, theme) {
     await page.paint((i * 1000) / info.fps);
     const png = await page.shot('png');
     if (!ffmpeg.stdin.write(png)) await new Promise((r) => ffmpeg.stdin.once('drain', r));
-    if (i % 120 === 0) process.stdout.write(`  ${film} ${theme} frame ${i}/${info.frames}\n`);
+    if (i % 120 === 0) process.stdout.write(`  ${basename(out)} frame ${i}/${info.frames}\n`);
   }
   ffmpeg.stdin.end();
   await done;
@@ -122,7 +142,7 @@ async function video(cdp, base, film, theme) {
   return out;
 }
 
-const [mode, film, ...rest] = process.argv.slice(2);
+const [mode, name, ...rest] = process.argv.slice(2);
 const server = await serve();
 const base = `http://127.0.0.1:${server.address().port}`;
 const { chrome, ws, profile } = await launch();
@@ -130,22 +150,25 @@ const cdp = await connect(ws);
 try {
   if (mode === 'stills') {
     const [dir, list, theme = 'light'] = rest;
-    const page = await openFilm(cdp, base, film, theme);
+    const page = await openFilm(cdp, base, name, theme);
     console.log(JSON.stringify({ len: page.info.len, moments: page.info.moments }));
     mkdirSync(dir, { recursive: true });
     for (const t of list.split(',').map(Number)) {
       await page.paint(t);
-      writeFileSync(join(dir, `${film}-${theme}-${String(Math.round(t)).padStart(5, '0')}.png`), await page.shot('png'));
+      writeFileSync(join(dir, `${name}-${theme}-${String(Math.round(t)).padStart(5, '0')}.png`), await page.shot('png'));
     }
     await page.close();
+  } else if (mode === 'og') {
+    const started = Date.now();
+    console.log(`${await og(cdp, base)} in ${((Date.now() - started) / 1000).toFixed(0)}s`);
   } else if (mode === 'video' || mode === 'poster') {
     for (const theme of rest.length ? rest : ['light', 'dark']) {
       const started = Date.now();
-      if (mode === 'poster') { const page = await openFilm(cdp, base, film, theme); await poster(page, film, theme); await page.close(); continue; }
-      const out = await video(cdp, base, film, theme);
+      if (mode === 'poster') { const page = await openFilm(cdp, base, name, theme); await poster(page, name, theme); await page.close(); continue; }
+      const out = await film(cdp, base, name, theme);
       console.log(`${out} in ${((Date.now() - started) / 1000).toFixed(0)}s`);
     }
-  } else console.log('usage: node render.mjs video|poster <film> [light|dark] | stills <film> <dir> <ms,...> [light|dark]');
+  } else console.log('usage: node render.mjs video|poster <film> [light|dark] | stills <film> <dir> <ms,...> [light|dark] | og');
 } finally {
   cdp.close();
   server.close();
