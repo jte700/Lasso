@@ -6892,6 +6892,7 @@ do {
 print("⌥Tab chooses the folder suggestions come from")
 do {
     let tab: Int64 = 48, returnKey: Int64 = 36, escape: Int64 = 53, up: Int64 = 126, down: Int64 = 125
+    let left: Int64 = 123, right: Int64 = 124
     func key(_ code: Int64, _ flags: CGEventFlags, _ state: KeyRoutingState) -> KeyDecision {
         KeyRouter.decide(keyCode: code, flags: flags, synthetic: false, state: state)
     }
@@ -6910,11 +6911,14 @@ do {
           "the share options keep their keys")
 
     let open = KeyRoutingState(popup: .hidden, scopeSwitcherOpen: true, scopeSwitchAvailable: true)
-    check(key(tab, .maskAlternate, open) == .swallow(.scopeMove(1)), "⌥Tab again rolls to the next folder")
-    check(key(tab, [], open) == .swallow(.scopeMove(1)), "Tab rolls to the next folder")
-    check(key(tab, .maskShift, open) == .swallow(.scopeMove(-1)), "⇧Tab rolls back")
-    check(key(down, [], open) == .swallow(.scopeRow(1)) && key(up, [], open) == .swallow(.scopeRow(-1)),
-          "↓ shows the row that chooses the AI writer, and ↑ the folders again")
+    check(key(right, [], open) == .swallow(.scopeMove(1)) && key(left, [], open) == .swallow(.scopeMove(-1)),
+          "→ rolls to the next folder or writer, ← back")
+    check(key(down, [], open) == .swallow(.scopeMove(1)) && key(up, [], open) == .swallow(.scopeMove(-1)),
+          "↓ and ↑ choose along the row too")
+    check(key(right, .maskAlternate, open) == .swallow(.scopeMove(1)), "→ chooses with ⌥ still held")
+    check(key(tab, [], open) == .swallow(.scopeRow(1)) && key(tab, .maskAlternate, open) == .swallow(.scopeRow(1)),
+          "Tab switches between the folders and the writers, ⌥ held or not")
+    check(key(tab, .maskShift, open) == .swallow(.scopeRow(-1)), "⇧Tab switches back")
     check(key(returnKey, [], open) == .swallow(.scopeChoose) && key(76, [], open) == .swallow(.scopeChoose),
           "Return keeps the folder shown")
     check(key(escape, [], open) == .swallow(.scopeCancel), "Escape leaves the choice as it was")
@@ -6948,9 +6952,11 @@ do {
     check(key(down, [], listing) == .swallow(.scopeMove(1)) && key(up, [], listing) == .swallow(.scopeMove(-1)),
           "in the list ↓ and ↑ move through the folders")
     check(key(down, .maskAlternate, listing) == .swallow(.scopeMove(1)), "↓ moves with ⌥ still held")
+    check(key(right, [], listing) == .swallow(.scopeMove(1)) && key(left, [], listing) == .swallow(.scopeMove(-1)),
+          "→ and ← move through the list as well")
     check(held(tab, .maskAlternate, listing) == .swallow(.scopeHold), "⌥Tab still held does nothing more in the list")
-    check(key(tab, .maskAlternate, listing) == .swallow(.scopeMove(1)) && key(tab, .maskShift, listing) == .swallow(.scopeMove(-1)),
-          "a fresh Tab moves down the list, ⇧Tab up")
+    check(held(tab, [], open) == .swallow(.scopeHold), "Tab held repeats nothing: the rows do not flicker back and forth")
+    check(key(tab, .maskAlternate, listing) == .swallow(.scopeRow(1)), "a fresh Tab in the list goes to the writers")
     check(key(returnKey, [], listing) == .swallow(.scopeChoose) && key(escape, [], listing) == .swallow(.scopeCancel),
           "Return keeps the folder highlighted and Escape the one chosen before")
     check(key(0, [], listing) == .pass(.scopeTypedOn), "a non-character key closes the list and goes on to the app")

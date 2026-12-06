@@ -1,9 +1,9 @@
 // The ⌥Tab switcher: a small Liquid Glass pill by the caret that names the
-// folder or app suggestions come from. Tab rolls it to the next one, the old
-// name rising out as the new one rises in. ↓ rolls the pill to its second
-// row, the AI writer a backslash prompt is handed to (WriterChoice.swift),
-// and ↑ back. Return keeps what both rows show and Escape leaves the choices
-// as they were. Holding ⌥Tab grows the pill into a list of the folders
+// folder or app suggestions come from. The arrows roll it to the next one or
+// back, the old name rising out as the new one rises in. Tab rolls the pill to
+// its second row, the AI writer a backslash prompt is handed to
+// (WriterChoice.swift), and Tab again back. Return keeps what both rows show
+// and Escape leaves the choices as they were. Holding ⌥Tab grows the pill into a list of the folders
 // (ScopeSwitcherList.swift). Keys reach it through KeyRouting.swift, so the
 // writer's app keeps focus throughout.
 
@@ -83,7 +83,7 @@ struct ScopeSwitcherView: View {
         .accessibilityLabel("\(model.row.label) \(model.entry.title)")
     }
 
-    /// What the row chooses, rolling with the chip when ↓ or ↑ changes the row.
+    /// What the row chooses, rolling with the chip when Tab changes the row.
     private var rowLabel: some View {
         ZStack(alignment: .leading) {
             Text(model.row.label)
@@ -327,6 +327,17 @@ final class ScopeSwitcherController {
         refreshShadow()
     }
 
+    /// The list folds back into the pill, on the folder it had highlighted.
+    func closeList() {
+        guard isOpen, isListing else { return }
+        isListing = false
+        model.list = nil
+        guard let panel else { return }
+        panel.ignoresMouseEvents = true
+        if let anchor { place(panel, by: anchor) }
+        refreshShadow()
+    }
+
     /// Updates the open folder list as the person types to filter it.
     func updateList(_ list: ScopeList) {
         guard isOpen, isListing else { return }
@@ -340,7 +351,7 @@ final class ScopeSwitcherController {
 
     var listQuery: String { model.list?.query ?? "" }
 
-    /// ↑ or ↓ in the list: the highlight moves, going round past either end.
+    /// An arrow in the list: the highlight moves, going round past either end.
     func moveInList(by steps: Int) {
         guard let list = model.list else { return }
         highlight(list.moved(by: steps))

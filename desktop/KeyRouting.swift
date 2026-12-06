@@ -347,10 +347,12 @@ enum KeyRouter {
                                       characters: String?) -> KeyDecision {
         if flags.contains(.maskCommand) || flags.contains(.maskControl) { return .pass(.scopeCancel) }
         switch keyCode {
+        // Tab goes between the folders and the writers, and the arrows choose along either.
+        // A Tab held repeats nothing, so the rows never flicker; on the folders it grows the list.
         case tab where repeated: return .swallow(.scopeHold)
-        case tab: return .swallow(.scopeMove(flags.contains(.maskShift) ? -1 : 1))
-        case down: return .swallow(listing ? .scopeMove(1) : .scopeRow(1))
-        case up: return .swallow(listing ? .scopeMove(-1) : .scopeRow(-1))
+        case tab: return .swallow(.scopeRow(flags.contains(.maskShift) ? -1 : 1))
+        case right, down: return .swallow(.scopeMove(1))
+        case left, up: return .swallow(.scopeMove(-1))
         case returnKey, enter: return .swallow(.scopeChoose)
         case escape: return .swallow(.scopeCancel)
         case deleteKey where listing && !flags.contains(.maskAlternate):

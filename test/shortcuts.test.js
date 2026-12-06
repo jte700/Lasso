@@ -65,7 +65,8 @@ test('the keys of the switcher that chooses where suggestions come from are list
   const switcher = catalog.sections.find((section) => section.title === 'Choosing where suggestions come from');
   assert.ok(switcher, 'the switcher has its own section');
   const keys = switcher.shortcuts.map((entry) => entry.macos);
-  for (const expected of ['⇥', '⇧⇥', '↓', '↑', '↩', 'Esc']) assert.ok(keys.includes(expected), expected);
+  // The arrows choose along a row, Tab goes between the folders and the writers.
+  for (const expected of ['→', '←', '⇥', '↩', 'Esc']) assert.ok(keys.includes(expected), expected);
   const lasso = catalog.sections.find((section) => section.title === 'Lasso').shortcuts.map((entry) => entry.macos);
   assert.ok(lasso.includes('⌥⇥'), 'the key that opens the switcher is among Lasso\'s own');
 });
