@@ -19,7 +19,7 @@
 ['pagereveal','pageswap'].forEach(function(n){addEventListener(n,function(e){var v=e.viewTransition;if(v){v.ready.catch(function(){});v.finished.catch(function(){})}})})</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="/assets/css/site.css">
 <link rel="stylesheet" href="/assets/css/trial.css">
 <link rel="stylesheet" href="/assets/css/pages.css">
@@ -30,7 +30,8 @@
 <script defer src="/assets/js/sheet.js"></script>
 <script defer src="/assets/js/calc.js"></script>
 <script defer src="/assets/js/pages.js"></script>
-<script defer src="/assets/js/ascii-mascot.js"></script>
+<script defer src="/assets/js/motion.js"></script>
+<script defer src="/assets/js/mcp-intro.js"></script>
 
 </head>
 <body class="trial">
@@ -56,8 +57,7 @@
 <section class="page-hero">
   
   <div class="wrap"><nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="/">Home</a></li><li aria-current="page">Lasso MCP</li></ol></nav><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://www.mylasso.ca/"},{"@type":"ListItem","position":2,"name":"Lasso MCP","item":"https://www.mylasso.ca/mcp/"}]}</script>
-    <div class="ascii-mascot" data-ascii-mascot data-cols="46" role="img" aria-label="Lasso’s mascot, redrawn in characters"><img src="/assets/img/mascot/sky-idle.svg" width="256" height="256" alt=""></div>
-    <p class="eyebrow">Lasso MCP</p>
+    <div class="mcp-intro" data-mcp-intro><p class="mcp-intro-caption">Lasso MCP. The word Lasso builds up, Lasso’s mascot crashes into it, and both turn into characters as the word becomes Lasso MCP.</p><button class="mcp-intro-play" type="button" data-replay aria-label="Play the animation again"></button></div>
     <h1 class="h1 split-words"><span class="w"><span style="--wi:0">One</span></span> <span class="w"><span style="--wi:1">tool.</span></span><br><span class="w"><span style="--wi:2">A</span></span> <span class="w"><span style="--wi:3">fraction</span></span> <span class="w"><span style="--wi:4">of</span></span> <span class="w"><span style="--wi:5">the</span></span> <span class="w"><span style="--wi:6">tokens.</span></span></h1>
     <p class="lead">Give Claude, ChatGPT and other agents your local files through one tool. They ask in plain words; Lasso answers with the exact lines, rows and passages, each with its source.</p>
     <div class="dls"><a class="btn btn--pop btn--lg" href="#connect">Connect an agent</a><a class="btn btn--lg" href="#calc">Work out your savings</a></div>
