@@ -1,6 +1,7 @@
 // The Loop's main page, for every source or one directory's: where it is, a
-// title and a line about what it holds, choices, an overview in cards, and the
-// files themselves as a table or as cards, with the search bar floating over
+// title and a line about what it holds, a row of choices and counts
+// (LoopSourcesControls.swift), and the files themselves as a table or as
+// cards, whose Usage and Last edited columns rank them when clicked, with the search bar floating over
 // them at the foot of the page (LoopMorphingSearch.swift). Choosing a file
 // brings it in from the right. Pulled down at its top, it reads the library
 // again (LoopPullRefresh.swift).
@@ -14,6 +15,8 @@ struct LoopSourcesPage: View {
     let directoryId: String?
     var search: FocusState<Bool>.Binding
     @State private var use = LoopUseFilter.all
+    /// The column clicked to rank the files, if any: the top or bottom 30 by it.
+    @State private var rank: LoopRank?
     @AppStorage("LoopSourcesLayout") private var layoutName = LoopListLayout.table.rawValue
     @AppStorage("LoopSourcesCompact") private var compact = false
     /// When the list was last laid out afresh, so its rows rise in turn.
@@ -28,7 +31,10 @@ struct LoopSourcesPage: View {
 
     var body: some View {
         let listed = store.listedSources(in: directoryId)
-        let shown = use == .all ? listed : listed.filter(use.keeps)
+        let kept = use == .all ? listed : listed.filter(use.keeps)
+        let shown = rank?.ranked(kept) ?? kept
+        let summary = LoopLibrarySummary(sources: store.overview.sources, history: store.overview.history,
+                                           links: store.overview.links.outgoing, directoryId: directoryId)
         let flagged = Set(store.overview.review.compactMap(\.fileId))
         GeometryReader { geometry in
             ZStack(alignment: .trailing) {
@@ -37,13 +43,18 @@ struct LoopSourcesPage: View {
                         VStack(alignment: .leading, spacing: 0) {
                             LoopScrollTopProbe(pull: pull, space: Self.scrollSpace)
                             heading(listed)
-                            controls
-                            LoopOverviewCards(store: store, directoryId: directoryId, width: geometry.size.width - 56)
-                                .padding(.top, 22)
-                            LoopListHeader(title: listTitle, caption: listCaption(shown.count), layout: layoutChoice,
+                            LoopSourcesControls(store: store, actions: actions, directory: directory, use: $use,
+                                                 summary: summary, width: geometry.size.width - 56)
+                            LoopListHeader(title: listTitle, caption: listCaption(kept.count), layout: layoutChoice,
                                             compact: $compact, pull: pull,
                                             read: store.loadError == nil ? store.overview.generatedAt : nil,
-                                            relaid: { laidOut = Date() })
+                                            relaid: { laidOut = Date() }) {
+                                if rank != nil {
+                                    Button { rerank(nil) } label: { Label("Show all", systemImage: "xmark") }
+                                        .buttonStyle(LoopPageButtonStyle(height: 34))
+                                        .help("Show every file again, last edited first")
+                                }
+                            }
                             // Pulled down, the list of sources alone moves and the library is read again.
                             LoopPullList(pull: pull) {
                                 list(shown, flagged: flagged, width: geometry.size.width - 56)
@@ -75,6 +86,7 @@ struct LoopSourcesPage: View {
         }
         .background(LoopLook.page)
         .onChange(of: directoryId) { _ in laidOut = Date() }
+        .onChange(of: use) { _ in laidOut = Date() }
         .onChange(of: store.selectedSourceID) { id in pull.blocked = id != nil }
         .onChange(of: store.searchRequest) { _ in openSearch() }
         .onChange(of: store.searchChips) { _ in laidOut = Date() }
@@ -175,77 +187,21 @@ struct LoopSourcesPage: View {
         return parts.joined(separator: " \u{00B7} ")
     }
 
-    // MARK: Choices
-
-    private var controls: some View {
-        HStack(spacing: 10) {
-            LoopSegments(selection: $use, options: [
-                .init(value: .all, title: directoryId == nil ? "All sources" : "All files"),
-                .init(value: .used, title: "In use"),
-                .init(value: .shared, title: "Shared"),
-            ])
-            filterMenu
-            Spacer(minLength: 8)
-            if let directory, !directory.isApp, directory.available, !directory.offline {
-                Button {
-                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: directory.rootPath)])
-                } label: {
-                    Image(systemName: "folder")
-                }
-                .buttonStyle(LoopRoundButtonStyle())
-                .help("Show in Finder")
-                .accessibilityLabel("Show in Finder")
-            }
-            Button(action: actions.addDirectories) {
-                Label("Add directory", systemImage: "plus.circle.fill")
-            }
-            .buttonStyle(LoopPageButtonStyle(filled: true))
-            .help("Choose folders for Lasso to read; their files appear here")
-        }
-        .padding(.top, 22)
-        .onChange(of: use) { _ in laidOut = Date() }
-    }
-
-    /// Which kinds show and what order they are in, from one menu.
-    private var filterMenu: some View {
-        Menu {
-            Picker("Show", selection: $store.kindFilter) {
-                ForEach(LoopKindFilter.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
-            }
-            .pickerStyle(.inline)
-            Picker("Sort By", selection: $store.itemOrder) {
-                ForEach(LoopOrder.allCases) { Text($0.title).tag($0) }
-            }
-            .pickerStyle(.inline)
-        } label: {
-            LoopHover { hovering in
-                HStack(spacing: 7) {
-                    Image(systemName: "line.3.horizontal.decrease").font(.system(size: 11.5, weight: .bold))
-                    Text(store.kindFilter == .all ? "Filter" : store.kindFilter.title).lineLimit(1)
-                }
-                .font(LoopLook.font(13, .medium))
-                .foregroundStyle(LoopLook.ink)
-                .padding(.horizontal, 15)
-                .frame(height: 36)
-                .background(Capsule().fill(hovering ? LoopLook.raise : LoopLook.panel))
-                .overlay(Capsule().strokeBorder(store.kindFilter == .all ? LoopLook.line2 : LoopLook.sky.opacity(0.55), lineWidth: 1))
-                .contentShape(Capsule())
-            }
-        }
-        .modifier(LoopPlainMenuStyle())
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("Show: \(store.kindFilter.title) \u{00B7} Sorted by \(store.itemOrder.title)")
-    }
-
     // MARK: The files
 
     private var listTitle: String {
         use == .all ? (directoryId == nil ? "All sources" : "All files") : use == .used ? "In use" : "Shared"
     }
 
+    /// "82 files · sorted by last edited", or with a ranking "Top 30 of 82 files · most used first".
     private func listCaption(_ count: Int) -> String {
-        "\(count == 1 ? "1 file" : "\(count.formatted()) files") \u{00B7} sorted by \(store.itemOrder.title.lowercased())"
+        if let rank { return rank.caption(of: count) }
+        return "\(count == 1 ? "1 file" : "\(count.formatted()) files") \u{00B7} sorted by \(store.itemOrder.title.lowercased())"
+    }
+
+    private func rerank(_ next: LoopRank?) {
+        laidOut = Date()
+        withAnimation(LoopLook.spring) { rank = next }
     }
 
     private var layoutChoice: Binding<LoopListLayout> {
@@ -255,7 +211,8 @@ struct LoopSourcesPage: View {
     private func list(_ sources: [LoopSource], flagged: Set<String>, width: CGFloat) -> some View {
         LoopList(items: sources.map { LoopListItem(source: $0, store: store, flagged: flagged.contains($0.id)) },
                   columns: LoopListColumns(detail: "Usage", when: store.itemOrder.columnTitle, showsDirectory: directoryId == nil,
-                                            share: true),
+                                            share: true,
+                                            ranking: LoopListRanking(current: rank) { rerank(LoopRank.after(rank, clicking: $0)) }),
                   layout: LoopListLayout(rawValue: layoutName) ?? .table, width: width, compact: compact, since: laidOut,
                   chosen: store.selectedSourceID, empty: (emptySymbol, emptyTitle, emptyMessage),
                   choose: { item, double in

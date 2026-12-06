@@ -53,38 +53,52 @@ final class LoopWindowController: NSWindowController, NSWindowDelegate {
     func show(section: LoopStore.Section? = nil, serverURL: URL?) {
         store.serverURL = serverURL
         if let section { store.section = section }
-        // Opened afresh, the window starts with its tour the first time, and
-        // after that with its Begin card once each time Lasso starts: after an
-        // update or a restart, not every time the window opens. Sent to a
-        // particular view, or already open, it goes straight there.
+        // Opened afresh the first time ever, the window starts with its tour,
+        // the Begin card and the directories. After that it opens straight to
+        // the library, after a restart or an update too. Sent to a particular
+        // view, or already open, it goes straight there.
         if section == nil, window?.isVisible != true {
             store.tourStep = 0
-            store.stage = Self.openingStage(
-                tourFinished: LoopTour.finished(),
-                shownThisLaunch: Self.openedThisLaunch,
-                skipOpeningCard: UserDefaults.standard.bool(forKey: Self.skipOpeningKey))
-            Self.openedThisLaunch = true
+            setStage(Self.openingStage(tourFinished: LoopTour.finished()))
         } else if section != nil {
-            store.stage = .home
+            setStage(.home)
         }
-        if let window, !window.isVisible, !window.setFrameUsingName(Self.autosaveName) { window.center() }
+        place()
         store.startRefreshing()
         NSApp.activate(ignoringOtherApps: true)
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
     }
 
-    /// UserDefaults key for skipping the per-launch Begin opening card after the tour finishes.
-    static let skipOpeningKey = "LoopSkipOpeningCard"
+    /// Builds the window and reads the library without showing it, so the
+    /// first opening after Lasso starts finds both ready instead of making
+    /// the window, laying it out and drawing the library while the person waits.
+    func prepare(serverURL: URL) {
+        guard window?.isVisible != true, !store.hasLoaded else { return }
+        store.serverURL = serverURL
+        setStage(Self.openingStage(tourFinished: LoopTour.finished()))
+        place()
+        store.reload { [weak self] in
+            guard let self, self.window?.isVisible != true else { return }
+            // Laid out now, at the size it will open at, rather than when it is shown.
+            self.window?.contentView?.layoutSubtreeIfNeeded()
+        }
+    }
 
-    /// Whether the window has opened since Lasso started.
-    private static var openedThisLaunch = false
+    /// A hidden window takes the frame it was last left at, or the middle of the screen.
+    private func place() {
+        if let window, !window.isVisible, !window.setFrameUsingName(Self.autosaveName) { window.center() }
+    }
 
-    /// Where a window opened afresh starts: the tour until it has been seen,
-    /// then the Begin card on the first opening after Lasso starts (unless skipped), then the library.
-    static func openingStage(tourFinished: Bool, shownThisLaunch: Bool, skipOpeningCard: Bool = false) -> LoopStore.Stage {
-        guard tourFinished else { return .tour }
-        return (shownThisLaunch || skipOpeningCard) ? .home : .welcome
+    /// Set only when it changes: every set redraws the whole window.
+    private func setStage(_ stage: LoopStore.Stage) {
+        if store.stage != stage { store.stage = stage }
+    }
+
+    /// Where a window opened afresh starts: the first-time opening (tour,
+    /// Begin, directories) until the tour has been seen, then the library.
+    static func openingStage(tourFinished: Bool) -> LoopStore.Stage {
+        tourFinished ? .home : .tour
     }
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { store.undoManager }

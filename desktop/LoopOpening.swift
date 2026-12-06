@@ -6,8 +6,9 @@
 // bottom left and a slab of glass in the middle saying Begin. Pressed, the
 // slab grows into the directories Lasso reads, ticked, with a way to add more.
 // Next (or Skip, with none) sends the card outward and the library comes into
-// focus. After the tour, the card shows once each time Lasso starts, so after
-// an update or a restart, not every time the window opens (`LoopWindow`).
+// focus. All of it shows only the first time The Loop ever opens; after that,
+// restarts and updates included, the window opens straight to the library
+// (`LoopWindow`).
 
 import Cocoa
 import SwiftUI
@@ -184,9 +185,8 @@ struct LoopOpening: View {
 
     // MARK: Steps
 
-    /// From the tour to the Begin card; the tour is not shown on its own again.
+    /// From the tour to the Begin card.
     private func toBegin() {
-        LoopTour.markFinished()
         withAnimation(.spring(response: 0.62, dampingFraction: 0.86)) { store.stage = .welcome }
     }
 
@@ -204,8 +204,10 @@ struct LoopOpening: View {
         withAnimation(.spring(response: 0.66, dampingFraction: 0.84)) { store.stage = .directories }
     }
 
+    /// The first-time opening is done, so the window opens straight to the library from now on.
     private func finish() {
         guard store.stage == .directories else { return }
+        LoopTour.markFinished()
         withAnimation(.easeIn(duration: 0.55)) { store.stage = .leaving }
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.leaving) {
             // Left alone if the window was closed and opened again meanwhile.
@@ -278,7 +280,6 @@ struct LoopDirectoryStep: View {
     @State private var shown = false
     @State private var ticks = LoopDirectoryTicks()
     @State private var query = ""
-    @AppStorage(LoopWindowController.skipOpeningKey) private var skipOpening = false
 
     private static let rowHeight: CGFloat = 60
     private static let rowGap: CGFloat = 6
@@ -452,10 +453,6 @@ struct LoopDirectoryStep: View {
                 .buttonStyle(LoopStepButtonStyle(filled: false))
                 .help("Choose more folders for Lasso to read")
             }
-            Toggle("Don\u{2019}t show on launch", isOn: $skipOpening)
-                .toggleStyle(.checkbox)
-                .font(LoopLook.font(12))
-                .foregroundStyle(Color.white.opacity(0.62))
             Spacer(minLength: 0)
             Button(action: next) {
                 Text(directories.isEmpty ? "Skip" : "Next")

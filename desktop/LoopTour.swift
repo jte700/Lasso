@@ -140,8 +140,9 @@ enum LoopTourStep: Int, CaseIterable {
 enum LoopTour {
     private static let finishedKey = "LoopTourFinished"
 
-    /// Whether the person has been through the tour, or skipped it; after
-    /// that The Loop opens on its Begin card, which can start the tour again.
+    /// Whether the person has been through the first-time opening: the tour
+    /// (or a skip of it), the Begin card and the directories. After that The
+    /// Loop opens straight to the library.
     static func finished(_ defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: finishedKey) }
     static func markFinished(_ defaults: UserDefaults = .standard) { defaults.set(true, forKey: finishedKey) }
 }

@@ -107,7 +107,11 @@ enum LoopLook {
     static func has(_ name: String) -> Bool {
         _ = bundled
         if let known = found[name] { return known }
-        let present = NSFontManager.shared.availableFontFamilies.contains(name)
+        // Asked of this one family: listing every family on the Mac took about
+        // 150 ms, and the first window to draw a word waited for it.
+        let wanted = CTFontDescriptorCreateWithAttributes([kCTFontFamilyNameAttribute: name] as CFDictionary)
+        let mandatory = Set([kCTFontFamilyNameAttribute as String]) as CFSet
+        let present = (CTFontDescriptorCreateMatchingFontDescriptors(wanted, mandatory) as? [Any])?.isEmpty == false
         found[name] = present
         if present {
             let font = CTFontCreateWithName(name as CFString, 12, nil)
