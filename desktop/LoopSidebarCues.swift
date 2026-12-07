@@ -1,7 +1,7 @@
 // The small things The Loop's sidebar says beside its rows: how long ago
 // something last changed; faces for the people and AIs involved; how many
-// shared links still show what they shared; Lasso's agents, each the mascot
-// in its own colour with the job it does; and, inside a chosen or changing
+// shared links still show what they shared; the Activity pages, each with
+// its icon and what it shows; and, inside a chosen or changing
 // directory, its newest change and the review waiting on it, each a line
 // that opens what it tells of.
 
@@ -219,86 +219,31 @@ struct LoopReviewCue: View {
     }
 }
 
-// MARK: Agents
+// MARK: Activity
 
-/// One of Lasso's agents: the job it does in the background, the page that
-/// shows its work, its face and its colour. None of them is an AI; the writer
-/// that is lives in the ⌥Tab switcher.
-struct LoopAgent: Identifiable, Equatable {
-    let avatar: LoopAgentAvatar
-    /// What it does, said when the pointer rests on it.
-    let job: String
+/// One of the Activity pages the sidebar lists under Sources: the page it
+/// opens, the name the page goes by, its icon, and what it shows, said when
+/// the pointer rests on it.
+struct LoopSidebarPage: Identifiable, Equatable {
     let section: LoopStore.Section
-    let color: Color
+    let title: String
+    let icon: LoopLucide
+    let summary: String
 
-    var id: String { avatar.id }
-    var name: String { avatar.name }
+    var id: String { title }
 
-    static let all: [LoopAgent] = [
-        LoopAgent(avatar: .watcher, job: "Records every save in your directories, and who made it.",
-                  section: .changes, color: LoopLook.sky),
-        LoopAgent(avatar: .reviewer, job: "Holds edits until someone approves them, and asks people to review.",
-                  section: .reviews, color: LoopLook.rgb(0xA78BFA)),
-        LoopAgent(avatar: .factChecker, job: "Flags figures and passages you cited that have changed in their source since.",
-                  section: .review, color: LoopLook.rgb(0xF2667A)),
-        LoopAgent(avatar: .linkKeeper, job: "Keeps the links you shared showing the version you meant.",
-                  section: .links, color: LoopLook.rgb(0x52D292)),
-        LoopAgent(avatar: .mapper, job: "Maps which files cite, name and link to each other.",
-                  section: .network, color: LoopLook.rgb(0x3CC6D0)),
+    static let all: [LoopSidebarPage] = [
+        LoopSidebarPage(section: .changes, title: "Recent Changes", icon: .history,
+                         summary: "Every save in your directories, and who made it."),
+        LoopSidebarPage(section: .reviews, title: "Review Changes", icon: .gitPullRequest,
+                         summary: "Edits waiting for approval, and reviews asked of people."),
+        LoopSidebarPage(section: .review, title: "Needs Review", icon: .circleAlert,
+                         summary: "Figures and passages you cited that have changed in their source since."),
+        LoopSidebarPage(section: .links, title: "Links", icon: .link,
+                         summary: "The links you shared and received, and the version each shows."),
+        LoopSidebarPage(section: .network, title: "Network", icon: .network,
+                         summary: "Which files cite, name and link to each other."),
     ]
-}
-
-/// An agent's face, drawn as Open Bot Avatar draws a still in its flat
-/// material: its whole definition (the shape and the Lasso hat it wears) in
-/// one colour, with two white pill eyes a little larger than the definition's
-/// size, as its renderer draws them.
-struct LoopAgentFace: View {
-    let avatar: LoopAgentAvatar
-    let color: Color
-    var size: CGFloat = 22
-
-    /// How much larger than the definition's size the eyes are drawn.
-    static let eyeGrowth: CGFloat = 1.35
-
-    var body: some View {
-        ZStack {
-            LoopAvatarShape(path: avatar.definition.body.path).fill(color)
-            LoopAvatarEyes(eyes: avatar.eyes, growth: Self.eyeGrowth).fill(Color.white)
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
-    }
-}
-
-/// SVG path data in Open Bot Avatar's 100 box, scaled to the frame.
-struct LoopAvatarShape: Shape {
-    let path: String
-
-    func path(in rect: CGRect) -> Path {
-        let scale = min(rect.width, rect.height) / 100
-        return LoopSVGPath.parse(path).applying(CGAffineTransform(scaleX: scale, y: scale)
-            .concatenating(CGAffineTransform(translationX: rect.midX - 50 * scale, y: rect.midY - 50 * scale)))
-    }
-}
-
-/// A definition's two eyes: upright pills, 4 by 11 at scale 1, grown by `growth`.
-struct LoopAvatarEyes: Shape {
-    let eyes: LoopAvatarDefinition.Eyes
-    var growth: CGFloat = 1
-
-    func path(in rect: CGRect) -> Path {
-        let unit = min(rect.width, rect.height) / 100
-        let origin = CGPoint(x: rect.midX - 50 * unit, y: rect.midY - 50 * unit)
-        let width = 4 * eyes.scale * growth * unit, height = 11 * eyes.scale * growth * unit
-        var path = Path()
-        for side in [-1.0, 1.0] {
-            let x = origin.x + (eyes.x + side * eyes.spacing / 2) * unit
-            let y = origin.y + eyes.y * unit
-            path.addRoundedRect(in: CGRect(x: x - width / 2, y: y - height / 2, width: width, height: height),
-                                cornerSize: CGSize(width: width / 2, height: width / 2))
-        }
-        return path
-    }
 }
 
 // MARK: Under a directory

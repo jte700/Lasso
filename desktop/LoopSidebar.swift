@@ -1,7 +1,7 @@
 // The Loop's sidebar: Orca's structure drawn in the manner of Up.computer's
 // sidebar, on Liquid Glass with the desktop showing through. At the top,
-// Search and Sources; then Lasso's agents, each the mascot in its own colour
-// opening the page that shows its work (as Up's and Orca's bots); then the
+// Search and Sources; then the Activity pages (Recent Changes, Review Changes,
+// Needs Review, Links, Network), each a line icon and the page's name; then the
 // directories in sections that fold away (Pinned, Active, Directories,
 // Connected apps), each a row with a chevron, a colour tag, a status word,
 // its name and age, the chosen one in Orca's outlined card with its newest
@@ -46,7 +46,8 @@ struct LoopSidebar: View {
     @StateObject private var hover = LoopTreeHover()
     @Namespace private var treeSpace
     /// Which sections are unfolded.
-    @AppStorage("LoopAgentsOpen") private var agentsOpen = true
+    /// Kept under its first key, from when the section was called Agents.
+    @AppStorage("LoopAgentsOpen") private var activityOpen = true
     @AppStorage("LoopPinnedOpen") private var pinnedOpen = true
     @AppStorage("LoopActiveOpen") private var activeOpen = true
     @AppStorage("LoopDirectoriesOpen") private var directoriesOpen = true
@@ -80,9 +81,12 @@ struct LoopSidebar: View {
                 view(.sources, "Sources", icon: .layers) {
                     LoopSidebarCount(value: store.overview.sources.count)
                 }
-                LoopSidebarSectionHeading(title: "Agents", open: $agentsOpen) { EmptyView() }
-                if agentsOpen {
-                    ForEach(LoopAgent.all) { agent in agentRow(agent, activity: activity) }
+                LoopSidebarSectionHeading(title: "Activity", open: $activityOpen) { EmptyView() }
+                if activityOpen {
+                    ForEach(LoopSidebarPage.all) { page in
+                        view(page.section, page.title, icon: page.icon) { pageWork(page, activity: activity) }
+                            .help(page.summary)
+                    }
                 }
                 section("Pinned", open: $pinnedOpen, groups.pinned, place: place)
                 section("Active", open: $activeOpen, groups.active, place: place)
@@ -209,23 +213,12 @@ struct LoopSidebar: View {
         store.selectedSourceID = nil
     }
 
-    // MARK: Agents
+    // MARK: Activity
 
-    /// An agent's row, as Up's bots: its face, its name, and at the end how its work stands.
-    private func agentRow(_ agent: LoopAgent, activity: LoopSidebarActivity) -> some View {
-        LoopTreeRow(id: LoopSidebarItem.section(agent.section), title: agent.name, chevron: false,
-                    chosen: store.section == agent.section, click: { _ in choose(agent.section) }) { _ in
-            LoopAgentFace(avatar: agent.avatar, color: agent.color, size: 26)
-        } trailing: {
-            agentWork(agent, activity: activity)
-        }
-        .help(agent.job)
-    }
-
-    /// How an agent's work stands, in a few characters.
+    /// How an Activity page stands, in a few characters.
     @ViewBuilder
-    private func agentWork(_ agent: LoopAgent, activity: LoopSidebarActivity) -> some View {
-        switch agent.section {
+    private func pageWork(_ page: LoopSidebarPage, activity: LoopSidebarActivity) -> some View {
+        switch page.section {
         case .changes:
             LoopSidebarAge(date: activity.newest)
                 .help("\(LoopSidebarActivity.changes(activity.changeCount)) in the last two weeks"
@@ -480,12 +473,12 @@ struct LoopSidebar: View {
         })
     }
 
-    /// The rows ↑ and ↓ move through: Sources, the agents while they show,
+    /// The rows ↑ and ↓ move through: Sources, the Activity pages while they show,
     /// and the directories shown with the files open under them. Folders are
     /// opened and closed, not chosen.
     private func order(_ groups: Groups) -> [LoopSidebarItem] {
         [LoopSidebarItem.section(.sources)]
-            + (agentsOpen ? LoopAgent.all.map { LoopSidebarItem.section($0.section) } : [])
+            + (activityOpen ? LoopSidebarPage.all.map { LoopSidebarItem.section($0.section) } : [])
             + groups.shown.flatMap { branch in
                 [LoopSidebarItem.section(.directory(branch.directory.id))] + branch.files.map(LoopSidebarItem.file)
             }

@@ -11,6 +11,7 @@ enum LoopLucide: String {
     case share, eyeOff, highlighter, clock, x, mail, fileText, fileDiff
     case users, pin, listFilter, folderPlus, server, refreshCw, plug, circleCheck
     case arrowLeft, arrowRight, slidersHorizontal, circleHelp, bell, progress, squareTerminal
+    case gitPullRequest, circleAlert
 
     /// The icon's shapes as SVG path data on Lucide's 24 by 24 grid.
     var paths: [String] {
@@ -85,6 +86,10 @@ enum LoopLucide: String {
             return ["M12 22v-5", "M9 8V2", "M15 8V2", "M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"]
         case .circleCheck:
             return [Self.circle(12, 12, 10), "m9 12 2 2 4-4"]
+        case .circleAlert:
+            return [Self.circle(12, 12, 10), "M12 8v4", "M12 16h.01"]
+        case .gitPullRequest:
+            return [Self.circle(18, 18, 3), Self.circle(6, 6, 3), "M13 6h3a2 2 0 0 1 2 2v7", "M6 9v12"]
         case .squareTerminal:
             return ["m7 11 2-2-2-2", "M11 13h4", Self.rect(3, 3, 18, 18, 2)]
         case .arrowLeft:

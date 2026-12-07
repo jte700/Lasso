@@ -1,6 +1,6 @@
 // The pieces of The Loop's sidebar below its library rows, in the manner of
 // Up.computer's sidebar with Orca's structure: section headings that fold
-// away, their name in grey with the chevron after it (Agents, Pinned,
+// away, their name in grey with the chevron after it (Activity, Pinned,
 // Active, Directories); each directory a row with a small colour tag, a
 // status word (Changing, Review, Paused, Away) in its colour, its name, its
 // notes and its age, and, chosen or changing, Orca's outlined card holding
