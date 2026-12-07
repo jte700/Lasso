@@ -105,6 +105,8 @@ struct DocumentCheckEvent: Equatable, Identifiable {
     let note: String?
     let details: [DocumentCheckDetail]
     let outcome: DocumentCheckOutcome?
+    /// The save's recorded change, which opens to what it changed in the file; nil where Lasso holds none.
+    var changeId: String?
 
     var hasDetails: Bool { !details.isEmpty || outcome != nil }
 
@@ -115,7 +117,7 @@ struct DocumentCheckEvent: Equatable, Identifiable {
     var when: String { at.map(Self.when) ?? "Time not recorded" }
 
     init(id: String, kind: Kind, at: Date?, title: String, actor: DocumentCheckActor, note: String? = nil,
-         details: [DocumentCheckDetail] = [], outcome: DocumentCheckOutcome? = nil) {
+         details: [DocumentCheckDetail] = [], outcome: DocumentCheckOutcome? = nil, changeId: String? = nil) {
         self.id = id
         self.kind = kind
         self.at = at
@@ -124,6 +126,7 @@ struct DocumentCheckEvent: Equatable, Identifiable {
         self.note = note
         self.details = details
         self.outcome = outcome
+        self.changeId = changeId
     }
 
     init?(json: [String: Any]) {
@@ -188,6 +191,7 @@ struct DocumentCheckEvent: Equatable, Identifiable {
             self.init(id: id, kind: kind, at: at, title: brought.headline.map { "\(base) \u{00B7} \($0)" } ?? base,
                       actor: DocumentCheckActor.person(DocumentCheckReport.text(json["by"])), details: details, outcome: brought.outcome)
         }
+        changeId = DocumentCheckReport.text(json["changeId"])
     }
 
     /// The activity of a report, from the server's list.
