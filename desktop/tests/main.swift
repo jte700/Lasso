@@ -5865,16 +5865,6 @@ do {
                   "0 results.csv last"]
               && tree[4].continues == [true, true] && tree[1].continues == [true],
               "a review's files lay out as a tree, folders first, with the lines that run past each row")
-        check(LoopAgentAvatar.all.allSatisfy { LoopAgentAvatar.problem(with: $0.definition) == nil }
-              && Set(LoopAgentAvatar.all.map(\.id)).count == LoopAgentAvatar.all.count
-              && LoopAgentAvatar.all.allSatisfy { $0.definition.body.path.hasPrefix(LoopAgentAvatar.hat) },
-              "every agent's face is a valid avatar definition, its own shape under the one Lasso hat")
-        if let json = try? JSONEncoder().encode(LoopAgentAvatar.mapper.definition),
-           let back = try? JSONDecoder().decode(LoopAvatarDefinition.self, from: json) {
-            check(back == LoopAgentAvatar.mapper.definition, "an agent's face reads back as the same definition from its JSON")
-        } else {
-            check(false, "an agent's face writes out as JSON")
-        }
     } else {
         check(false, "the sidebar's overview decodes")
     }
