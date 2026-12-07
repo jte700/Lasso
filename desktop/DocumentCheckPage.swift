@@ -205,6 +205,7 @@ struct DocumentCheckRootView: View {
                     // A report opens on what happened to the file when anything did, and
                     // each file starts afresh, not on the tab the last one was left on.
                     DocumentCheckReportView(report: report, tab: report.activity.isEmpty ? .general : .activity)
+                        .environment(\.documentCheckServer, store.serverURL)
                         .id(report.id)
                         .padding(24).frame(maxWidth: 860, alignment: .leading)
                         .frame(maxWidth: .infinity, alignment: .leading)

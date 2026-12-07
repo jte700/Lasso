@@ -18,18 +18,23 @@ const NO_ONES_SAVE = new Set(['REINDEX', 'AI_RECORD']);
  * The events, newest first, and how many earlier saves were left out:
  * { activity: [event], activityEarlier }. Each event has an id, a kind
  * (ai, save, firstRead, unrecorded, signed, created, wordSave) and `at`, an
- * ISO time or null when nothing says when.
+ * ISO time or null when nothing says when. A save, and an AI's write into a
+ * followed file, also has `changeId`: the file change `/api/loop/change`
+ * opens to show what it changed.
  */
 export function activityOf(authorship, { answer, record, properties, firstRead }) {
   const events = [];
   const marks = new Map((answer?.marks ?? []).map((mark) => [mark.id, mark]));
   const arrivals = arrivalsOf(answer);
   let earlier = 0;
+  let changeOf = () => null;
   if (answer?.projectId) {
     const file = fileOf(authorship, answer);
     if (file) {
       for (const mark of goneMarks(authorship, file.projectFileId, marks)) marks.set(mark.id, mark);
-      const listed = savesOf(authorship, file.projectFileId, markSnapshots(authorship, [...marks.keys()]));
+      const snapshots = markSnapshots(authorship, [...marks.keys()]);
+      changeOf = changesIn(authorship, file.projectFileId, snapshots);
+      const listed = savesOf(authorship, file.projectFileId, new Set(snapshots.values()));
       earlier = listed.earlier;
       for (const save of listed.saves) {
         const brought = arrivals.take(save.at);
@@ -37,7 +42,7 @@ export function activityOf(authorship, { answer, record, properties, firstRead }
       }
     }
   }
-  for (const mark of marks.values()) events.push({ id: `ai:${mark.id}`, kind: 'ai', at: mark.at ?? null, mark });
+  for (const mark of marks.values()) events.push({ id: `ai:${mark.id}`, kind: 'ai', at: mark.at ?? null, changeId: changeOf(mark.id), mark });
   if (record?.writtenAt && record.state !== 'none') {
     events.push({ id: 'signed', kind: 'signed', at: record.writtenAt, by: record.by, you: Boolean(record.you),
       valid: record.valid !== false, unchanged: record.unchanged ?? null });
@@ -76,15 +81,30 @@ function goneMarks(authorship, projectFileId, present) {
   return ids.size ? authorship.markViews([...ids].map((id) => [id, { kept: 0, editedInside: 0 }])) : [];
 }
 
-/** The save each mark's words were first found in, by mark id. */
+/** The save each mark's words were first found in: snapshot id by mark id. */
 function markSnapshots(authorship, ids) {
   const found = new Map();
   const read = authorship.db.prepare('SELECT matched_snapshot_id AS snapshot FROM ai_marks WHERE id = ?');
   for (const id of ids) {
     const row = read.get(id);
-    if (row?.snapshot) found.set(row.snapshot, (found.get(row.snapshot) ?? 0) + 1);
+    if (row?.snapshot) found.set(id, row.snapshot);
   }
   return found;
+}
+
+/**
+ * The file change each mark's words arrived in, by mark id, so its event
+ * opens to what that save changed; null for a mark no save of this file holds.
+ */
+function changesIn(authorship, projectFileId, snapshots) {
+  const read = authorship.db.prepare(`SELECT fc.id FROM file_changes fc JOIN timeline_events e ON e.id = fc.event_id
+    WHERE fc.project_file_id = ? AND e.resulting_snapshot_id = ? LIMIT 1`);
+  const found = new Map();
+  for (const [markId, snapshot] of snapshots) {
+    const row = read.get(projectFileId, snapshot);
+    if (row) found.set(markId, row.id);
+  }
+  return (markId) => found.get(markId) ?? null;
 }
 
 /**
@@ -110,6 +130,7 @@ function savesOf(authorship, projectFileId, aiSnapshots) {
       const lines = Number.isInteger(row.added) && Number.isInteger(row.removed) ? { added: row.added, removed: row.removed } : null;
       return {
         id: `save:${row.id}`,
+        changeId: row.id,
         kind: oldest && row.source === 'IMPORT' ? 'firstRead' : 'save',
         at: row.occurred_at,
         change: row.change_type,

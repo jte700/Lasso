@@ -97,8 +97,8 @@ struct LoopChangeDiffView: View {
     }
 }
 
-/// The panel of what changed inside the file, inset like a diff in a review.
-private struct LoopChangeBody: View {
+/// The panel of what changed inside the file, inset like a diff in a review; Check a Document's activity shows it too.
+struct LoopChangeBody: View {
     let detail: LoopChangeDetail
     @State private var showsRecalculated = false
 

@@ -52,6 +52,8 @@ struct DocumentCheckTimeline: View {
     var note: String?
     /// The events whose details show.
     @State var open: Set<String> = []
+    /// The events whose save's change shows.
+    @State private var changes: Set<String> = []
 
     /// The widest the timeline grows, so its grey boxes keep a reading width.
     static let width: CGFloat = 600
@@ -60,17 +62,22 @@ struct DocumentCheckTimeline: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(events.enumerated()), id: \.element.id) { index, event in
                 DocumentCheckEventRow(event: event, palette: palette, last: index == events.count - 1,
-                                      open: open.contains(event.id)) {
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        if open.contains(event.id) { open.remove(event.id) } else { open.insert(event.id) }
-                    }
-                }
+                                      open: open.contains(event.id),
+                                      toggle: { flip(event.id, in: $open) },
+                                      changeOpen: changes.contains(event.id),
+                                      toggleChange: { flip(event.id, in: $changes) })
             }
             if let note {
                 Text(note).font(LoopLook.font(12)).foregroundStyle(palette.faint)
                     .padding(.top, events.isEmpty ? 0 : 28)
                     .padding(.leading, events.isEmpty ? 0 : DocumentCheckEventRow.textInset)
             }
+        }
+    }
+
+    private func flip(_ id: String, in set: Binding<Set<String>>) {
+        withAnimation(.easeOut(duration: 0.2)) {
+            if set.wrappedValue.contains(id) { set.wrappedValue.remove(id) } else { set.wrappedValue.insert(id) }
         }
     }
 }
@@ -84,6 +91,10 @@ struct DocumentCheckEventRow: View {
     var open = false
     /// Opens or closes the details; nil where they cannot be folded.
     var toggle: (() -> Void)?
+    /// Whether what the save changed shows under the event.
+    var changeOpen = false
+    /// Opens or closes what the save changed; nil where it cannot be opened, as in a PDF.
+    var toggleChange: (() -> Void)?
 
     static let dot: CGFloat = 8
     /// From the dot's column to the words: the dot's centre sits 15 points left of them.
@@ -128,9 +139,15 @@ struct DocumentCheckEventRow: View {
         VStack(alignment: .leading, spacing: 0) {
             Text(event.when).font(LoopLook.font(13)).foregroundStyle(palette.secondary)
                 .frame(height: Self.dateLine)
-            Text(event.title).font(LoopLook.font(13.5, .medium)).foregroundStyle(palette.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 12)
+            HStack(alignment: .center, spacing: 10) {
+                Text(event.title).font(LoopLook.font(13.5, .medium)).foregroundStyle(palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if event.changeId != nil, let toggleChange {
+                    DocumentCheckChangeButton(open: changeOpen, palette: palette, toggle: toggleChange)
+                }
+            }
+            .padding(.top, 12)
             actor.padding(.top, 12)
             if event.note != nil || event.hasDetails {
                 tail.padding(.top, event.note == nil ? 12.5 : 11)
@@ -139,6 +156,11 @@ struct DocumentCheckEventRow: View {
                 DocumentCheckDetailsBox(event: event, palette: palette)
                     .padding(.top, 11)
                     .padding(.leading, Self.boxInset)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+            if changeOpen, let changeId = event.changeId {
+                DocumentCheckChangePanel(changeId: changeId)
+                    .padding(.top, 14)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }

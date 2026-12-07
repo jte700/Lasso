@@ -151,3 +151,22 @@ test('A file saved more often than a report lists keeps the newest saves and its
   assert.equal(report.activity.at(-1).kind, 'firstRead');
   assert.equal(report.activityEarlier, 5);
 });
+
+test('Each save and each AI write names the change it made, which opens to the lines it added and removed', async (t) => {
+  const adel = mac(t, 'Adel', { 'notes.md': `${TITLE}\n` });
+  await claudeWrites(adel, adel.file('notes.md'), `${TITLE}\n${CLAUDE}\n`, 'Add the pressure');
+  await adel.save();
+  fs.writeFileSync(adel.file('notes.md'), `${TITLE}\n${ADDED}\n`);
+  await adel.save();
+
+  const report = await check(adel, adel.file('notes.md'));
+  const opened = (event) => adel.application.loop.change({ id: event.changeId });
+
+  const [saved, ai, first] = report.activity;
+  assert.deepEqual([saved.kind, ai.kind, first.kind], ['save', 'ai', 'firstRead']);
+  const lines = (detail, kind) => detail.lines.hunks.flatMap((hunk) => hunk.lines).filter((line) => line.kind === kind).map((line) => line.text);
+  assert.deepEqual(lines(opened(saved), 'add'), [ADDED]);
+  assert.deepEqual(lines(opened(saved), 'remove'), [CLAUDE]);
+  assert.deepEqual(lines(opened(ai), 'add'), [CLAUDE]);
+  assert.equal(opened(first).path, 'notes.md');
+});
