@@ -6400,6 +6400,42 @@ do {
     check(edited?.editedByAI == true && applied?.editedByAI == false, "a thread knows when the AI made its change")
 }
 
+// The review card counts the files that can be looked at, moves on to the next, and asks before approving files not looked at.
+do {
+    func file(_ path: String, change: String = "edited", viewed: Bool = false) -> String {
+        #"{"path":"\#(path)","previousPath":null,"fileId":null,"fileType":null,"change":"\#(change)","kind":"lines","viewed":\#(viewed),"comments":0,"openThreads":0,"editors":[]}"#
+    }
+    func review(_ files: [String], more: Int = 0, extra: String = "") -> LoopReview? {
+        let json = #"{"review":{"directoryId":"d","name":"Accounting","state":"open","base":{"version":3,"at":null},"current":{"version":6,"at":null},"saves":3,"people":[],"pendingComments":0\#(extra),"approval":null,"files":[\#(files.joined(separator: ","))],"moreFiles":\#(more)}}"#
+        return try? LoopReview.decode(Data(json.utf8))
+    }
+    let four = review([file("a.md", viewed: true), file("b.md"), file("gone.md", change: "removed"), file("c.md")])
+    let files = four?.files ?? []
+    check(four?.viewable.count == 3 && four.map(LoopReviewWords.viewed) == "1/3 viewed", "a removed file can't be looked at, so it isn't counted")
+    check(four?.unviewed == 2, "the files still to look at are counted")
+    check(LoopReview.nextUnviewed(in: files, after: "b.md") == "c.md", "marking a file viewed moves on to the next one not looked at")
+    check(LoopReview.nextUnviewed(in: files, after: "c.md") == "b.md", "wrapping round to the start")
+    let done = review([file("a.md", viewed: true), file("gone.md", change: "removed")])
+    check(done.map { LoopReview.nextUnviewed(in: $0.files, after: "a.md") } == .some(nil) && done?.unviewed == 0, "and stays put once every file is looked at")
+    check(LoopReview.step(in: files, from: "a.md", by: 1) == "b.md" && LoopReview.step(in: files, from: "b.md", by: 1) == "gone.md",
+          "J goes through every file, removed ones too")
+    check(LoopReview.step(in: files, from: "c.md", by: 1) == "c.md" && LoopReview.step(in: files, from: "a.md", by: -1) == "a.md", "stopping at either end")
+    check(LoopReview.step(in: files, from: nil, by: 1) == "a.md", "and starting at the first file when none is open")
+
+    check(LoopReviewWords.notViewed(2) == "2 files not viewed yet" && LoopReviewWords.notViewed(1) == "1 file not viewed yet",
+          "approving asks first when files are not looked at")
+    check(LoopReviewWords.saves(1) == "Saved once" && LoopReviewWords.saves(14) == "Saved 14 times", "saves are counted in plain words")
+    check(LoopReviewWords.number(four!) == nil, "a folder's own review shows no version number")
+    check(review([file("a.md")], extra: #","requestId":"r1","number":3,"title":"Check the hours""#).map(LoopReviewWords.number) == "#3",
+          "a review asked for by name shows its number")
+    check(LoopReviewWords.unlisted(listed: 60, more: 12) == "Lasso lists the first 60 files. Approving covers all 72.",
+          "files past the list are said to be covered by approving")
+    let dana = LoopReviewActor(id: "human:dana", name: "Dana Walker", type: "HUMAN_SELF")
+    let chatgpt = LoopReviewActor(id: "agent:chatgpt", name: "ChatGPT", type: "AI_AGENT")
+    check(LoopReviewWords.editedBy([dana, chatgpt]) == "Edited by Dana Walker and ChatGPT" && LoopReviewWords.editedBy([]) == nil,
+          "a file's tab says who edited it")
+}
+
 // A Needs Review row names the old and new value and the claim they back.
 do {
     func item(_ json: String) -> LoopReviewItem? { try? JSONDecoder().decode(LoopReviewItem.self, from: Data(json.utf8)) }

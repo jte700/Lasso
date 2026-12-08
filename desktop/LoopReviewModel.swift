@@ -230,9 +230,37 @@ final class LoopReviewModel: ObservableObject {
         }
     }
 
+    /// Marks a file looked at or not. Marked viewed, the next file not yet looked at opens,
+    /// once the tick has had a moment to show.
     func setViewed(_ file: LoopReview.File, _ viewed: Bool) {
         guard let folder = chosenFolder else { return }
         post("api/reviews/\(folder)/viewed", ["path": file.path, "viewed": viewed]) { _ in }
+        guard viewed, let review, let next = LoopReview.nextUnviewed(in: tabs(review), after: file.path) else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.moveOnDelay) { [weak self] in
+            guard let self, self.chosenFile == file.path else { return }
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { self.chosenFile = next }
+        }
+    }
+
+    /// How long a file's tick shows before the next file opens.
+    private static let moveOnDelay: TimeInterval = 0.35
+
+    /// Opens the file `offset` places along the tabs (J and K).
+    func stepFile(by offset: Int) {
+        guard let review, let path = LoopReview.step(in: tabs(review), from: chosenFile, by: offset), path != chosenFile else { return }
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { chosenFile = path }
+    }
+
+    /// Marks the open file viewed, or not viewed again (V). A removed file has nothing to look at.
+    func toggleViewed() {
+        guard let review, let file = tabs(review).first(where: { $0.path == chosenFile }), file.change != "removed" else { return }
+        setViewed(file, !file.viewed)
+    }
+
+    /// Opens the next file not yet looked at, from Approve's question.
+    func openNextUnviewed() {
+        guard let review, let path = LoopReview.nextUnviewed(in: tabs(review), after: chosenFile) ?? review.viewable.first(where: { !$0.viewed })?.path else { return }
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { chosenFile = path }
     }
 
     func approve() {
@@ -327,4 +355,34 @@ final class LoopReviewModel: ObservableObject {
 struct LoopReviewDraft: Equatable {
     var folder: String?
     var paths: [String]
+}
+
+/// J and K move between a review's files, V marks the open one viewed and C opens a comment on it,
+/// on the Review Changes page and never while a field is being typed in.
+final class LoopReviewKeys {
+    private var monitor: Any?
+
+    func attach(_ model: LoopReviewModel) {
+        detach()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak model] event in
+            let plain = event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+            guard plain, let model, model.draft == nil, event.window?.title == Loop.title,
+                  !LoopSearchShortcut.typing(in: event.window) else { return event }
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "j": model.stepFile(by: 1)
+            case "k": model.stepFile(by: -1)
+            case "v" where !event.isARepeat: model.toggleViewed()
+            case "c" where !event.isARepeat: model.composeFor = model.chosenFile
+            default: return event
+            }
+            return nil
+        }
+    }
+
+    func detach() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+
+    deinit { detach() }
 }
