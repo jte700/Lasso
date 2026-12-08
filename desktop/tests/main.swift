@@ -7138,28 +7138,51 @@ do {
     let due = WriterSource(["id": "due", "path": "Accounts-Payable.csv", "label": "Due Date"])!
     let owed = WriterSource(["id": "owed", "path": "Accounts-Payable.csv", "label": "Outstanding CAD"])!
     let answer = [WriterPiece(text: "Hi,\n\nIt is due on ", source: nil), WriterPiece(text: "September 17, 2026", source: due),
-                  WriterPiece(text: ", with ", source: nil), WriterPiece(text: "CAD 22,000", source: owed),
-                  WriterPiece(text: " left.", source: nil)]
-    func cited(_ field: String) -> [String] {
+                  WriterPiece(text: ", with ", source: nil), WriterPiece(text: " CAD 22,000 ", source: owed),
+                  WriterPiece(text: "left.", source: nil)]
+    let wrote = answer.map(\.text).joined()
+    let citations = WrittenCitation.of(answer, from: 0)
+    check(citations.map(\.source.objectId) == ["due", "owed"] && citations[1].range == 44..<54,
+          "a cited phrase is kept where its words are, without the spaces it was given with")
+    func cited(_ field: String, typedAfter: Int = 0) -> [String] {
         let units = Array(field.utf16)
-        return WriterPiece.citedRanges(answer, in: units).map {
-            "\($0.source.objectId)=\(String(decoding: units[$0.range], as: UTF16.self))"
+        let found = CitationPlacement.ranges(of: citations.map(\.range), written: Array(wrote.utf16), in: units, typedAfter: typedAfter)
+        return zip(citations, found).compactMap { citation, range in
+            range.map { "\(citation.source.objectId)=\(String(decoding: units[$0], as: UTF16.self))" }
         }
     }
-    let wrote = answer.map(\.text).joined()
     check(cited("Earlier words. " + wrote) == ["due=September 17, 2026", "owed=CAD 22,000"],
           "a write that read back as sent links each cited phrase where it was written")
-    check(cited("Earlier words. Hi,\nIt is due on September 17, 2026, with CAD 22,000 left.")
+    check(cited("Earlier words. Hi,\nIt is due on September 17, 2026, with  CAD 22,000 left.")
             == ["due=September 17, 2026", "owed=CAD 22,000"],
           "a host that keeps one line break of two still links the phrases after it")
+    check(cited("Earlier words. Hi,\rIt is due on September 17, 2026, with \u{2029}CAD 22,000 left.")
+            == ["due=September 17, 2026", "owed=CAD 22,000"],
+          "a host that reads line breaks back as returns or paragraph separators still links every phrase")
     check(cited("Earlier words. Hi,\n\nIt\u{2019}s due on September 17, 2026,\u{00A0}with CAD 22,000 left.")
             == ["due=September 17, 2026", "owed=CAD 22,000"],
           "a host that curls quotes and changes spaces still links the phrases")
-    check(cited("CAD 22,000 was last year. " + wrote).map { $0 } == ["due=September 17, 2026", "owed=CAD 22,000"]
-            && WriterPiece.citedRanges(answer, in: Array(("CAD 22,000 was last year. " + wrote).utf16)).last!.range.lowerBound > 26,
+    let repeated = Array(("CAD 22,000 was last year. " + wrote).utf16)
+    let later = CitationPlacement.ranges(of: citations.map(\.range), written: Array(wrote.utf16), in: repeated)
+    check(later.count == 2 && (later[1]?.lowerBound ?? 0) > 26,
           "the same words earlier in the document are not taken for the cited ones")
     check(cited("Earlier words. Hi,\n\nIt is due on Sept. 17, with CAD 22,000 left.") == ["owed=CAD 22,000"],
           "a phrase the host rewrote is left unlinked, and the rest still link")
+    check(cited("Earlier words. Hi,\n\nIt is due on ") == [],
+          "a write the field does not show yet links nothing, so the answer's end can look again")
+    check(cited("Earlier words. " + wrote + " Thanks, Adel") == []
+            && cited("Earlier words. " + wrote + " Thanks, Adel", typedAfter: 16) == ["due=September 17, 2026", "owed=CAD 22,000"],
+          "words typed after the answer are allowed for only when the caller says some may have been")
+    let zero = CitationPlacement.ranges(of: [14..<15], written: Array("Costs fell to 0 in total".utf16),
+                                        in: Array("Costs were 0 last year. Costs fell to 0 in total".utf16))
+    check(zero == [38..<39], "a one-character figure is linked where the write put it, not where it was written before")
+    let long = String(repeating: "Revenue rose by 10,285 and net income by 2,288.80. ", count: 60)
+    let other = String(repeating: "Lorem ipsum dolor sit amet, consectetur adipiscing elit. ", count: 80)
+    let lookedAt = Date()
+    let gone = CitationPlacement.ranges(of: [16..<22], written: Array(long.utf16), in: Array(other.utf16), typedAfter: 64)
+    let whole = CitationPlacement.ranges(of: [16..<22], written: Array(long.utf16), in: Array(("Hi,\r" + long).utf16))
+    check(gone == [nil] && whole.first! == 20..<26 && Date().timeIntervalSince(lookedAt) < 0.5,
+          "a long answer is lined up, or found gone, at once")
 }
 
 print("Pills sit by an empty field's caret, and the pill's thinking line moves as Kokonut's does")
