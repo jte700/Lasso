@@ -155,6 +155,25 @@ async function suggested(app, text, label) {
   return { claim, candidate: claim.candidates.find(c => c.label === label) };
 }
 
+test('Whether fn+Right has values to show is answered without working out each value\'s lineage', async t => {
+  // Arrange
+  const app = await directory(t, 'General-Ledger.csv', LEDGER);
+  const service = app.dependencies;
+  const lineages = { whileNarrowing: 0 };
+  let narrowing = false;
+  const narrowsTo = service.narrowsTo.bind(service);
+  const lineageForObject = service.lineageForObject.bind(service);
+  service.narrowsTo = (...args) => { narrowing = true; try { return narrowsTo(...args); } finally { narrowing = false; } };
+  service.lineageForObject = (...args) => { if (narrowing) lineages.whileNarrowing += 1; return lineageForObject(...args); };
+
+  // Act
+  const { candidate } = await suggested(app, 'The credit ca', 'Credit CAD');
+
+  // Assert
+  assert.equal(candidate.narrowable, true);
+  assert.equal(lineages.whileNarrowing, 0);
+});
+
 test('fn+Right into a column lists every one of its values, more than eight among them', async t => {
   const app = await directory(t, 'General-Ledger.csv', LEDGER);
   const { claim, candidate } = await suggested(app, 'The credit ca', 'Credit CAD');

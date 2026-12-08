@@ -55,9 +55,17 @@ function typedFirst(objects, typed) {
 }
 
 export const linkedValuesMethods = {
-  valuesFromLinkedProjectObject(projectId, input, cursor, dependency) {
+  /**
+   * The values listed below a linked source. With `probe`, only whether the
+   * list would hold a value from an object other than the source itself:
+   * true at the first such value, false otherwise, without the lineage and
+   * insertion ranges the card needs for each value it shows.
+   */
+  valuesFromLinkedProjectObject(projectId, input, cursor, dependency, { probe = false } = {}) {
     if (!dependency || ['PAPER', 'REFERENCE'].includes(dependency.source.objectType)) return null;
     const source = dependency.source;
+    // A probe needs only each value's object, never the lineage the card shows.
+    const candidateOf = (object) => (probe ? object : this.enrichObject(projectId, object));
     const sourceRow = String(source.anchor?.rowKey ?? source.metadata.row ?? '').trim();
     // A named row (a department or supplier, keyed by a name column) has no
     // variable of its own; its cells are its fields, so it stands in for one.
@@ -175,7 +183,7 @@ export const linkedValuesMethods = {
           claimStart: dependency.anchor.end + fragment.start,
           claimEnd: dependency.anchor.end + fragment.end,
           confidence: Number(Math.min(0.99, matchScore).toFixed(3)),
-          dependencyCandidate: this.enrichObject(projectId, {
+          dependencyCandidate: candidateOf({
             ...object,
             score: Number(Math.min(0.99, matchScore).toFixed(3)),
             reasons: ['matching row identifier', 'same linked variable'],
@@ -184,6 +192,7 @@ export const linkedValuesMethods = {
         };
       });
     if (rowSuggestions.length) {
+      if (probe) return rowSuggestions.some((item) => item.dependencyCandidate.id !== source.id);
       return {
         dependencyId: dependency.id,
         source,
@@ -234,7 +243,7 @@ export const linkedValuesMethods = {
             claimStart: fragment ? dependency.anchor.end + fragment.start : cursor,
             claimEnd: fragment ? dependency.anchor.end + fragment.end : cursor,
             confidence: Number(Math.min(0.99, score).toFixed(3)),
-            dependencyCandidate: this.enrichObject(projectId, {
+            dependencyCandidate: candidateOf({
               ...object,
               score: Number(Math.min(0.99, score).toFixed(3)),
               reasons: ['field in the selected row', fragment ? 'matching field prefix' : 'available field'],
@@ -242,6 +251,7 @@ export const linkedValuesMethods = {
             generated: false,
           };
         });
+        if (probe) return fieldSuggestions.some((item) => item.dependencyCandidate.id !== source.id);
         return {
           dependencyId: dependency.id,
           source,
@@ -322,6 +332,12 @@ export const linkedValuesMethods = {
       const fingerprint = `${object.contextualText.toLowerCase()}|${object.path}|${object.metadata.sheet ?? ''}|${feature}|${cell}`;
       if (seen.has(fingerprint)) continue;
       seen.add(fingerprint);
+      if (probe) {
+        if (object.id !== source.id) return true;
+        suggestions.push(object);
+        if (suggestions.length >= LINKED_VALUES_SHOWN) break;
+        continue;
+      }
       suggestions.push({
         id: `${object.id}:value:${suggestions.length}`,
         replacementText: object.contextualText,
@@ -343,6 +359,7 @@ export const linkedValuesMethods = {
       });
       if (suggestions.length >= LINKED_VALUES_SHOWN) break;
     }
+    if (probe) return false;
     return {
       dependencyId: dependency.id,
       source,

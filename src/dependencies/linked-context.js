@@ -249,8 +249,7 @@ export const linkedContextMethods = {
     const known = this.narrowingCache.get(objects);
     if (!known.has(object.id)) {
       const focus = { id: `narrowing:${object.id}`, anchor: { blockIndex: 0, start: 0, end: 0 }, source: object };
-      const values = this.valuesFromLinkedProjectObject(projectId, { text: '' }, 0, focus);
-      known.set(object.id, Boolean(values?.completions.some((value) => value.dependencyCandidate?.id !== object.id)));
+      known.set(object.id, this.valuesFromLinkedProjectObject(projectId, { text: '' }, 0, focus, { probe: true }) === true);
     }
     return known.get(object.id);
   },
