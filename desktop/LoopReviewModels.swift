@@ -95,8 +95,27 @@ struct LoopReview: Decodable, Equatable {
     var note: String? = nil
     var reviewers: [LoopReviewer]? = nil
     var requestedBy: LoopReviewActor? = nil
+    /// low, medium or high, for a review asked for by name.
+    var priority: String? = nil
 
-    var viewedCount: Int { files.filter(\.viewed).count }
+    /// Files that can be marked viewed: a removed file has nothing left to look at.
+    var viewable: [File] { files.filter { $0.change != "removed" } }
+    var viewedCount: Int { viewable.filter(\.viewed).count }
+    /// Files still to look at, which approving asks about first.
+    var unviewed: Int { viewable.count - viewedCount }
+
+    /// The next file after `path` not yet looked at, wrapping round; nil once all are.
+    static func nextUnviewed(in files: [File], after path: String?) -> String? {
+        let start = files.firstIndex { $0.path == path }.map { $0 + 1 } ?? 0
+        let order = files[min(start, files.count)...] + files[..<min(start, files.count)]
+        return order.first { !$0.viewed && $0.change != "removed" && $0.path != path }?.path
+    }
+
+    /// The file `by` places from `path` (J and K), stopping at either end; the first when none is open.
+    static func step(in files: [File], from path: String?, by offset: Int) -> String? {
+        guard let index = files.firstIndex(where: { $0.path == path }) else { return files.first?.path }
+        return files[max(0, min(files.count - 1, index + offset))].path
+    }
     /// Files someone edited, as against those only asked to change.
     var editedCount: Int { max(0, files.count + moreFiles - (requests ?? 0)) }
 
@@ -411,7 +430,32 @@ enum LoopReviewWords {
     }
 
     static func viewed(_ review: LoopReview) -> String {
-        "\(review.viewedCount)/\(review.files.count) viewed"
+        "\(review.viewedCount)/\(review.viewable.count) viewed"
+    }
+
+    /// What approving asks first: "2 files not viewed yet".
+    static func notViewed(_ count: Int) -> String {
+        count == 1 ? "1 file not viewed yet" : "\(count.formatted()) files not viewed yet"
+    }
+
+    /// "Saved once", "Saved 14 times".
+    static func saves(_ count: Int) -> String {
+        count == 1 ? "Saved once" : "Saved \(count.formatted()) times"
+    }
+
+    /// A review asked for by name shows its number; a folder's own review shows none.
+    static func number(_ review: LoopReview) -> String? {
+        review.number.map { "#\($0)" }
+    }
+
+    /// Under the file list when the server listed only the first files.
+    static func unlisted(listed: Int, more: Int) -> String {
+        "Lasso lists the first \(listed.formatted()) files. Approving covers all \((listed + more).formatted())."
+    }
+
+    /// A tab's help: "Edited by Dana Walker and ChatGPT"; nil when no one is named.
+    static func editedBy(_ editors: [LoopReviewActor]) -> String? {
+        editors.isEmpty ? nil : "Edited by \(names(editors))"
     }
 
     /// "You approved these changes with 1 comment".

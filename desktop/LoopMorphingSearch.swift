@@ -878,10 +878,15 @@ final class LoopSearchShortcut: ObservableObject {
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let plain = event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
             guard plain, !event.isARepeat, event.charactersIgnoringModifiers?.lowercased() == "f",
-                  event.window?.title == Loop.title, !(event.window?.firstResponder is NSText) else { return event }
+                  event.window?.title == Loop.title, !Self.typing(in: event.window) else { return event }
             open()
             return nil
         }
+    }
+
+    /// Whether keys go to something being typed into: a field, or the terminal pane.
+    static func typing(in window: NSWindow?) -> Bool {
+        window?.firstResponder is NSText || window?.firstResponder is LoopTerminalNSView
     }
 
     func detach() {

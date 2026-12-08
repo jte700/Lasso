@@ -11,6 +11,7 @@ import SwiftUI
 struct LoopReviewPage: View {
     @ObservedObject var store: LoopStore
     @ObservedObject var model: LoopReviewModel
+    @State private var keys = LoopReviewKeys()
 
     var body: some View {
         ScrollView {
@@ -26,7 +27,8 @@ struct LoopReviewPage: View {
             .frame(maxWidth: 1180, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
-        .onAppear { model.serverURL = store.serverURL; model.refresh() }
+        .onAppear { model.serverURL = store.serverURL; model.refresh(); keys.attach(model) }
+        .onDisappear { keys.detach() }
         .onChange(of: store.overview.history.first?.id) { _ in model.refresh() }
         .overlay(alignment: .bottom) { problem }
         .overlay {
@@ -79,6 +81,7 @@ struct LoopReviewPage: View {
                 Text(asked.title).font(LoopLook.font(13.5, chosen ? .medium : .regular))
                     .foregroundStyle(chosen ? LoopLook.ink : LoopLook.ink2).lineLimit(1)
                 Text("\(asked.files)").font(LoopLook.font(12, .medium)).foregroundStyle(LoopLook.ink3)
+                if asked.state == "open" { LoopPriorityGem(priority: LoopReviewPriority(asked.priority), size: 13) }
             }
             .padding(.horizontal, 14).frame(height: 34)
             .background(Capsule().fill(chosen ? LoopLook.raise : .clear))
@@ -145,6 +148,8 @@ struct LoopReviewCard: View {
     @ObservedObject var store: LoopStore
     @ObservedObject var model: LoopReviewModel
     let review: LoopReview
+    @State private var confirming = false
+    @State private var listing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -183,9 +188,14 @@ struct LoopReviewCard: View {
     private var head: some View {
         HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 8) {
-                (Text(review.title ?? review.name).foregroundColor(LoopLook.ink)
-                    + Text(review.number.map { "  #\($0)" } ?? "  v\(review.current.version)").foregroundColor(LoopLook.ink3))
-                    .font(LoopLook.font(21, .medium))
+                HStack(spacing: 10) {
+                    (Text(review.title ?? review.name).foregroundColor(LoopLook.ink)
+                        + Text(LoopReviewWords.number(review).map { "  \($0)" } ?? "").foregroundColor(LoopLook.ink3))
+                        .font(LoopLook.font(21, .medium))
+                    if review.requestId != nil, let saved = review.priority {
+                        LoopPriorityPill(priority: LoopReviewPriority(saved))
+                    }
+                }
                 HStack(spacing: 10) {
                     HStack(spacing: -7) {
                         if let reviewers = review.reviewers, review.requestId != nil {
@@ -203,7 +213,7 @@ struct LoopReviewCard: View {
                     }
                     Text(LoopReviewWords.headline(review)).font(LoopLook.font(14)).foregroundStyle(LoopLook.ink2).lineLimit(2)
                     if review.saves > 0 && review.requestId == nil {
-                        Text(review.saves == 1 ? "1 save" : "\(review.saves.formatted()) saves")
+                        Text(LoopReviewWords.saves(review.saves))
                             .font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink2)
                             .padding(.horizontal, 8).frame(height: 22).background(Capsule().fill(LoopLook.raise))
                     }
@@ -219,8 +229,28 @@ struct LoopReviewCard: View {
                 .help("Ask people to review these changes")
             }
             LoopApproveButton(approved: review.approval != nil, working: model.approving,
-                               enabled: !model.tabs(review).isEmpty) { model.approve() }
+                               enabled: !model.tabs(review).isEmpty) {
+                if review.unviewed > 0 { confirming = true } else { model.approve() }
+            }
+            .popover(isPresented: $confirming, arrowEdge: .bottom) { approveQuestion }
         }
+    }
+
+    /// Asked when Approve is chosen with files not looked at: look at the next one, or approve anyway.
+    private var approveQuestion: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(LoopReviewWords.notViewed(review.unviewed)).font(LoopLook.font(14.5, .medium)).foregroundStyle(LoopLook.ink)
+            Text("Approving covers them too.").font(LoopLook.font(13.5)).foregroundStyle(LoopLook.ink2)
+            HStack(spacing: 6) {
+                Spacer(minLength: 0)
+                LoopReviewQuietButton(title: "Show next file") { confirming = false; model.openNextUnviewed() }
+                LoopReviewFilledButton(title: "Approve anyway") { confirming = false; model.approve() }
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding(.top, 8)
+        }
+        .padding(16)
+        .frame(width: 320, alignment: .leading)
     }
 
     private func banner(_ approval: LoopReview.Approval) -> some View {
@@ -237,32 +267,101 @@ struct LoopReviewCard: View {
     }
 
     private var tabs: some View {
-        HStack(spacing: 14) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(model.tabs(review)) { file in
-                        LoopReviewTab(file: file, chosen: file.path == model.chosenFile) {
-                            withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { model.chosenFile = file.path }
+        let files = model.tabs(review)
+        return HStack(spacing: 14) {
+            ScrollViewReader { scroller in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(files) { file in
+                            LoopReviewTab(file: file, chosen: file.path == model.chosenFile) {
+                                withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { model.chosenFile = file.path }
+                            }
+                            .id(file.path)
                         }
                     }
-                    if review.moreFiles > 0 {
-                        Text("and \(review.moreFiles.formatted()) more").font(LoopLook.font(13)).foregroundStyle(LoopLook.ink3)
-                            .padding(.horizontal, 8)
-                    }
+                }
+                .onChange(of: model.chosenFile) { path in
+                    guard let path else { return }
+                    withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) { scroller.scrollTo(path, anchor: .center) }
                 }
             }
+            if files.count > Self.tabsBeforeList || review.moreFiles > 0 { allFiles(files) }
             HStack(spacing: 10) {
-                (Text("\(review.viewedCount)").foregroundColor(LoopLook.ink) + Text("/\(review.files.count) viewed").foregroundColor(LoopLook.ink3))
+                (Text("\(review.viewedCount)").foregroundColor(LoopLook.ink) + Text("/\(review.viewable.count) viewed").foregroundColor(LoopLook.ink3))
                     .font(LoopLook.font(13)).monospacedDigit().fixedSize()
                 ZStack(alignment: .leading) {
                     Capsule().fill(LoopLook.track)
                     Capsule().fill(LoopLook.sky)
-                        .frame(width: 72 * CGFloat(review.viewedCount) / CGFloat(max(1, review.files.count)))
+                        .frame(width: 72 * CGFloat(review.viewedCount) / CGFloat(max(1, review.viewable.count)))
                 }
                 .frame(width: 72, height: 4)
                 .animation(.spring(response: 0.5, dampingFraction: 0.85), value: review.viewedCount)
             }
+            .help("J and K move between files, V marks the open one viewed")
         }
+    }
+
+    /// Past this many tabs, a list of every file sits beside them.
+    private static let tabsBeforeList = 4
+
+    /// Every file in one list, ticked once looked at, with the files the server left unlisted counted.
+    private func allFiles(_ files: [LoopReview.File]) -> some View {
+        Button { listing.toggle() } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "list.bullet").font(.system(size: 11.5, weight: .medium))
+                Text("All files").font(LoopLook.font(13))
+            }
+            .foregroundStyle(LoopLook.ink2)
+            .padding(.horizontal, 12).frame(height: 30)
+            .background(Capsule().fill(LoopLook.raise))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help("Every file in this review")
+        .popover(isPresented: $listing, arrowEdge: .bottom) { fileList(files) }
+    }
+
+    private func fileList(_ files: [LoopReview.File]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(files) { file in
+                        LoopHover { hovering in
+                            Button {
+                                listing = false
+                                withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { model.chosenFile = file.path }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: file.viewed ? "checkmark" : LoopReviewTab.symbol(file.kind))
+                                        .font(.system(size: 11, weight: file.viewed ? .semibold : .regular))
+                                        .foregroundStyle(file.viewed ? LoopLook.sky : LoopLook.ink3).frame(width: 14)
+                                    Text(file.name).font(LoopLook.font(13.5, file.path == model.chosenFile ? .medium : .regular))
+                                        .foregroundStyle(file.change == "removed" ? LoopLook.ink3 : LoopLook.ink).lineLimit(1)
+                                    Spacer(minLength: 8)
+                                    Text(LoopReviewWords.change(file.change)).font(LoopLook.font(12)).foregroundStyle(LoopLook.ink3)
+                                }
+                                .padding(.horizontal, 10).frame(height: 30)
+                                .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(file.path == model.chosenFile ? LoopLook.raise : hovering ? LoopLook.raise.opacity(0.5) : .clear))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(6)
+            }
+            .frame(maxHeight: 360)
+            if review.moreFiles > 0 {
+                LoopLook.line.frame(height: 1)
+                Text(LoopReviewWords.unlisted(listed: review.files.count, more: review.moreFiles))
+                    .font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+            }
+        }
+        .frame(width: 340)
     }
 }
 
@@ -310,6 +409,9 @@ struct LoopReviewTab: View {
     let chosen: Bool
     let action: () -> Void
 
+    /// Who else edited the file: your own edits need no face on every tab.
+    private var others: [LoopReviewActor] { file.editors.filter { !$0.isMe } }
+
     var body: some View {
         LoopHover { hovering in
             Button(action: action) {
@@ -326,6 +428,13 @@ struct LoopReviewTab: View {
                     .frame(width: 14)
                     Text(file.name).font(LoopLook.font(14, chosen ? .medium : .regular))
                         .foregroundStyle(chosen ? LoopLook.ink : LoopLook.ink2).lineLimit(1)
+                    if !others.isEmpty {
+                        HStack(spacing: -5) {
+                            ForEach(others.prefix(2), id: \.id) { editor in
+                                LoopReviewAvatar(actor: editor, size: 15).overlay(Circle().strokeBorder(LoopLook.panel, lineWidth: 1.5))
+                            }
+                        }
+                    }
                     if file.comments > 0 {
                         HStack(spacing: 3) {
                             Image(systemName: "bubble.left").font(.system(size: 10.5))
@@ -343,6 +452,7 @@ struct LoopReviewTab: View {
                 .animation(.spring(response: 0.35, dampingFraction: 0.75), value: file.comments)
             }
             .buttonStyle(.plain)
+            .help(LoopReviewWords.editedBy(file.editors) ?? "")
         }
     }
 
@@ -412,6 +522,7 @@ struct LoopReviewFileArea: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .help(file.viewed ? "Mark not viewed (V)" : "Mark viewed and open the next file (V)")
                 }
             }
         }
@@ -471,6 +582,7 @@ struct LoopReviewFileArea: View {
                     .foregroundStyle(LoopLook.ink2)
                 }
                 .buttonStyle(.plain)
+                .help("Comment on the whole file (C)")
             }
             Spacer(minLength: 0)
             if !view.writable && view.kind != "file" {
