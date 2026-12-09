@@ -67,6 +67,19 @@ final class GlobalAssistant {
     var debounce: Timer?
     /// When the field is read after keys: a short wait after each, never more than a burst's cap.
     var readAfterKeys = CaretFollowTiming(settle: GlobalAssistant.typingSettleTime, cap: GlobalAssistant.longestTypingWait)
+    /// Each key's wait for the card, step by step (KeystrokeTiming.swift), and the newest read it follows.
+    var keystrokeTiming = KeystrokeTiming()
+    var timedRead: Int?
+    var latencyByApp: [String: LatencySummary] = [:]
+    /// The field as every key so far should have left it, and when that was
+    /// last known (GlobalAssistant+Shadow.swift); what the latest key typed;
+    /// the keys passed to the app, and when the last was; and the field
+    /// asked about ahead of its read, whose read need not ask again.
+    var knownField: (field: CaretContext, at: Date)?
+    var typedEdit: ShadowText.Edit?
+    var hostKeys = 0
+    var lastHostKeyAt = Date.distantPast
+    var askedAhead: CaretContext?
     var request: URLSessionDataTask?
     /// The request in flight, and when it began. Keys typed meanwhile leave it
     /// running for a moment, since its answer can still fit the words typed on.
@@ -285,8 +298,9 @@ final class GlobalAssistant {
             perform: { [weak self] action in self?.perform(action) },
             onFirstKey: { [weak self] in self?.firstKeyArrived() },
             onDictationShortcut: { [weak self] in self?.dictationShortcutPressed() },
-            onHostKey: { keyCode, flags in
+            onHostKey: { [weak self] keyCode, flags, characters in
                 DependencyHighlighter.shared.noteHostKey(keyCode: keyCode, flags: flags)
+                self?.noteHostKeyTyped(keyCode: keyCode, flags: flags, characters: characters)
             })
         guard created.start() else {
             if !input && requestPermissions { AssistPermission.requestInputMonitoring() }
@@ -455,7 +469,7 @@ final class GlobalAssistant {
             dismiss()
         case .followTyping(let trackCaret):
             lastTypedAt = Date()
-            followTextChange(trackCaret: trackCaret)
+            followTextChange(trackCaret: trackCaret, typed: takeTypedEdit())
         case .activate:
             if view.mode == .confirmShare { resolveConfirmation() } else { activateSelection() }
         case .acceptPlain:
@@ -548,7 +562,7 @@ final class GlobalAssistant {
     }
 
     /// New text in the field, typed or dictated: suggestions follow it.
-    private func followTextChange(trackCaret: Bool) {
+    private func followTextChange(trackCaret: Bool, typed: ShadowText.Edit? = nil) {
         view.wordChoice = nil
         // Typing on ends a move, so a card the move left empty closes as usual.
         linkedSources.endMove()
@@ -557,7 +571,9 @@ final class GlobalAssistant {
         undoableInsertion = nil
         if trackCaret { self.trackCaret() }
         awaitAnswerForTyping()
+        timeKey()
         scheduleRefresh()
+        askAheadOfRead(typed: typed)
     }
 
     // MARK: Dictation
@@ -861,6 +877,8 @@ final class GlobalAssistant {
         endUnansweredWait()
         generation += 1
         contextReads.dropPending()
+        keystrokeTiming.cleared()
+        askedAhead = nil
         if ShareComposerController.shared.isPresented(in: panel) { ShareComposerController.shared.hide() }
         if PassagePickerController.shared.isPresented(in: panel) { PassagePickerController.shared.hide() }
         if SheetPickerController.shared.isPresented(in: panel) { SheetPickerController.shared.hide() }

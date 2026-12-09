@@ -135,11 +135,17 @@ extension GlobalAssistant {
         guard contextReads.begin() else { return }
         let token = generation
         let previous = popupHost
+        let timed = keystrokeTiming.readBegan(at: KeystrokeTiming.now)
+        let keysBefore = hostKeys, begunAt = Date()
         AccessibilityWork.queue.async { [weak self] in
             let reading = Self.readHost(reusing: previous)
+            let readAt = KeystrokeTiming.now
             DispatchQueue.main.async {
                 guard let self else { return }
                 let again = self.contextReads.end()
+                self.keystrokeTiming.readFinished(timed, at: readAt)
+                self.timedRead = timed
+                self.noteFieldRead(reading.context, keysBefore: keysBefore, begunAt: begunAt)
                 // Typing, Escape or a hide since the read began make it stale.
                 // A read keys overtook is still the field as it was a moment
                 // ago: the list on screen follows the letters it shows.
@@ -243,16 +249,26 @@ extension GlobalAssistant {
         }
     }
 
-    private func requestPrediction(for captured: CaretContext, serverURL: URL) {
+    /// `ahead`: asked about the field as the keys should have left it, before
+    /// its read (GlobalAssistant+Shadow.swift). It goes at once, in place of
+    /// any answer in flight, which is for older text.
+    func requestPrediction(for captured: CaretContext, serverURL: URL, ahead: Bool = false) {
+        // A read that finds the field as it was asked about ahead has that answer coming, or shown.
+        if !ahead, let asked = askedAhead, Self.sameField(asked, captured) { return }
         // One answer at a time: a newer read waits for the one in flight, which
         // shows what still fits, then asks about the field as it is by then.
-        if request != nil, Date().timeIntervalSince(requestStartedAt) < Self.answerOutlivesTyping {
+        if !ahead, request != nil, Date().timeIntervalSince(requestStartedAt) < Self.answerOutlivesTyping {
             askAfterAnswer = true
             return
         }
         askAfterAnswer = false
         generation += 1
         let token = generation
+        askedAhead = ahead ? captured : nil
+        // Asked ahead, the keys are timed from the ask: there was no read to wait for.
+        let timed = ahead ? keystrokeTiming.readBegan(at: KeystrokeTiming.now) : timedRead
+        if ahead { keystrokeTiming.readFinished(timed, at: KeystrokeTiming.now) }
+        keystrokeTiming.asked(timed, at: KeystrokeTiming.now)
         request?.cancel()
         requestSerial += 1
         let serial = requestSerial
@@ -301,6 +317,8 @@ extension GlobalAssistant {
                 }
                 return
             }
+            let answeredAt = KeystrokeTiming.now
+            let serverMs = Self.serverMs(data)
             let parsed = Self.parse(data, requestedText: query.text, activeProjectIds: activeProjectIds)
             let heading = Self.heading(data)
             let focus = Self.focusedSource(data)
@@ -309,6 +327,7 @@ extension GlobalAssistant {
             DispatchQueue.main.async {
                 let askAgain = self.answerArrived(serial)
                 defer { if askAgain { self.refresh() } }
+                self.keystrokeTiming.answered(timed, at: answeredAt, serverMs: serverMs)
                 guard self.isEnabled, expectedRevision == self.workspaceRevision,
                       activeProjectIds == Set(self.projectIds) else { return }
                 // Keys typed since: what still spells the words there now shows at once.
@@ -327,7 +346,8 @@ extension GlobalAssistant {
                     return
                 }
                 self.deliverPrediction(parsed, heading: heading, sourceScoped: focus != nil, focus: focus,
-                                       hasRowMates: hasRowMates, captured: captured, pause: pause, token: token)
+                                       hasRowMates: hasRowMates, captured: captured, pause: pause, token: token,
+                                       timed: timed, ahead: ahead)
             }
         }
         self.request = task
@@ -391,7 +411,8 @@ extension GlobalAssistant {
     /// card was asked about without: the card answers the words before it.
     func deliverPrediction(_ suggestions: [AssistSuggestion], heading: String?, sourceScoped: Bool,
                            focus: LinkedSourceMemory.Source? = nil, hasRowMates: Bool = false,
-                           captured: CaretContext, pause: Int = 0, token: Int) {
+                           captured: CaretContext, pause: Int = 0, token: Int, timed: Int? = nil,
+                           ahead: Bool = false) {
         guard token == generation, isEnabled else { return }
         request = nil
         if isDictating {
@@ -402,8 +423,9 @@ extension GlobalAssistant {
             }
         }
         // Right after fn+Left or fn+Right an empty card stays, so the move can be undone.
-        guard !suggestions.isEmpty || linkedSources.keepsEmptyCard(focusedOn: focus),
-              let host = popupHost else { hide(); return }
+        // Nothing found for words asked about ahead closes the card only once the field holds them.
+        let keepsEmpty = linkedSources.keepsEmptyCard(focusedOn: focus)
+        guard !suggestions.isEmpty || keepsEmpty || ahead, let host = popupHost else { hide(); return }
         AccessibilityWork.queue.async { [weak self] in
             var current: (context: CaretContext, caret: CGRect)?
             var movedOn: CaretContext?
@@ -420,8 +442,18 @@ extension GlobalAssistant {
                     movedOn = fresh
                 }
             }
+            let checkedAt = KeystrokeTiming.now
             DispatchQueue.main.async {
                 guard let self, token == self.generation, self.isEnabled else { return }
+                self.keystrokeTiming.checked(timed, at: checkedAt)
+                // Asked ahead of a field that does not hold those words (yet): its own read asks.
+                if ahead, current == nil {
+                    self.noteShadowMiss(fieldBehind: movedOn.map { captured.text.hasPrefix($0.text) } ?? false)
+                    self.askedAhead = nil
+                    if self.debounce?.isValid != true { self.refresh() }
+                    return
+                }
+                if suggestions.isEmpty, !keepsEmpty { self.hide(); return }
                 // The same editor with newer text is asked about that text.
                 // What still spells it shows meanwhile; otherwise whatever is
                 // showing stays until the answer replaces it.
@@ -469,6 +501,7 @@ extension GlobalAssistant {
                 self.view.title = heading ?? "dependency"
                 self.view.wordChoice = nil
                 self.show(suggestions)
+                self.timeCardShown(path: ahead ? .shadow : .answer, read: timed)
                 self.publishKeyRouting()
             }
         }
