@@ -90,7 +90,7 @@ struct LoopReviewPage: View {
                 Text(asked.title).font(LoopLook.font(13.5, chosen ? .medium : .regular))
                     .foregroundStyle(chosen ? LoopLook.ink : LoopLook.ink2).lineLimit(1)
                 Text("\(asked.files)").font(LoopLook.font(12, .medium)).foregroundStyle(LoopLook.ink3)
-                if asked.state == "open" { LoopPriorityGem(priority: LoopReviewPriority(asked.priority), size: 13) }
+                if asked.state == "open" { LoopPriorityBadge(priority: LoopReviewPriority(asked.priority), size: 15) }
             }
             .padding(.horizontal, 14).frame(height: 34)
             .background(Capsule().fill(chosen ? LoopLook.raise : .clear))
