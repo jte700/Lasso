@@ -6436,6 +6436,30 @@ do {
           "a file's tab says who edited it")
 }
 
+// The review's file list groups files by what is left to do with them, and J and K follow it.
+do {
+    func file(_ path: String, change: String = "edited", viewed: Bool = false, threads: Int = 0) -> LoopReview.File {
+        LoopReview.File(path: path, previousPath: nil, fileId: nil, fileType: nil, change: change, kind: "lines",
+                        viewed: viewed, comments: threads, openThreads: threads, editors: [])
+    }
+    let files = [file("a.md", viewed: true), file("b.md"), file("c.md", threads: 1), file("gone.md", change: "removed"),
+                 file("d.md", viewed: true, threads: 2), file("e.md")]
+    let groups = LoopReview.groups(files)
+    check(groups.map(\.group) == [.conversations, .toReview, .viewed, .removed], "open conversations first, then files to look at, viewed and removed")
+    check(groups.map { $0.files.map(\.path) } == [["c.md", "d.md"], ["b.md", "e.md"], ["a.md"], ["gone.md"]],
+          "a file with an open conversation stays there once viewed")
+    check(LoopReview.ordered(files).map(\.path) == ["c.md", "d.md", "b.md", "e.md", "a.md", "gone.md"], "J and K go down the list as it is shown")
+    check(LoopReview.groups([file("a.md")]).map(\.group) == [.toReview], "a group with nothing in it is left out")
+    check(LoopReview.FileGroup.conversations.title == "Open conversations" && LoopReview.FileGroup.toReview.title == "To review",
+          "each group is named for what is left to do")
+    let asked = LoopReviewRequest(id: "r", directoryId: "d", number: 1, title: "Hours", state: "open", files: 2,
+                                  reviewers: [LoopReviewer(name: "Dana Kim", email: "dana@studio.co")], priority: "high",
+                                  requestedBy: LoopReviewActor(id: LoopReviewActor.meID, name: "Desktop", type: "HUMAN_SELF"))
+    check(LoopReviewWords.requestHelp(asked) == "High priority \u{00B7} You asked Dana Kim to review 2 files", "a request chip says how pressing it is and who was asked")
+    check(LoopReviewWords.reverted("plan.md") == "You reverted plan.md to how it read before these edits", "a revert says what it did")
+    check(LoopReviewWords.revertQuestion("plan.md") == "Write plan.md back as it read before these edits?", "and asks first")
+}
+
 // A Needs Review row names the old and new value and the claim they back.
 do {
     func item(_ json: String) -> LoopReviewItem? { try? JSONDecoder().decode(LoopReviewItem.self, from: Data(json.utf8)) }

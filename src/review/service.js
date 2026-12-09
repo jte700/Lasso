@@ -4,12 +4,15 @@
 // files were looked at, and the approval itself.
 //
 // Lasso writes a file only when a person applies a suggestion or asks an AI
-// to make a change, and only text, code, CSV and .xlsx files. A person's edit
-// is recorded as theirs; an AI's as the AI's, with who asked and what.
+// to make a change, and only text, code, CSV and .xlsx files; or when a
+// person reverts a file, writing an earlier version of any kind back whole.
+// A person's edit is recorded as theirs; an AI's as the AI's, with who asked
+// and what. Nothing is written over a file that changed on disk since Lasso
+// read it.
 
 import fs from 'node:fs';
 import { HttpError } from '../history/errors.js';
-import { FolderReview, writable } from './folder-review.js';
+import { FolderReview, editedFiles, reviewRange, writable } from './folder-review.js';
 import { EDIT_INSTRUCTIONS, cellEdits, editRequest, lineEdits, parseAnswer, suggestedText } from './ai-edit.js';
 import { replaceLines, setDelimitedCell, setWorkbookCells } from './file-edits.js';
 import { setLegacyWorkbookCells } from './legacy-workbook.js';
@@ -134,6 +137,49 @@ export class ReviewService {
     this.write(thread.projectId, file, this.edited(file, bytes, shown.position, shown.suggestion.after), actor);
     this.records.markApplied(threadId, actor);
     return { file: this.file(thread.projectId, thread.path, actor.id) };
+  }
+
+  // MARK: Reverting
+
+  /**
+   * Writes a file back as it read before its first edit since the folder was
+   * last approved, as the person's own edit, which takes it out of the review.
+   * Any kind of file: its earlier bytes are written whole. The answer carries
+   * what Undo needs, the folder's version the file was reverted from.
+   */
+  revert(projectId, { path: filePath } = {}, actorInput) {
+    const actor = this.records.actor(actorInput);
+    const project = this.timeline.getProject(projectId);
+    const range = reviewRange(this.db, this.records, projectId);
+    const entry = editedFiles(this.db, this.timeline, projectId, range.base, range.current)
+      .find((candidate) => candidate.after.path === filePath);
+    if (!entry) throw new HttpError(409, 'Only a file edited since the folder was last approved can be reverted.');
+    const from = project.currentSnapshotId;
+    this.write(projectId, entry.after, this.stored(entry.before), actor);
+    return { review: this.summary(projectId, actor.id), undo: { path: filePath, snapshotId: from } };
+  }
+
+  /** Undoes a revert: writes the file back as it read at `snapshotId`, one of this folder's versions. */
+  restore(projectId, { path: filePath, snapshotId } = {}, actorInput) {
+    const actor = this.records.actor(actorInput);
+    const project = this.timeline.getProject(projectId);
+    const known = this.db.prepare('SELECT 1 FROM snapshots WHERE id = ? AND project_id = ?').get(String(snapshotId ?? ''), projectId);
+    const version = known ? this.timeline.snapshotFile(snapshotId, filePath) : null;
+    if (!version) throw new HttpError(404, 'That version of the file is not in this folder.');
+    const current = this.timeline.snapshotFile(project.currentSnapshotId, filePath);
+    if (!current) throw new HttpError(409, 'That file is no longer in the folder.');
+    if (current.contentHash !== version.contentHash) this.write(projectId, current, this.stored(version), actor);
+    return { review: this.summary(projectId, actor.id) };
+  }
+
+  /** A version's bytes, or why they can't be written back. */
+  stored(file) {
+    try {
+      return this.timeline.blobs.get(file.contentHash);
+    } catch (error) {
+      if (error?.code === 'BLOB_RELEASED') throw new HttpError(409, 'Lasso no longer keeps that version of this file, so it can\u2019t be written back.');
+      throw error;
+    }
   }
 
   // MARK: Asking an AI
