@@ -54,8 +54,12 @@ struct LoopReviewPage: View {
             ScrollView(.horizontal, showsIndicators: shownFolders.count + shownRequests.count > 6) {
                 LazyHStack(spacing: 8) {
                     if shownFolders.count + shownRequests.count > 1 || !shownRequests.isEmpty {
+                        if !shownFolders.isEmpty { chipLabel("Edits") }
                         folderChips
-                        ForEach(shownRequests) { asked in requestChip(asked) }
+                        if !shownRequests.isEmpty {
+                            chipLabel("Requests").padding(.leading, shownFolders.isEmpty ? 0 : 10)
+                            ForEach(shownRequests) { asked in requestChip(asked) }
+                        }
                     }
                 }
             }
@@ -70,6 +74,11 @@ struct LoopReviewPage: View {
             .buttonStyle(LoopDipButtonStyle())
             .help("Ask for a review: choose reviewers and the files to look at")
         }
+    }
+
+    /// Names the kind of review the chips after it open: a folder's edits, or reviews someone asked for.
+    private func chipLabel(_ title: String) -> some View {
+        Text(title).font(LoopLook.font(12.5, .medium)).foregroundStyle(LoopLook.ink3).padding(.trailing, 2)
     }
 
     private func requestChip(_ asked: LoopReviewRequest) -> some View {
@@ -89,6 +98,7 @@ struct LoopReviewPage: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .help(LoopReviewWords.requestHelp(asked))
     }
 
     private var folderChips: some View {
@@ -109,16 +119,20 @@ struct LoopReviewPage: View {
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
+                    .help("Files edited in \(folder.name) since it was last approved")
         }
     }
 
     private var empty: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(spacing: 10) {
+            Image(systemName: "checkmark.circle").font(.system(size: 28, weight: .light)).foregroundStyle(LoopLook.sky)
             Text("Nothing to review").font(LoopLook.font(17, .medium)).foregroundStyle(LoopLook.ink)
-            Text("When someone edits a file in a switched-on folder, it waits here until it is approved. To ask people to look at files, choose New Review, or Request Review on a file.")
-                .font(LoopLook.font(14)).foregroundStyle(LoopLook.ink2)
+            Text("Files someone edits in your folders wait here until you approve them. To ask someone to look at files, choose New Review.")
+                .font(LoopLook.font(14)).foregroundStyle(LoopLook.ink2).multilineTextAlignment(.center)
+                .frame(maxWidth: 440)
         }
-        .padding(.top, 40)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 80)
     }
 
     @ViewBuilder private var problem: some View {
@@ -150,6 +164,8 @@ struct LoopReviewCard: View {
     let review: LoopReview
     @State private var confirming = false
     @State private var listing = false
+    /// The card's width, which decides between the file list and tabs.
+    @State private var width: CGFloat = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -166,12 +182,24 @@ struct LoopReviewCard: View {
                 banner(approval).padding(.horizontal, 28).padding(.top, 16)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
+            if let last = model.reverted {
+                revertBanner(last).padding(.horizontal, 28).padding(.top, 16)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
             if !model.tabs(review).isEmpty {
-                tabs.padding(.horizontal, 28).padding(.top, 18).padding(.bottom, 14)
-                LoopLook.line.frame(height: 1)
-                if let chosen = model.tabs(review).first(where: { $0.path == model.chosenFile }) {
-                    LoopReviewFileArea(store: store, model: model, file: chosen, view: model.files[chosen.path])
-                        .id(chosen.path)
+                if width >= Self.listFrom {
+                    LoopLook.line.frame(height: 1).padding(.top, 20)
+                    HStack(alignment: .top, spacing: 0) {
+                        LoopReviewFileList(model: model, review: review, files: model.tabs(review))
+                            .frame(width: Self.listWidth)
+                            .overlay(alignment: .trailing) { LoopLook.line.frame(width: 1) }
+                        fileArea.frame(maxWidth: .infinity)
+                            .overlay(alignment: .leading) { LoopLook.line.frame(width: 1) }
+                    }
+                } else {
+                    tabs.padding(.horizontal, 28).padding(.top, 18).padding(.bottom, 14)
+                    LoopLook.line.frame(height: 1)
+                    fileArea
                 }
             } else {
                 Text(review.state == "approved" ? "Everything here has been looked at and approved." : "Nothing here waits for review.")
@@ -183,6 +211,31 @@ struct LoopReviewCard: View {
         .overlay(RoundedRectangle(cornerRadius: LoopLook.cardRadius + 6, style: .continuous).strokeBorder(LoopLook.line, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: LoopLook.cardRadius + 6, style: .continuous))
         .animation(.spring(response: 0.5, dampingFraction: 0.86), value: review.approval)
+        .animation(.spring(response: 0.5, dampingFraction: 0.86), value: model.reverted)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+
+    /// From this wide, the files are a list beside the open one; narrower, a row of tabs above it.
+    private static let listFrom: CGFloat = 860
+    private static let listWidth: CGFloat = 260
+
+    @ViewBuilder private var fileArea: some View {
+        if let chosen = model.tabs(review).first(where: { $0.path == model.chosenFile }) {
+            LoopReviewFileArea(store: store, model: model, file: chosen, view: model.files[chosen.path],
+                               canRevert: chosen.change == "edited" && review.approval == nil)
+                .id(chosen.path)
+        }
+    }
+
+    private func revertBanner(_ last: LoopReviewRevert) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.uturn.backward.circle").font(.system(size: 14, weight: .medium)).foregroundStyle(LoopLook.sky)
+            Text(LoopReviewWords.reverted(last.name)).font(LoopLook.font(14, .medium)).foregroundStyle(LoopLook.ink).lineLimit(1)
+            Spacer(minLength: 8)
+            LoopReviewQuietButton(title: "Undo") { model.undoRevert() }
+        }
+        .padding(.leading, 16).padding(.trailing, 6).frame(height: 48)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(LoopLook.sky.opacity(0.1)))
     }
 
     private var head: some View {
@@ -286,18 +339,7 @@ struct LoopReviewCard: View {
                 }
             }
             if files.count > Self.tabsBeforeList || review.moreFiles > 0 { allFiles(files) }
-            HStack(spacing: 10) {
-                (Text("\(review.viewedCount)").foregroundColor(LoopLook.ink) + Text("/\(review.viewable.count) viewed").foregroundColor(LoopLook.ink3))
-                    .font(LoopLook.font(13)).monospacedDigit().fixedSize()
-                ZStack(alignment: .leading) {
-                    Capsule().fill(LoopLook.track)
-                    Capsule().fill(LoopLook.sky)
-                        .frame(width: 72 * CGFloat(review.viewedCount) / CGFloat(max(1, review.viewable.count)))
-                }
-                .frame(width: 72, height: 4)
-                .animation(.spring(response: 0.5, dampingFraction: 0.85), value: review.viewedCount)
-            }
-            .help("J and K move between files, V marks the open one viewed")
+            LoopReviewProgress(review: review, barWidth: 72)
         }
     }
 
@@ -472,7 +514,10 @@ struct LoopReviewFileArea: View {
     @ObservedObject var model: LoopReviewModel
     let file: LoopReview.File
     let view: LoopReviewFileView?
+    /// An edited file in a review not yet approved can be written back as it read before.
+    var canRevert = false
     @State private var composing: LoopReviewPlace?
+    @State private var askingRevert = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -512,6 +557,7 @@ struct LoopReviewFileArea: View {
                 Text("was \(previous)").font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink3).lineLimit(1)
             }
             Spacer(minLength: 8)
+            if canRevert { revertButton }
             if file.change != "removed" {
                 LoopHover { hovering in
                     Button { model.setViewed(file, !file.viewed) } label: {
@@ -526,6 +572,43 @@ struct LoopReviewFileArea: View {
                 }
             }
         }
+    }
+
+    private var revertButton: some View {
+        LoopHover { hovering in
+            Button { askingRevert = true } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.uturn.backward").font(.system(size: 11, weight: .medium))
+                    Text("Revert").font(LoopLook.font(13.5))
+                }
+                .foregroundStyle(hovering ? LoopLook.ink : LoopLook.ink2)
+                .padding(.horizontal, 10).frame(height: 30)
+                .background(Capsule().fill(hovering ? LoopLook.raise : .clear))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(model.reverting)
+            .help("Write this file back as it read before these edits")
+            .popover(isPresented: $askingRevert, arrowEdge: .bottom) { revertQuestion }
+        }
+    }
+
+    private var revertQuestion: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(LoopReviewWords.revertQuestion(file.name)).font(LoopLook.font(14.5, .medium)).foregroundStyle(LoopLook.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("The edits since the folder was last approved are taken out. You can undo this.")
+                .font(LoopLook.font(13.5)).foregroundStyle(LoopLook.ink2).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 6) {
+                Spacer(minLength: 0)
+                LoopReviewQuietButton(title: "Cancel") { askingRevert = false }
+                LoopReviewFilledButton(title: "Revert") { askingRevert = false; model.revert(file) }
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding(.top, 8)
+        }
+        .padding(16)
+        .frame(width: 320, alignment: .leading)
     }
 
     @ViewBuilder private var counts: some View {

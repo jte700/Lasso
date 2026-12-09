@@ -111,6 +111,37 @@ struct LoopReview: Decodable, Equatable {
         return order.first { !$0.viewed && $0.change != "removed" && $0.path != path }?.path
     }
 
+    /// What is left to do with a file, which groups the review's file list.
+    enum FileGroup: CaseIterable {
+        case conversations, toReview, viewed, removed
+
+        var title: String {
+            switch self {
+            case .conversations: return "Open conversations"
+            case .toReview: return "To review"
+            case .viewed: return "Viewed"
+            case .removed: return "Removed"
+            }
+        }
+
+        static func of(_ file: File) -> FileGroup {
+            if file.openThreads > 0 { return .conversations }
+            if file.change == "removed" { return .removed }
+            return file.viewed ? .viewed : .toReview
+        }
+    }
+
+    /// The files in their groups, in the order the list shows them; empty groups are left out.
+    static func groups(_ files: [File]) -> [(group: FileGroup, files: [File])] {
+        FileGroup.allCases.compactMap { group in
+            let members = files.filter { FileGroup.of($0) == group }
+            return members.isEmpty ? nil : (group, members)
+        }
+    }
+
+    /// The files as the list shows them, which J and K follow.
+    static func ordered(_ files: [File]) -> [File] { groups(files).flatMap(\.files) }
+
     /// The file `by` places from `path` (J and K), stopping at either end; the first when none is open.
     static func step(in files: [File], from path: String?, by offset: Int) -> String? {
         guard let index = files.firstIndex(where: { $0.path == path }) else { return files.first?.path }
@@ -452,6 +483,20 @@ enum LoopReviewWords {
     static func unlisted(listed: Int, more: Int) -> String {
         "Lasso lists the first \(listed.formatted()) files. Approving covers all \((listed + more).formatted())."
     }
+
+    /// A request chip's help: "High priority · You asked Dana Kim to review 2 files".
+    static func requestHelp(_ asked: LoopReviewRequest) -> String {
+        let asker = asked.requestedBy.map { $0.isMe ? "You" : $0.shownName } ?? "Someone"
+        let files = asked.files == 1 ? "1 file" : "\(asked.files.formatted()) files"
+        let who = asked.reviewers.isEmpty ? "asked for a review of \(files)" : "asked \(reviewerNames(asked.reviewers)) to review \(files)"
+        return "\(LoopReviewPriority(asked.priority).title) priority \u{00B7} \(asker) \(who)"
+    }
+
+    /// The banner after a revert, with Undo beside it.
+    static func reverted(_ name: String) -> String { "You reverted \(name) to how it read before these edits" }
+
+    /// What Revert asks first.
+    static func revertQuestion(_ name: String) -> String { "Write \(name) back as it read before these edits?" }
 
     /// A tab's help: "Edited by Dana Walker and ChatGPT"; nil when no one is named.
     static func editedBy(_ editors: [LoopReviewActor]) -> String? {

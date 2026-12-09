@@ -449,6 +449,66 @@ test('A review request needs a file in its folder, and a reviewer needs an email
   assert.deepEqual([review.title, review.reviewers], ['Review 1', []], 'a review asked for with no title is numbered');
 });
 
+test('Reverting a file writes back how it read before its first edit since approval, as the person\'s edit, and Undo puts the edit back', (t) => {
+  // Arrange
+  const { app, reviews, id, save, read } = folder(t);
+  save('backoff.ts', CODE.replace('MAX_ATTEMPTS = 8', 'MAX_ATTEMPTS = 9'));
+  save('backoff.ts', CODE.replace('MAX_ATTEMPTS = 8', 'MAX_ATTEMPTS = 12'));
+  save('statement.xlsx', statement(5000));
+  const edited = read('statement.xlsx');
+
+  // Act
+  const reverted = reviews.revert(id, { path: 'backoff.ts' }, me);
+  const sheet = reviews.revert(id, { path: 'statement.xlsx' }, me);
+  const back = reviews.restore(id, sheet.undo, me);
+
+  // Assert
+  assert.equal(read('backoff.ts').toString('utf8'), CODE);
+  assert.deepEqual(reverted.review.files.map((file) => file.path), ['statement.xlsx'], 'a reverted file leaves the review');
+  assert.deepEqual(reverted.undo.path, 'backoff.ts');
+  assert.ok(sheet.review.files.every((file) => file.path !== 'statement.xlsx'), 'a workbook is reverted whole');
+  assert.deepEqual(read('statement.xlsx'), edited, 'Undo writes the edit back');
+  assert.deepEqual(back.review.files.map((file) => file.path), ['statement.xlsx']);
+  const [newest] = app.loop.overview().history;
+  assert.deepEqual([newest.path, newest.source, newest.actor.name], ['statement.xlsx', 'DOCUMENT_CHANGE', app.authorship.identity.settings().name]);
+});
+
+test('A file is not reverted when it changed on disk since Lasso read it, or was not edited in the review', (t) => {
+  // Arrange
+  const { reviews, id, root, save, read } = folder(t);
+  save('backoff.ts', CODE.replace('MAX_ATTEMPTS = 8', 'MAX_ATTEMPTS = 9'));
+  const unsaved = CODE.replace('MAX_ATTEMPTS = 8', 'MAX_ATTEMPTS = 10');
+  fs.writeFileSync(path.join(root, 'backoff.ts'), unsaved);
+
+  // Act and Assert
+  assert.throws(() => reviews.revert(id, { path: 'backoff.ts' }, me), (error) => error.status === 409);
+  assert.equal(read('backoff.ts').toString('utf8'), unsaved, 'the newer words on disk are kept');
+  assert.throws(() => reviews.revert(id, { path: 'crew.csv' }, me), (error) => error.status === 409);
+  assert.throws(() => reviews.revert(id, { path: 'missing.txt' }, me), (error) => error.status === 409);
+  assert.throws(() => reviews.restore(id, { path: 'backoff.ts', snapshotId: 'nope' }, me), (error) => error.status === 404);
+});
+
+test('The review routes revert a file and undo it over HTTP', async (t) => {
+  // Arrange
+  const { app, id, save, read } = folder(t);
+  save('crew.csv', 'Name,Hours\nAda,9\nBo,6\n');
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  const post = (route, body) => fetch(`${base}${route}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    .then((response) => response.json());
+
+  // Act
+  const reverted = await post(`/api/reviews/${id}/revert`, { path: 'crew.csv' });
+  const afterRevert = read('crew.csv').toString('utf8');
+  const restored = await post(`/api/reviews/${id}/restore`, reverted.undo);
+  await new Promise((resolve) => app.server.close(resolve));
+
+  // Assert
+  assert.equal(afterRevert, 'Name,Hours\nAda,8\nBo,6\n');
+  assert.deepEqual([reverted.review.state, restored.review.files.map((file) => file.path)], ['empty', ['crew.csv']]);
+  assert.equal(read('crew.csv').toString('utf8'), 'Name,Hours\nAda,9\nBo,6\n');
+});
+
 test('The review routes list folders, start a thread and approve over HTTP', async (t) => {
   // Arrange
   const { app, id, save } = folder(t);

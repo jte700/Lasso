@@ -36,7 +36,7 @@ export async function reviewRoutes({ request, response, url, pathname, reviews }
     if (action === 'apply') sendJson(response, 200, reviews.apply(threadId, actorOf(body)));
     return true;
   }
-  const folder = parts(pathname, /^\/api\/reviews\/([^/]+)(?:\/(file|threads|ask|viewed|approve|undo|requests))?$/);
+  const folder = parts(pathname, /^\/api\/reviews\/([^/]+)(?:\/(file|threads|ask|viewed|approve|undo|requests|revert|restore))?$/);
   if (!folder) return false;
   const [directoryId, action] = folder;
   if (request.method === 'GET' && !action) {
@@ -54,6 +54,8 @@ export async function reviewRoutes({ request, response, url, pathname, reviews }
   if (action === 'viewed') sendJson(response, 200, reviews.viewed(directoryId, body.path, body.viewed, actorOf(body)));
   if (action === 'approve') sendJson(response, 200, reviews.approve(directoryId, actorOf(body)));
   if (action === 'undo') sendJson(response, 200, reviews.undo(directoryId, body.approvalId, actorOf(body)));
+  if (action === 'revert') sendJson(response, 200, reviews.revert(directoryId, body, actorOf(body)));
+  if (action === 'restore') sendJson(response, 200, reviews.restore(directoryId, body, actorOf(body)));
   if (action === 'ask') {
     // Closing the connection stops the AI.
     const stop = new AbortController();

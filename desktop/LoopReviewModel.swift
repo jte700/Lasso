@@ -15,7 +15,7 @@ final class LoopReviewModel: ObservableObject {
     @Published private(set) var chosenRequest: String?
     /// A new review being put together: who reviews, then its title, note and files.
     @Published var draft: LoopReviewDraft?
-    @Published var chosenFolder: String? { didSet { if chosenFolder != oldValue { review = nil; files = [:]; chosenFile = nil; loadReview() } } }
+    @Published var chosenFolder: String? { didSet { if chosenFolder != oldValue { review = nil; files = [:]; chosenFile = nil; reverted = nil; loadReview() } } }
     @Published private(set) var review: LoopReview?
     @Published var chosenFile: String? { didSet { if chosenFile != oldValue { loadFile() } } }
     /// The chosen folder's files read so far, by path.
@@ -24,6 +24,9 @@ final class LoopReviewModel: ObservableObject {
     /// Places the AI writer is working on, by LoopReviewModel.key.
     @Published private(set) var asking: Set<String> = []
     @Published var problem: String?
+    /// The file Revert last wrote back, with what Undo needs, until another review opens.
+    @Published private(set) var reverted: LoopReviewRevert?
+    @Published private(set) var reverting = false
     /// A file someone chose to ask a change of, shown in its folder's review even before anything is said about it.
     @Published private(set) var requested: (folder: String, path: String)?
     /// The file whose comment box opens on its own, once its changes are read.
@@ -107,6 +110,7 @@ final class LoopReviewModel: ObservableObject {
     func choose(folder: String) {
         guard chosenRequest != nil || chosenFolder != folder else { return }
         chosenRequest = nil
+        reverted = nil
         // In the same folder the card stays until the other review arrives, which keeps the open file if it has it.
         if chosenFolder == folder { loadReview() } else { chosenFolder = folder }
     }
@@ -115,6 +119,7 @@ final class LoopReviewModel: ObservableObject {
     func choose(request id: String) {
         guard let asked = requests.first(where: { $0.id == id }), chosenRequest != id else { return }
         chosenRequest = id
+        reverted = nil
         if chosenFolder == asked.directoryId { loadReview() } else { chosenFolder = asked.directoryId }
     }
 
@@ -162,7 +167,7 @@ final class LoopReviewModel: ObservableObject {
         if let asked = requested, asked.folder == review.directoryId, chosenFile == asked.path {
             loadFile()
         } else if chosenFile == nil || !review.files.contains(where: { $0.path == chosenFile }) {
-            chosenFile = review.files.first { $0.openThreads > 0 }?.path ?? review.files.first?.path
+            chosenFile = tabs(review).first?.path
         } else {
             loadFile()
         }
@@ -176,8 +181,11 @@ final class LoopReviewModel: ObservableObject {
         }
     }
 
-    /// The review's tabs: its files, and the file someone chose to ask a change of when it is not among them yet.
-    func tabs(_ review: LoopReview) -> [LoopReview.File] {
+    /// The review's files as the list and tabs show them, grouped by what is left to do with each (J and K follow
+    /// this order), with the file someone chose to ask a change of when it is not among them yet.
+    func tabs(_ review: LoopReview) -> [LoopReview.File] { LoopReview.ordered(listed(review)) }
+
+    private func listed(_ review: LoopReview) -> [LoopReview.File] {
         guard let asked = requested, asked.folder == review.directoryId, !review.files.contains(where: { $0.path == asked.path }) else {
             return review.files
         }
@@ -263,9 +271,32 @@ final class LoopReviewModel: ObservableObject {
         withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { chosenFile = path }
     }
 
+    /// Writes a file back as it read before its edits since the last approval; the banner then offers Undo.
+    func revert(_ file: LoopReview.File) {
+        guard let folder = chosenFolder, !reverting else { return }
+        reverting = true
+        post("api/reviews/\(folder)/revert", ["path": file.path], answer: { [weak self] data in
+            guard let undo = try? JSONDecoder().decode(LoopReviewRevert.Answer.self, from: data).undo else { return }
+            withAnimation(LoopLook.spring) { self?.reverted = LoopReviewRevert(path: undo.path, name: file.name, snapshotId: undo.snapshotId) }
+        }) { [weak self] _ in self?.reverting = false }
+    }
+
+    /// Puts back the edits Revert took out, and opens the file again.
+    func undoRevert() {
+        guard let folder = chosenFolder, let last = reverted, !reverting else { return }
+        reverting = true
+        post("api/reviews/\(folder)/restore", ["path": last.path, "snapshotId": last.snapshotId]) { [weak self] ok in
+            guard let self else { return }
+            reverting = false
+            guard ok else { return }
+            withAnimation(LoopLook.spring) { self.reverted = nil }
+            if review?.files.contains(where: { $0.path == last.path }) == true { chosenFile = last.path }
+        }
+    }
+
     func approve() {
         guard let folder = chosenFolder, !approving else { return }
-        withAnimation(LoopLook.spring) { approving = true }
+        withAnimation(LoopLook.spring) { approving = true; reverted = nil }
         let path = chosenRequest.map { "api/reviews/requests/\($0)/approve" } ?? "api/reviews/\(folder)/approve"
         post(path, [:]) { [weak self] _ in
             withAnimation(LoopLook.spring) { self?.approving = false }
@@ -319,7 +350,8 @@ final class LoopReviewModel: ObservableObject {
     }
 
     /// Sends what the person did; the answer is the file or review as it now stands.
-    private func post(_ path: String, _ body: [String: Any], session chosen: URLSession? = nil, done: @escaping (Bool) -> Void) {
+    private func post(_ path: String, _ body: [String: Any], session chosen: URLSession? = nil,
+                      answer: ((Data) -> Void)? = nil, done: @escaping (Bool) -> Void) {
         guard let serverURL else { return done(false) }
         var request = URLRequest(url: serverURL.appendingPathComponent(path))
         request.httpMethod = "POST"
@@ -332,7 +364,7 @@ final class LoopReviewModel: ObservableObject {
             let message = ok ? nil : WorkspaceAPI.errorMessage(data: data, response: response, error: error)
             DispatchQueue.main.async {
                 guard let self else { return }
-                if let data, ok { self.absorb(data) }
+                if let data, ok { self.absorb(data); answer?(data) }
                 if let message { withAnimation(LoopLook.spring) { self.problem = message } }
                 done(ok)
                 if ok { self.refresh() }
@@ -348,6 +380,22 @@ final class LoopReviewModel: ObservableObject {
         if let review = try? LoopReview.decode(data), review.directoryId == chosenFolder, review.requestId == chosenRequest {
             withAnimation(LoopLook.spring) { self.review = review }
         }
+    }
+}
+
+/// A file Revert wrote back: where, and the folder's version Undo writes it back from.
+struct LoopReviewRevert: Equatable {
+    let path: String
+    let name: String
+    let snapshotId: String
+
+    /// The server's answer to Revert.
+    struct Answer: Decodable {
+        struct Undo: Decodable {
+            let path: String
+            let snapshotId: String
+        }
+        let undo: Undo
     }
 }
 
