@@ -8080,5 +8080,113 @@ do {
           "the person's clipboard put back is told apart from a new copy")
 }
 
+print("a key's wait for the card is timed step by step")
+do {
+    func near(_ a: Double?, _ b: Double) -> Bool { a.map { abs($0 - b) < 0.0001 } ?? false }
+    var timing = KeystrokeTiming()
+    timing.keyArrived(at: 10.000)
+    let read = timing.readBegan(at: 10.040)
+    timing.readFinished(read, at: 10.046)
+    timing.asked(read, at: 10.047)
+    timing.answered(read, at: 10.060, serverMs: 4)
+    timing.checked(read, at: 10.064)
+    let samples = timing.shown(read, at: 10.070, path: .answer)
+    check(samples.count == 1, "one key gives one timing")
+    let sample = samples[0]
+    check(near(sample.total, 70), "the total runs from the key to the card")
+    check(near(sample.steps[.wait], 40) && near(sample.steps[.read], 6) && near(sample.steps[.queue], 1),
+          "the wait, the field's read and the ask are timed apart")
+    check(near(sample.steps[.server], 4) && near(sample.steps[.transport], 9),
+          "the server's own time is told apart from the trip to it")
+    check(near(sample.steps[.check], 4) && near(sample.steps[.draw], 6), "the check and the drawing are timed apart")
+    check(near(sample.steps.values.reduce(0, +), sample.total), "the steps add up to the total")
+    check(timing.shown(read, at: 10.2, path: .answer).isEmpty, "a card shown again for the same keys times nothing new")
+
+    var overtaken = KeystrokeTiming()
+    overtaken.keyArrived(at: 1.0)
+    let first = overtaken.readBegan(at: 1.04)
+    overtaken.keyArrived(at: 1.05)
+    overtaken.keyArrived(at: 1.06)
+    let second = overtaken.readBegan(at: 1.1)
+    overtaken.readFinished(first, at: 1.11)
+    overtaken.readFinished(second, at: 1.12)
+    let carried = overtaken.shown(second, at: 1.13, path: .typedAhead)
+    check(carried.count == 3, "keys a newer read overtook are timed when the card catches up with them")
+    check(carried.allSatisfy { $0.path == .typedAhead }, "the timing says how the card caught up")
+    check(near(carried.map(\.total).max(), 130) && near(carried.map(\.total).min(), 70),
+          "each key is timed from its own arrival")
+    check(carried.allSatisfy { near($0.steps.values.reduce(0, +), $0.total) },
+          "an overtaken key's steps still add up to its total")
+    let firstKey = carried.first { near($0.total, 130) }
+    check(near(firstKey?.steps[.wait], 40) && near(firstKey?.steps[.overtaken], 60),
+          "a key's own wait is told apart from the time newer keys overtook its read")
+    check(carried.filter { $0.steps[.overtaken] == nil }.count == 2, "keys the answering read took were not overtaken")
+
+    var ahead = KeystrokeTiming()
+    ahead.keyArrived(at: 2.0)
+    let asked = ahead.readBegan(at: 2.001)
+    ahead.readFinished(asked, at: 2.001)
+    ahead.asked(asked, at: 2.001)
+    ahead.answered(asked, at: 2.031, serverMs: 25)
+    ahead.checked(asked, at: 2.039)
+    let early = ahead.shown(asked, at: 2.040, path: .shadow)
+    check(early.count == 1 && near(early[0].total, 40) && near(early[0].steps[.server], 25)
+          && near(early[0].steps[.check], 8) && near(early[0].steps.values.reduce(0, +), 40),
+          "an answer asked for before the field's read is timed through the server and the check")
+
+    var hidden = KeystrokeTiming()
+    hidden.keyArrived(at: 5.0)
+    let gone = hidden.readBegan(at: 5.04)
+    hidden.cleared()
+    check(hidden.shown(gone, at: 5.1, path: .answer).isEmpty, "keys whose card closed are not timed")
+    check(hidden.shown(nil, at: 5.1, path: .answer).isEmpty, "a card shown with no read behind it times nothing")
+
+    var summary = LatencySummary()
+    for millisecond in 1...100 {
+        summary.add(.init(total: Double(millisecond), steps: [.wait: Double(millisecond)], path: .answer))
+    }
+    check(summary.percentile(0.5) == 50 && summary.percentile(0.95) == 95, "the summary reads percentiles by rank")
+    check(summary.percentile(0.95, of: .wait) == 95 && summary.percentile(0.5, of: .read) == nil,
+          "a step's percentile comes from the timings that had it")
+    check(summary.line.contains("p50 50") && summary.line.contains("p95 95") && summary.line.contains("wait"),
+          "the summary's line names the percentiles and the steps")
+    for _ in 1...(LatencySummary.kept + 10) { summary.add(.init(total: 1, steps: [:], path: .answer)) }
+    check(summary.count == LatencySummary.kept && summary.added == LatencySummary.kept + 110,
+          "the summary keeps only the newest timings, and counts them all")
+}
+
+print("the field is known from the keys typed into it before it is read")
+do {
+    let none: CGEventFlags = []
+    check(ShadowText.edit(keyCode: 0, flags: none, characters: "a") == .insert("a"), "a letter is typed at the caret")
+    check(ShadowText.edit(keyCode: 0, flags: .maskShift, characters: "A") == .insert("A"), "a shifted letter is typed too")
+    check(ShadowText.edit(keyCode: 49, flags: none, characters: " ") == .insert(" "), "a space is typed")
+    check(ShadowText.edit(keyCode: 51, flags: none, characters: "\u{8}") == .deleteBackward, "Backspace takes the character before the caret")
+    check(ShadowText.edit(keyCode: 0, flags: .maskCommand, characters: "a") == nil
+          && ShadowText.edit(keyCode: 0, flags: .maskControl, characters: "a") == nil,
+          "a shortcut types nothing that can be known")
+    check(ShadowText.edit(keyCode: 0, flags: .maskAlternate, characters: "å") == nil,
+          "an Option character may begin an accent, so it is left to the field's read")
+    check(ShadowText.edit(keyCode: 32, flags: none, characters: "") == nil, "a dead key types nothing yet")
+    check(ShadowText.edit(keyCode: 36, flags: none, characters: "\r") == nil
+          && ShadowText.edit(keyCode: 123, flags: .maskSecondaryFn, characters: "\u{F702}") == nil,
+          "Return and the arrows are not typing")
+    check(ShadowText.edit(keyCode: 51, flags: .maskAlternate, characters: "\u{8}") == nil,
+          "Option-Backspace takes a word, which is left to the field's read")
+    check(ShadowText.edit(keyCode: 0, flags: none, characters: nil) == nil, "a key with no characters read is not known")
+
+    let typed = ShadowText.apply(.insert("e"), to: "Revnue", cursor: 3)
+    check(typed?.text == "Revenue" && typed?.cursor == 4, "a letter goes in at the caret, which moves past it")
+    let emoji = ShadowText.apply(.insert("😀"), to: "Hi", cursor: 2)
+    check(emoji?.text == "Hi😀" && emoji?.cursor == 4, "the caret counts UTF-16 units, as Accessibility does")
+    let erased = ShadowText.apply(.deleteBackward, to: "Hi😀", cursor: 4)
+    check(erased?.text == "Hi" && erased?.cursor == 2, "Backspace takes a whole character, not half of one")
+    check(ShadowText.apply(.deleteBackward, to: "Hi", cursor: 0) == nil, "Backspace at the start is not known to do anything")
+    check(ShadowText.apply(.insert("a"), to: "Hi", cursor: 3) == nil
+          && ShadowText.apply(.insert("a"), to: "Hi", cursor: -1) == nil,
+          "a caret outside the text is not guessed at")
+    check(ShadowText.apply(.insert("a"), to: "Hi😀", cursor: 3) == nil, "a caret inside a character is not guessed at")
+}
+
 print(failures == 0 ? "\(checks) checks passed" : "\(failures) of \(checks) checks FAILED")
 exit(failures == 0 ? 0 : 1)

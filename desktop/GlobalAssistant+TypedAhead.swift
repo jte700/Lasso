@@ -35,7 +35,7 @@ extension GlobalAssistant {
               shown.source == nil, !shown.hasRowMates, shown.context.text != current.text,
               let kept = Self.typedAhead(view.suggestions, answered: shown.context, current: current)
         else { return }
-        presentCarried(kept, answering: current, heading: nil)
+        presentCarried(kept, answering: current, heading: nil, path: .typedAhead)
     }
 
     /// An answer for `answered`, which keys have typed past, shown for the
@@ -45,7 +45,7 @@ extension GlobalAssistant {
                          focus: LinkedSourceMemory.Source?, hasRowMates: Bool, answered: CaretContext) {
         guard focus == nil, !hasRowMates, mayCarryList, let current = newestRead,
               let kept = Self.typedAhead(suggestions, answered: answered, current: current) else { return }
-        presentCarried(kept, answering: current, heading: heading ?? "dependency")
+        presentCarried(kept, answering: current, heading: heading ?? "dependency", path: .lateAnswer)
     }
 
     /// Ordinary typing, with no focus, held list, word choice, writer or dictation in play.
@@ -59,7 +59,8 @@ extension GlobalAssistant {
         return true
     }
 
-    private func presentCarried(_ suggestions: [AssistSuggestion], answering current: CaretContext, heading: String?) {
+    private func presentCarried(_ suggestions: [AssistSuggestion], answering current: CaretContext, heading: String?,
+                                path: KeystrokeTiming.Path) {
         guard let host = popupHost, CFEqual(host.element, current.element) else { return }
         context = current
         view.sourceScoped = false
@@ -71,6 +72,7 @@ extension GlobalAssistant {
         answeredText = current.text
         displayedPrediction = (current, nil, false)
         show(suggestions)
+        timeCardShown(path: path, read: timedRead)
     }
 
     /// The answer for request `serial` came back or was cancelled. True when a

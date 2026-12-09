@@ -406,7 +406,8 @@ final class KeyEventTap {
     private let onDictationShortcut: () -> Void
     /// Runs on the main thread for every non-synthetic key passed to the host,
     /// so highlights stay in sync even without Input Monitoring permission.
-    private let onHostKey: (Int64, CGEventFlags) -> Void
+    /// The characters are what the key types (ShadowText.swift).
+    private let onHostKey: (Int64, CGEventFlags, String?) -> Void
     /// Set before the tap thread starts and never replaced, so the callback
     /// can read it without a lock.
     private var port: CFMachPort?
@@ -417,7 +418,7 @@ final class KeyEventTap {
 
     init(perform: @escaping (KeyAction) -> Void, onFirstKey: @escaping () -> Void,
          onDictationShortcut: @escaping () -> Void = {},
-         onHostKey: @escaping (Int64, CGEventFlags) -> Void = { _, _ in }) {
+         onHostKey: @escaping (Int64, CGEventFlags, String?) -> Void = { _, _, _ in }) {
         self.perform = perform
         self.onFirstKey = onFirstKey
         self.onDictationShortcut = onDictationShortcut
@@ -485,21 +486,23 @@ final class KeyEventTap {
         }
         let repeated = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
         let snapshot = state.value
+        // The switcher's list filters on the characters typed; the host's keys are typed with them.
+        let listing = snapshot.scopeSwitcherOpen && snapshot.scopeListOpen
         var characters: String?
-        if snapshot.scopeSwitcherOpen && snapshot.scopeListOpen {
+        if !synthetic || listing {
             var length = 0
             var buffer = [UniChar](repeating: 0, count: 4)
             event.keyboardGetUnicodeString(maxStringLength: 4, actualStringLength: &length, unicodeString: &buffer)
-            if length > 0 { characters = String(utf16CodeUnits: buffer, count: length) }
+            characters = String(utf16CodeUnits: buffer, count: length)
         }
         let decision = KeyRouter.decide(
             keyCode: keyCode, flags: event.flags, synthetic: synthetic, repeated: repeated,
-            state: snapshot, characters: characters)
+            state: snapshot, characters: listing && characters?.isEmpty == false ? characters : nil)
         switch decision {
         case .pass(let action):
             if !synthetic {
                 let flags = event.flags
-                DispatchQueue.main.async { [onHostKey] in onHostKey(keyCode, flags) }
+                DispatchQueue.main.async { [onHostKey] in onHostKey(keyCode, flags, characters) }
             }
             if let action { DispatchQueue.main.async { [perform] in perform(action) } }
             return Unmanaged.passUnretained(event)

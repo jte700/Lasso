@@ -49,8 +49,12 @@ export async function workspaceRoutes({ request, response, url, pathname, worksp
       if (request.method === 'POST' && pathname === '/api/workspace/dependencies/predict') {
         // The Mac app cancels a request when the next key is typed.
         const body = await readJson(request);
-        return sendJson(response, 200, { prediction: await workspace.predict(body,
-          { cancelled: () => response.destroyed || response.socket?.destroyed === true }) });
+        // `serverMs` lets the Mac app tell the server's share of a keystroke's wait from the rest.
+        const started = performance.now();
+        const prediction = await workspace.predict(body,
+          { cancelled: () => response.destroyed || response.socket?.destroyed === true });
+        const serverMs = Math.round((performance.now() - started) * 100) / 100;
+        return sendJson(response, 200, { prediction, serverMs });
       }
       if (request.method === 'GET' && pathname === '/api/workspace/source-library') {
         const rawLimit = Number(url.searchParams.get('limit'));
