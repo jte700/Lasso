@@ -67,8 +67,7 @@ struct LoopSheetViewer: View {
 extension LoopSheetViewer {
     /// The time a change or version was saved, as the menu and hover text write it.
     static func changeTime(_ iso: String?) -> String {
-        guard let iso, let date = ISO8601DateFormatter.withFractions.date(from: iso) ?? ISO8601DateFormatter().date(from: iso)
-        else { return "" }
+        guard let iso, let date = LoopDates.parse(iso) else { return "" }
         return date.formatted(date: .abbreviated, time: .shortened)
     }
 
@@ -91,14 +90,6 @@ extension LoopSheetViewer {
         }
         .padding(.horizontal, 10).frame(height: 34)
     }
-}
-
-private extension ISO8601DateFormatter {
-    static let withFractions: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
 }
 
 /// One sheet's cells in a table: lettered columns, numbered rows, numbers set

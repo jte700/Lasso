@@ -5219,6 +5219,30 @@ do {
 
 // MARK: The Loop
 
+print("The Loop reads its dates quickly")
+do {
+    let reference = ISO8601DateFormatter()
+    let referenceFractions = ISO8601DateFormatter()
+    referenceFractions.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    check(LoopDates.parse("2026-10-22T10:00:00.250Z") == referenceFractions.date(from: "2026-10-22T10:00:00.250Z"),
+          "a date with milliseconds keeps them")
+    check(LoopDates.parse("2026-10-22T10:00:00Z") == reference.date(from: "2026-10-22T10:00:00Z"),
+          "a date without milliseconds is read")
+    check(LoopDates.parse("2026-10-22T12:00:00+02:00") == reference.date(from: "2026-10-22T10:00:00Z"),
+          "a date with an offset is read in that offset")
+    check(LoopDates.parse("yesterday") == nil && LoopDates.parse("") == nil, "words that are not a date are refused")
+
+    let many = (0..<10_000).map { "\"2026-10-\(10 + $0 % 18)T10:\(10 + $0 % 50):00\($0 % 2 == 0 ? ".123" : "")Z\"" }
+    let json = Data("[\(many.joined(separator: ","))]".utf8)
+    let started = Date()
+    let dates = try? LoopOverview.decoder().decode([Date].self, from: json)
+    let seconds = Date().timeIntervalSince(started)
+    check(dates?.count == 10_000, "a library's dates all decode")
+    check(seconds < 0.25, "ten thousand dates decode in under a quarter second (\(Int(seconds * 1000)) ms)")
+    check((try? LoopOverview.decoder().decode([Date].self, from: Data("[\"soon\"]".utf8))) == nil,
+          "a reply with a date that is not one fails to decode")
+}
+
 do {
     func source(_ id: String, _ directory: String, _ name: String, modified: String?, created: String?,
                 used: String? = nil, activity: Double = 0) -> String {

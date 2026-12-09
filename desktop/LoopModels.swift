@@ -493,18 +493,27 @@ struct LoopOverview: Decodable, Equatable {
     /// A decoder for what The Loop's routes send, its dates in ISO 8601 with or without milliseconds.
     static func decoder() -> JSONDecoder {
         let decoder = JSONDecoder()
-        let precise = ISO8601DateFormatter()
-        precise.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let plain = ISO8601DateFormatter()
         decoder.dateDecodingStrategy = .custom { decoder in
             let text = try decoder.singleValueContainer().decode(String.self)
-            guard let date = precise.date(from: text) ?? plain.date(from: text) else {
+            guard let date = LoopDates.parse(text) else {
                 throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
                                                         debugDescription: "Not an ISO 8601 date: \(text)"))
             }
             return date
         }
         return decoder
+    }
+}
+
+/// Reads the ISO 8601 dates Lasso's server writes, with or without milliseconds.
+/// Format styles are about twenty times faster than ISO8601DateFormatter, which
+/// took most of the time a large library spent decoding.
+enum LoopDates {
+    private static let withMilliseconds = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let whole = Date.ISO8601FormatStyle()
+
+    static func parse(_ text: String) -> Date? {
+        (try? withMilliseconds.parse(text)) ?? (try? whole.parse(text))
     }
 }
 
