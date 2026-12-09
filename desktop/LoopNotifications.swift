@@ -30,8 +30,9 @@ struct LoopNotification: Identifiable, Equatable {
     }
 
     let id: String
-    let icon: LoopLucide
-    let tint: Color
+    /// How pressing it is, drawn as its badge: a review request's own priority,
+    /// High for a source that needs review, Low for a folder's waiting edits.
+    let priority: LoopReviewPriority
     let title: String
     let detail: String
     /// The folder it is in, said under the detail.
@@ -61,7 +62,7 @@ struct LoopNotification: Identifiable, Equatable {
     static func list(store: LoopStore, reviews: LoopReviewModel) -> [LoopNotification] {
         let items = store.overview.review.map { item in
             LoopNotification(
-                id: "review:" + item.id, icon: .triangleAlert, tint: LoopTheme.warning,
+                id: "review:" + item.id, priority: .high,
                 title: item.path.map { ($0 as NSString).lastPathComponent } ?? store.directoryName(item.directoryId),
                 detail: item.valueChangeLine ?? item.detail,
                 place: LoopActivityPage.reviewKinds[item.kind] ?? "To review",
@@ -69,7 +70,7 @@ struct LoopNotification: Identifiable, Equatable {
         }
         let requests = reviews.requests.filter { $0.state == "open" }.map { request in
             LoopNotification(
-                id: "request:" + request.id, icon: .fileDiff, tint: LoopLook.sky,
+                id: "request:" + request.id, priority: LoopReviewPriority(request.priority),
                 title: request.title.isEmpty ? "Review #\(request.number)" : request.title,
                 detail: Self.files(request.files) + Self.reviewers(request.reviewers),
                 place: store.directoryName(request.directoryId),
@@ -77,7 +78,7 @@ struct LoopNotification: Identifiable, Equatable {
         }
         let folders = reviews.folders.filter { $0.state == "open" && $0.files > 0 }.map { folder in
             LoopNotification(
-                id: "folder:" + folder.id, icon: .history, tint: LoopLook.sage,
+                id: "folder:" + folder.id, priority: .low,
                 title: folder.name,
                 detail: Self.files(folder.files) + " edited since last approved",
                 place: "Review Changes",
@@ -313,7 +314,7 @@ struct LoopNotificationList: View {
     }
 }
 
-/// One notification: its icon, what it is about, where, and an optional hover dismiss button.
+/// One notification: its priority badge, what it is about, where, and an optional hover dismiss button.
 private struct LoopNotificationRow: View {
     let notification: LoopNotification
     let onDismiss: (() -> Void)?
@@ -324,9 +325,7 @@ private struct LoopNotificationRow: View {
             HStack(alignment: .top, spacing: 11) {
                 Button(action: action) {
                     HStack(alignment: .top, spacing: 11) {
-                        LoopLucideIcon(icon: notification.icon, size: 15, color: notification.tint)
-                            .frame(width: 28, height: 28)
-                            .background(Circle().fill(notification.tint.opacity(0.14)))
+                        LoopPriorityBadge(priority: notification.priority, size: 28)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(notification.title).font(LoopLook.font(13, .medium)).foregroundStyle(LoopTheme.ink)
                                 .lineLimit(1).truncationMode(.middle)
