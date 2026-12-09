@@ -265,6 +265,7 @@ test('the shell opens with the mascot, runs a slash command, completes from the 
   // Assert
   assert.match(welcome, /Welcome back/);
   assert.match(welcome, /▀█▄██████████▄█▀/, 'the mascot\'s hat brim');
+  assert.doesNotMatch(welcome, /██▄▄▄▄▄▄  ██|▄▄▄▀ ▄▄▄▀/, 'no pixel-letter wordmark above the box');
   assert.match(welcome, /Recent activity/);
   assert.match(welcome, /ChatGPT edited notes\.md/);
   assert.match(screen.text(), /› \/blame Q3\/Income-Statement\.csv/);
