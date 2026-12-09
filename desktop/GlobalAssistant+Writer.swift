@@ -45,6 +45,8 @@ final class WriterSession {
     /// The field as read after Lasso's last write; nil until the prompt is erased.
     var expected: CaretContext?
     var written = ""
+    /// Every phrase the writer cited, linked or still to be.
+    var citations: [WrittenCitation] = []
     var referenceIds: [String] = []
     /// A write the field would not take is tried once more.
     var refusals = 0
@@ -275,10 +277,12 @@ extension GlobalAssistant {
         }
         let landed = applied || Self.holds(text, atEndOf: wide?.text ?? next.text)
         if landed {
+            let start = session.written.utf16.count
             session.written += text
             session.refusals = 0
+            session.citations += WrittenCitation.of(batch, from: start)
             // Linked however it landed: written as sent, changed by the host, or typed or pasted in its place.
-            link(batch, in: wide ?? next, session: session)
+            link(session, writtenFrom: start, in: wide ?? next)
         } else if session.expected.map({ $0.text == next.text && $0.absoluteCaret == next.absoluteCaret }) == true,
                   session.refusals == 0 {
             // Nothing changed: the field did not take the write. It is tried once more.
@@ -305,19 +309,72 @@ extension GlobalAssistant {
         return tail.range(of: last, options: .backwards, range: start.lowerBound..<tail.endIndex) != nil
     }
 
-    /// Links each cited phrase of a write to its source, found in the field as read back.
-    private func link(_ batch: [WriterPiece], in wide: CaretContext, session: WriterSession) {
-        let units = Array(wide.text.utf16)
-        for (source, range) in WriterPiece.citedRanges(batch, in: units) {
+    /// Links the cited phrases of the answer from `start` on that are not linked
+    /// yet, where each is found in the field as read back (`CitationPlacement`).
+    /// Returns the links made.
+    @discardableResult
+    private func link(_ session: WriterSession, writtenFrom start: Int, in context: CaretContext,
+                      typedAfter: Int = 0) -> [String] {
+        let waiting = session.citations.indices.filter {
+            !session.citations[$0].linked && session.citations[$0].range.lowerBound >= start
+        }
+        let written = Array(session.written.utf16)
+        guard !waiting.isEmpty, start < written.count else { return [] }
+        let field = Array(context.text.utf16)
+        let spans = waiting.map { (session.citations[$0].range.lowerBound - start)..<(session.citations[$0].range.upperBound - start) }
+        let found = CitationPlacement.ranges(of: spans, written: Array(written[start...]), in: field, typedAfter: typedAfter)
+        var made: [String] = []
+        for (index, range) in zip(waiting, found) {
+            guard let range else { continue }
+            let source = session.citations[index].source
             let location = Self.sourceLocation(source.candidate)
-            if let id = DependencyHighlighter.shared.recordVerifiedInsertion(
+            guard let id = DependencyHighlighter.shared.recordVerifiedInsertion(
                 objectId: source.objectId, versionId: source.versionId, snapshotId: source.snapshotId,
                 projectId: source.projectId, label: source.label, valueText: source.valueText ?? location,
-                sourcePath: source.path, sourceLocation: location, document: units, range: range,
-                documentOffset: max(0, wide.windowStart), element: session.element) {
-                session.referenceIds.append(id)
+                sourcePath: source.path, sourceLocation: location, document: field, range: range,
+                documentOffset: max(0, context.windowStart), element: session.element) else { continue }
+            session.citations[index].linked = true
+            session.referenceIds.append(id)
+            made.append(id)
+        }
+        return made
+    }
+
+    /// The answer is over: any cited phrase a write could not link then (the
+    /// host showed it late, or read it back otherwise) is looked for once more
+    /// in the field as it now reads, a few times while the host settles.
+    private func linkRemaining(of session: WriterSession, attempt: Int = 0) {
+        let delays: [TimeInterval] = [0.3, 1.0, 2.5]
+        guard attempt < delays.count, let first = session.citations.first(where: { !$0.linked }) else { return }
+        // Some of the answer before the first phrase lines the write up with the field.
+        let start = max(0, first.range.lowerBound - 200)
+        let reach = session.written.utf16.count - start + 64
+        let element = session.element
+        AccessibilityWork.queue.asyncAfter(deadline: .now() + delays[attempt]) { [weak self] in
+            let context = AccessibilityReader.context(of: element, extending: reach)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let context {
+                    // The person may have begun typing after the answer by now.
+                    let made = self.link(session, writtenFrom: start, in: context, typedAfter: 64)
+                    self.addToUndo(made, of: session)
+                }
+                self.linkRemaining(of: session, attempt: attempt + 1)
             }
         }
+    }
+
+    /// Links made after the answer ended are taken back with it by ⌘Z.
+    private func addToUndo(_ ids: [String], of session: WriterSession) {
+        guard !ids.isEmpty, var answer = undoableInsertion, CFEqual(answer.element, session.element),
+              answer.inserted == session.written else { return }
+        if answer.referenceId == nil {
+            answer.referenceId = ids.first
+            answer.furtherReferenceIds += ids.dropFirst()
+        } else {
+            answer.furtherReferenceIds += ids
+        }
+        undoableInsertion = answer
     }
 
     /// Escape while the writer answers, or Lasso switching off: it stops, and what it has written stays.
@@ -354,7 +411,10 @@ extension GlobalAssistant {
             answer.furtherReferenceIds = Array(session.referenceIds.dropFirst())
             undoableInsertion = answer
         }
-        if !session.written.isEmpty { recordAnswer(of: session) }
+        if !session.written.isEmpty {
+            recordAnswer(of: session)
+            linkRemaining(of: session)
+        }
         publishKeyRouting()
     }
 
