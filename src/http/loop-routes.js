@@ -10,11 +10,13 @@ export async function loopRoutes({ request, response, url, pathname, loop }) {
     if (loop && pathname.startsWith('/api/loop')) {
       if (request.method === 'GET' && pathname === '/api/loop') {
         // The window asks every few seconds; an unchanged library is not sent again.
-        const { json, tag } = loop.current();
-        if (request.headers['if-none-match'] === tag) {
-          response.writeHead(304, { etag: tag, 'cache-control': 'no-cache' });
+        // Checked before building, so a poll after a visit does not rebuild the library.
+        const known = loop.currentTag();
+        if (request.headers['if-none-match'] === known) {
+          response.writeHead(304, { etag: known, 'cache-control': 'no-cache' });
           return response.end();
         }
+        const { json, tag } = loop.current();
         response.writeHead(200, { 'content-type': 'application/json; charset=utf-8',
           'content-length': json.byteLength, 'cache-control': 'no-cache', etag: tag });
         return response.end(json);

@@ -15,16 +15,21 @@ struct LoopEditor: Identifiable {
     let name: String
     let target: Target
 
-    /// Sized for a toolbar button or menu item.
+    /// Sized for a toolbar button or menu item. Each app's is asked of macOS
+    /// once: the Edit button is drawn again whenever the window is.
     var icon: NSImage? {
         switch target {
         case .application(let app):
+            if let known = Self.appIcons[app.path] { return known }
             let icon = NSWorkspace.shared.icon(forFile: app.path)
             icon.size = NSSize(width: 16, height: 16)
+            Self.appIcons[app.path] = icon
             return icon
         case .web: return NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
         }
     }
+
+    private static var appIcons: [String: NSImage] = [:]
 
     /// False only when macOS could not hand the file over.
     @discardableResult

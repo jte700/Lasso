@@ -280,6 +280,28 @@ test('visits count once per half hour and brighten the file', async (t) => {
   assert.throws(() => app.loop.recordVisit({ directoryId: financeId }), /Choose a file/);
 });
 
+test('a visit leaves the overview tag alone, so the open window is not sent the library again', async (t) => {
+  // Arrange
+  const { app, financeId } = await library(t);
+  let now = Date.parse('2026-10-20T09:00:00.000Z');
+  app.loop.now = () => now;
+  const before = app.loop.current().tag;
+
+  // Act
+  now += 1_000;
+  app.loop.recordVisit({ directoryId: financeId, path: 'Bracket.csv' });
+  const after = app.loop.current();
+
+  // Assert
+  assert.equal(after.tag, before, 'the Mac app applies its own visit, so its poll is answered "not modified"');
+  assert.equal(app.loop.currentTag(), before, 'the route can answer that poll without building the overview');
+  const bracket = after.value.sources.find((source) => source.name === 'Bracket.csv');
+  assert.equal(bracket.counts.visits, 1, 'a window opened afresh still reads the visit');
+  assert.equal(bracket.lastUsedAt, '2026-10-20T09:00:01.000Z');
+  assert.equal(JSON.parse(after.json).sources.find((source) => source.name === 'Bracket.csv').counts.visits, 1,
+    'what is sent matches what is held');
+});
+
 test('the Loop routes answer the Mac app and keep file copies out of the page origin', async (t) => {
   const { app, financeId } = await library(t);
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));

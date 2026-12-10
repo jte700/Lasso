@@ -33,9 +33,11 @@ struct LoopSourcesPage: View {
         let listed = store.listedSources(in: directoryId)
         let kept = use == .all ? listed : listed.filter(use.keeps)
         let shown = rank?.ranked(kept) ?? kept
-        let summary = LoopLibrarySummary(sources: store.overview.sources, history: store.overview.history,
-                                           links: store.overview.links.outgoing, directoryId: directoryId)
-        let flagged = Set(store.overview.review.compactMap(\.fileId))
+        // Every file listed in its usual order has its row kept by the store;
+        // a narrower or ranked list makes rows for what it shows.
+        let items = use == .all && rank == nil ? store.listedItems(in: directoryId)
+            : shown.map(store.row)
+        let summary = store.librarySummary(in: directoryId)
         GeometryReader { geometry in
             ZStack(alignment: .trailing) {
                 VStack(spacing: 0) {
@@ -57,7 +59,7 @@ struct LoopSourcesPage: View {
                             }
                             // Pulled down, the list of sources alone moves and the library is read again.
                             LoopPullList(pull: pull) {
-                                list(shown, flagged: flagged, width: geometry.size.width - 56)
+                                list(items, width: geometry.size.width - 56)
                             }
                             if store.overview.truncated {
                                 Text("Your library is very large; The Loop lists the first \(store.overview.sources.count.formatted()) files.")
@@ -208,8 +210,8 @@ struct LoopSourcesPage: View {
         Binding(get: { LoopListLayout(rawValue: layoutName) ?? .table }, set: { layoutName = $0.rawValue })
     }
 
-    private func list(_ sources: [LoopSource], flagged: Set<String>, width: CGFloat) -> some View {
-        LoopList(items: sources.map { LoopListItem(source: $0, store: store, flagged: flagged.contains($0.id)) },
+    private func list(_ items: [LoopListItem], width: CGFloat) -> some View {
+        LoopList(items: items,
                   columns: LoopListColumns(detail: "Usage", when: store.itemOrder.columnTitle, showsDirectory: directoryId == nil,
                                             share: true,
                                             ranking: LoopListRanking(current: rank) { rerank(LoopRank.after(rank, clicking: $0)) }),

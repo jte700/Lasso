@@ -71,6 +71,11 @@ export function fairDirectoryBudgets(directories, total = MAX_LOOP_SOURCES) {
 const linkedWords = (dependency) => dependency.source?.valueText || dependency.source?.label || dependency.spanText || null;
 const iso = (milliseconds) => (Number.isFinite(milliseconds) && milliseconds > 0 ? new Date(milliseconds).toISOString() : null);
 
+/** An overview's tag: the same revision key always gives the same tag. */
+function tagOf(key) {
+  return `"${crypto.createHash('sha256').update(key).digest('base64url').slice(0, 24)}"`;
+}
+
 export class LoopService {
   constructor({ timeline, dependencies, terminal, workspace, objectShares = null, now = () => Date.now() }) {
     this.timeline = timeline;
@@ -117,19 +122,25 @@ export class LoopService {
    */
   current() {
     const key = this.revisionKey();
-    if (this.cache?.key !== key) {
+    // A visit marks the cache stale without changing the key: the window that
+    // made it counts it itself, and a window opened afresh is sent it.
+    if (this.cache?.key !== key || this.cache.stale) {
       const value = this.build();
       const json = Buffer.from(JSON.stringify(value));
-      this.cache = { key, value, json, tag: `"${crypto.createHash('sha256').update(key).digest('base64url').slice(0, 24)}"` };
+      this.cache = { key, value, json, tag: tagOf(key) };
     }
     return this.cache;
+  }
+
+  /** The tag `current()` would send, worked out without building the overview. */
+  currentTag() {
+    return tagOf(this.revisionKey());
   }
 
   /** Changes whenever anything the overview shows could have changed. */
   revisionKey() {
     const signature = this.db.prepare(`SELECT
       (SELECT COUNT(*) || ':' || COALESCE(MAX(last_used_at_ms), 0) FROM recommendation_usage) AS usage,
-      (SELECT COALESCE(SUM(visit_count), 0) || ':' || COALESCE(MAX(last_visited_at_ms), 0) FROM source_visits) AS visits,
       (SELECT COUNT(*) || ':' || COALESCE(MAX(revoked_at), '') FROM object_share_grants) AS shares,
       (SELECT COUNT(*) || ':' || COALESCE(MAX(revoked_at), '') FROM dependency_share_grants) AS dependency_shares,
       (SELECT COUNT(*) FROM claim_dependency_versions) AS links,
@@ -590,6 +601,7 @@ export class LoopService {
         visit_count = visit_count + CASE WHEN excluded.last_visited_at_ms - last_visited_at_ms >= ? THEN 1 ELSE 0 END,
         last_visited_at_ms = MAX(last_visited_at_ms, excluded.last_visited_at_ms)`)
       .run(project.id, file.projectFileId, time, VISIT_SESSION_MS);
+    if (this.cache) this.cache.stale = true;
     const row = this.db.prepare('SELECT visit_count, last_visited_at_ms FROM source_visits WHERE project_id = ? AND project_file_id = ?')
       .get(project.id, file.projectFileId);
     return { fileId: file.projectFileId, visits: row.visit_count, lastVisitedAt: iso(row.last_visited_at_ms) };

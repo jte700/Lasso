@@ -42,8 +42,10 @@ struct LoopSidebar: View {
     @ObservedObject var reviews: LoopReviewModel
     let actions: LoopActions
     var search: FocusState<Bool>.Binding
-    /// The row the pointer is on, for the pill that glides between rows.
-    @StateObject private var hover = LoopTreeHover()
+    /// The row the pointer is on, for the pill that glides between rows. Held,
+    /// not watched: only the pill follows it, so a hover does not work out the
+    /// whole sidebar again.
+    @State private var hover = LoopTreeHover()
     @Namespace private var treeSpace
     /// Which sections are unfolded.
     /// Kept under its first key, from when the section was called Agents.
