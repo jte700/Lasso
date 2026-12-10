@@ -548,7 +548,8 @@ function readModel(bytes) {
   for (const type of ['PRODUCT_DEFINITION', 'PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS']) {
     for (const id of ids(type)) {
       const product = products.get(formations.get(refOf(args(records.get(id))[2])));
-      definitions.set(id, { id, name: product?.name || product?.productId || '', productId: product?.productId ?? '' });
+      const productRecord = formations.get(refOf(args(records.get(id))[2])) ?? null;
+      definitions.set(id, { id, name: product?.name || product?.productId || '', productId: product?.productId ?? '', productRecord });
     }
   }
   const shapeDefinitions = new Map();
@@ -966,7 +967,7 @@ function readModel(bytes) {
     usedKeys.set(base.toLowerCase(), count);
     return count === 1 ? base : `${base} (${count})`;
   };
-  function makePart(name, productId, definition, bodies, fallbackName) {
+  function makePart(name, productId, definition, bodies, fallbackName, productRecord = null) {
     // Surface models beside a solid are reference geometry, such as PMI
     // datum-target areas or split surfaces: drawn, but not measured as material.
     const surfaceOnly = (body) => get(body.id).type === 'SHELL_BASED_SURFACE_MODEL';
@@ -974,7 +975,9 @@ function readModel(bytes) {
     const measured = bodies.filter((body) => !(hasSolid && surfaceOnly(body)));
     const bodyName = measured.map((body) => args(get(body.id))[0]).find((value) => typeof value === 'string' && value.trim());
     const tolerances = measured.map((body) => contextOf(body.xf.context).uncertaintyMm).filter((value) => value > 0);
-    const part = { key: '', name: name || bodyName?.trim() || fallbackName, productId, definition, bodies: [], edges: new Map(), referenceEdges: new Map(),
+    // The PRODUCT record a part's name is read from, when it is: where a renamed part is written.
+    const namedBy = name ? productRecord : null;
+    const part = { key: '', name: name || bodyName?.trim() || fallbackName, productId, definition, productRecord: namedBy, bodies: [], edges: new Map(), referenceEdges: new Map(),
       faces: [], curvedFaces: [], inexact: new Set(), unitKnown: measured.every((body) => body.unitKnown),
       tolerance: tolerances.length && outputMm ? extremes(tolerances)[1] / outputMm : 0 };
     part.key = partKey(part.name);
@@ -984,7 +987,7 @@ function readModel(bytes) {
   const partByDefinition = new Map();
   for (const [definition, bodies] of [...bodiesOf].sort((a, b) => a[0] - b[0])) {
     const info = definitions.get(definition);
-    const part = makePart(info.name, info.productId, definition, bodies, 'Part');
+    const part = makePart(info.name, info.productId, definition, bodies, 'Part', info.productRecord);
     parts.push(part);
     partByDefinition.set(definition, part);
   }

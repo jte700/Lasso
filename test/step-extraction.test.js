@@ -27,7 +27,9 @@ test('a single STEP part indexes exact extents, merged holes, arcs and straight 
   assert.equal(result.format, 'STEP');
   assert.equal(result.protocol, 'AP214');
   assert.equal(result.units, 'mm');
-  const annotations = result.pages[0].annotations;
+  const [name, ...annotations] = result.pages[0].annotations;
+  assert.deepEqual([name.label, name.value, name.propertyName, name.measurementBasis], ['Bracket part name', 'Bracket', 'Name', 'model-text'],
+    'the part’s name, as its PRODUCT record states it, comes first');
   assert.equal(result.pages[0].title, 'Bracket');
   for (const [axis, value] of [['X', 100], ['Y', 60], ['Z', BRACKET.thickness]]) {
     const extent = byLabel(annotations, `Bracket overall ${axis} extent`);
@@ -212,7 +214,7 @@ test('malformed, non-CAD and unsupported STEP input is reported without measurem
 test('ordinary STEP details are indexed beyond the former per-kind caps', () => {
   const bytes = fs.readFileSync(new URL('./fixtures/drawings/nist_ctc_05_asme1_rd.stp', import.meta.url));
   const drawing = extractStepDocument(bytes);
-  const annotations = drawing.pages.flatMap(page => page.annotations);
+  const annotations = drawing.pages.flatMap(page => page.annotations).filter(value => value.featureType !== 'name');
   assert.equal(drawing.status, 'ready', drawing.warnings.join('; '));
   assert.equal(annotations.filter(value => value.kind === 'radius').length, 25,
     'all 25 distinct circular-arc sizes in the NIST model are searchable');

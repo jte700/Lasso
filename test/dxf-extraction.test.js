@@ -74,7 +74,7 @@ test('multiple labels and nested boundaries do not fabricate a room association'
   assert.equal(multiple.pages[0].annotations[0].label, 'ROOMS');
   assert.equal(multiple.pages[0].annotations[0].semantics, 'closed_boundary');
   const nested = extractDxfDocument(dxf([boundary(), boundary({ id: 'A2', points: [[100, 100], [4900, 100], [4900, 3900], [100, 3900]] }), label('OFFICE')]));
-  assert.ok(nested.pages[0].annotations.every((item) => item.label === 'ROOMS'));
+  assert.ok(nested.pages[0].annotations.filter((item) => item.kind !== 'text').every((item) => item.label === 'ROOMS'));
 });
 
 test('paper-space entities are excluded from native measurements', () => {
