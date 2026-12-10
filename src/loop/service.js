@@ -14,8 +14,8 @@ import { activityScore, addCounts, EMPTY_COUNTS, latestTime, normalizedActivity 
 import { changeDetail } from './change-detail.js';
 import { recentHistory } from './history.js';
 import { MAX_SCANNED_BYTES, SCANNED_TEXT_TYPES, sourceKind } from './kinds.js';
-import { addNameEdges, edgeCollector, mentionTargets } from './network.js';
-import { directoryReviewItems, linkReviewItems, readingReviewItems, shareReviewItems } from './review.js';
+import { addNameEdges, edgeCollector, edgeLink, mentionTargets } from './network.js';
+import { directoryReviewItems, linkDetail, linkReviewItems, readingReviewItems, shareReviewItems } from './review.js';
 import { cellChanges, spreadsheetView } from './sheets.js';
 import { passageChanges } from './passages.js';
 import { fileNamesIn, shareLinksIn } from './text-links.js';
@@ -358,7 +358,9 @@ export class LoopService {
       const sourceId = fileIdAt(dependency.source.projectId ?? dependency.projectId, dependency.source.path);
       count(sourceId, 'references');
       const documentId = fileIdAt(dependency.projectId, dependency.documentPath);
-      network.add(documentId, sourceId, 'link', 1, { from: documentId, text: linkedWords(dependency) });
+      network.add(documentId, sourceId, 'link', 1, { from: documentId, text: linkedWords(dependency) },
+        edgeLink(linkDetail(dependency, fileIdAt), (value, anchor) => this.shownValue(
+          dependency.source.projectId ?? dependency.projectId, dependency.source.path, anchor, value)));
     }
     for (const row of this.db.prepare(`SELECT DISTINCT project_file_id, document_project_file_id
       FROM recommendation_document_usage`).all()) {

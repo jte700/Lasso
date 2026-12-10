@@ -452,6 +452,28 @@ struct LoopEdge: Decodable, Equatable {
     let weight: Double
     /// Why the two files connect; missing from a server older than this app.
     let reasons: [LoopEdgeReason]?
+    /// A link edge's worst link state (LINKED, NEEDS_REVIEW, STALE, BROKEN);
+    /// nil on other kinds and from a server older than this app.
+    var status: String? = nil
+    /// Every link the edge stands for; `links` keeps only the most serious few.
+    var linkCount: Int? = nil
+    var links: [LoopEdgeLink]? = nil
+}
+
+/// One value a document quotes from another file, and whether it still holds.
+struct LoopEdgeLink: Decodable, Equatable {
+    let id: String
+    let status: String
+    /// The file the value is written in; the edge's other file is its source.
+    let documentFileId: String?
+    /// The words as written in the document.
+    let text: String?
+    let linkedValue: String?
+    let currentValue: String?
+    /// Both values as the worksheet shows them ("18,400"), sent for a changed value only.
+    var linkedDisplay: String? = nil
+    var currentDisplay: String? = nil
+    var issue: String? = nil
 }
 
 /// One reason two files connect: the value linked, the name mentioned or

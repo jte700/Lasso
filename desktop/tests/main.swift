@@ -5368,7 +5368,13 @@ do {
                  "path": "Reports/Budget.xlsx", "fileId": "a", "documents": ["Memo.md"], "detail": "Changed."}],
      "network": {"edges": [{"from": "a", "to": "c", "kind": "mention", "weight": 0.75},
                            {"from": "a", "to": "b", "kind": "link", "weight": 2,
-                            "reasons": [{"from": "b", "text": "18,400"}, {"from": "b", "text": null}]}]}}
+                            "reasons": [{"from": "b", "text": "18,400"}, {"from": "b", "text": null}],
+                            "status": "STALE", "linkCount": 5,
+                            "links": [{"id": "k1", "status": "STALE", "documentFileId": "b", "text": "18400",
+                                       "linkedValue": "18400", "currentValue": "19250",
+                                       "linkedDisplay": "18,400", "currentDisplay": "19,250"},
+                                      {"id": "k2", "status": "LINKED", "documentFileId": "b", "text": "Total load",
+                                       "linkedValue": "Total load", "currentValue": null}]}]}}
     """
     let overview = try? LoopOverview.decode(Data(json.utf8))
     check(overview?.sources.count == 4 && overview?.history.last?.fileCount == 2
@@ -5439,6 +5445,27 @@ do {
               && layout.whereConnected(at("a"), at("b")) == "Within Finance",
               "a connection says whether it stays in one directory")
         check(layout.connections(of: layout.index(of: "hub:d1")!).isEmpty, "a hub lists no file connections")
+        check(layout.lines.first { $0.kind == "link" }?.health == .changed && layout.lines.first { $0.kind == "mention" }?.health == .current,
+              "a link line carries its worst link's state; other kinds are never in trouble")
+        check(layout.linkHealth() == [at("a"): .changed, at("b"): .changed],
+              "both files of a changed link are ringed")
+        let budgetImpact = LoopImpact.make(fileId: "a", edges: overview.network.edges)
+        check(budgetImpact.quotedIn.map(\.otherId) == ["b"] && budgetImpact.quotes.isEmpty
+              && budgetImpact.related == [LoopRelatedFile(otherId: "c", kinds: ["mention"])],
+              "the source's panel lists the document quoting it, and a mention as related")
+        check(budgetImpact.quotedSummary == "1 document \u{00B7} 5 values \u{00B7} 1 changed"
+              && budgetImpact.health == .changed,
+              "the panel counts every value quoted and names the problems")
+        check(budgetImpact.quotedIn.first?.links.map(\.valueWords) == ["18,400 \u{2192} 19,250", "\u{201C}Total load\u{201D}"],
+              "a changed value reads old to new as the sheet shows them; a current one is quoted")
+        let actualsImpact = LoopImpact.make(fileId: "b", edges: overview.network.edges)
+        check(actualsImpact.quotes.map(\.otherId) == ["a"] && actualsImpact.quotedIn.isEmpty
+              && actualsImpact.quotesSummary == "1 file \u{00B7} 5 values \u{00B7} 1 changed",
+              "the document's panel lists the file it quotes from")
+        let older = LoopEdge(from: "a", to: "b", kind: "link", weight: 1, reasons: [LoopEdgeReason(from: "b", text: nil)])
+        check(LoopImpact.make(fileId: "a", edges: [older]).quotedIn.first?.linkCount == 1
+              && LoopImpact.make(fileId: "b", edges: [older]).quotes.count == 1,
+              "an edge from an older server still says which way it runs, from its reasons")
         let named = LoopNetworkLine(from: at("a"), to: at("c"), kind: "mention", weight: 1, crossesDirectories: true,
                                      reasons: [LoopEdgeReason(from: "c", text: "budget.xlsx")])
         let shared = LoopNetworkLine(from: at("a"), to: at("c"), kind: "same-name", weight: 1, crossesDirectories: true,
