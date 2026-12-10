@@ -19,6 +19,7 @@ import { hasBearerToken, hasValidApiToken, refusalReason, requiresApiAuth, sessi
 import { passiveInlineType } from './passive-types.js';
 import { actorFrom, match, opensWorkbench, readJson, sendBinary, sendConversion, sendHtml, sendJson, serveStatic, SHARE_PAGE_HEADERS, sourceLibraryEntry } from './responses.js';
 import { connectionRoutes } from './connection-routes.js';
+import { accountRoutes } from './account-routes.js';
 import { driveRoutes } from './drive-routes.js';
 import { passageRoutes } from './passage-routes.js';
 import { sheetRoutes } from './sheet-routes.js';
@@ -52,7 +53,7 @@ function pinnedQuery(versionId, resolved, askedSnapshotId) {
   return askedSnapshotId ? `${version}&snapshot=${encodeURIComponent(resolved.internal.snapshotId)}` : version;
 }
 
-export function createRequestHandler(timeline, rfi, dependencies, config, objectShares, terminal = null, workspace = null, connections = null, loop = null, writing = null, reviews = null, authorship = null) {
+export function createRequestHandler(timeline, rfi, dependencies, config, objectShares, terminal = null, workspace = null, connections = null, loop = null, writing = null, reviews = null, authorship = null, account = null) {
   const { resolvedModelPreview, resolvedModelDocument, sharedContent } = sharedContentReader({ timeline, dependencies });
   // A word inserted with a share link previews that link in the inspector,
   // never a link made for another source. One that ended says so.
@@ -242,6 +243,7 @@ export function createRequestHandler(timeline, rfi, dependencies, config, object
       if (await passageRoutes({ request, response, url, pathname, timeline, dependencies, objectShares })) return;
       if (await sheetRoutes({ request, response, url, pathname, timeline, dependencies, objectShares })) return;
       if (connections && await connectionRoutes({ request, response, url, pathname, connections, workspace })) return;
+      if (account && await accountRoutes({ request, response, url, pathname, account })) return;
       if (request.method === 'GET' && pathname === '/api/sharing/status' && objectShares) {
         const baseUrl = objectShares.baseUrl();
         const host = new URL(baseUrl).hostname;
