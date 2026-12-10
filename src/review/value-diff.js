@@ -8,12 +8,13 @@
 import { compareOrder, placeOf, readingOrder } from '../loop/change-detail.js';
 import { FORMULA_CELL } from '../loop/history.js';
 import { shownCell } from '../loop/sheets.js';
+import { spotOf } from './spots.js';
 
 export const MAX_VALUES = 200;
 const MAX_TEXT = 2000;
 
 const CHANGES = `
-  SELECT c.kind, c.object_id, c.before_version_id, o.object_type,
+  SELECT c.kind, c.object_id, c.before_version_id, c.after_version_id, o.object_type,
     b.label AS before_label, b.value_text AS before_value, b.anchor_json AS before_anchor, b.metadata_json AS before_metadata,
     a.label AS after_label, a.value_text AS after_value, a.anchor_json AS after_anchor, a.metadata_json AS after_metadata,
     ps.replaces_version_id, r.object_id AS replaces_object, r.label AS replaced_label, r.value_text AS replaced_value,
@@ -36,7 +37,9 @@ const clip = (text) => (text == null ? null : String(text).length > MAX_TEXT ? `
 /**
  * The file's changed values from version `fromVersion` (exclusive) to
  * `toVersion`: [{ kind: added | removed | modified, label, place, before, after,
- * recalculated? }] in reading order, and how many there were in all.
+ * recalculated?, objectId, beforeVersionId, afterVersionId, spot }] in reading
+ * order, and how many there were in all. `objectId` is the object the value is
+ * now (a reworded passage is a new object), and `spot` where it sits.
  */
 export function valueChanges(db, projectId, filePath, fromVersion, toVersion) {
   const rows = db.prepare(CHANGES).all(projectId, fromVersion, toVersion, filePath, filePath);
@@ -65,14 +68,17 @@ export function valueChanges(db, projectId, filePath, fromVersion, toVersion) {
     };
     if (!known) {
       merged.set(key, { first: before, last: after, anchor: parse(row.after_anchor ?? row.before_anchor),
-        metadata: parse(row.after_metadata ?? row.before_metadata) ?? {} });
+        metadata: parse(row.after_metadata ?? row.before_metadata) ?? {},
+        objectId: row.object_id, beforeVersionId: row.before_version_id ?? null, afterVersionId: row.after_version_id ?? null });
     } else {
       known.last = after;
+      known.objectId = row.object_id;
+      known.afterVersionId = row.after_version_id ?? null;
       if (after) { known.anchor = after.anchor ?? known.anchor; known.metadata = after.metadata; }
     }
   }
   const values = [];
-  for (const { first, last, anchor, metadata } of merged.values()) {
+  for (const { first, last, anchor, metadata, objectId, beforeVersionId, afterVersionId } of merged.values()) {
     if (!first && !last) continue;
     if (first && last && first.value === last.value && first.label === last.label) continue;
     const kind = !first ? 'added' : !last ? 'removed' : 'modified';
@@ -84,6 +90,7 @@ export function valueChanges(db, projectId, filePath, fromVersion, toVersion) {
       before: kind === 'added' ? null : clip(labelOnly || !valued ? first.label : tidy(first.value)),
       after: kind === 'removed' ? null : clip(labelOnly || !valued ? last.label : tidy(last.value)),
       ...(kind === 'modified' && !labelOnly && last.formula ? { recalculated: true } : {}),
+      objectId, beforeVersionId, afterVersionId, spot: spotOf(anchor, metadata),
       order: [kind === 'modified' && !labelOnly && last.formula ? 1 : 0, ...readingOrder(anchor)],
     });
   }

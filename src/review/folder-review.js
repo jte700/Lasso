@@ -17,7 +17,9 @@ import { isCodeType, isTextualType } from '../history/file-types.js';
 import { MAX_FILES_PER_EVENT } from '../loop/history.js';
 import { cellAddress, cellValueInGrids, sheetDiff, sheetGrids } from './sheet-diff.js';
 import { MAX_COMPARED_TEXT, MAX_SHOWN_LINES, findLine, lineDiff, linesOf } from './text-diff.js';
+import { fileSpots } from './spots.js';
 import { valueChanges } from './value-diff.js';
+import { VALUE_WRITERS, valueWriter } from './writers.js';
 
 /** Files one review lists; past these the review counts the rest. */
 export const MAX_REVIEW_FILES = 60;
@@ -36,6 +38,20 @@ export function viewKind(fileType) {
 
 const CODE_TYPES = new Set(['json', 'yaml', 'notebook']);
 const isCode = (fileType) => isCodeType(fileType) || CODE_TYPES.has(fileType);
+/**
+ * The part of a file a value note is on: the object it names, otherwise the
+ * one at its place with its label, otherwise one that now reads as the note
+ * suggested (a reworded passage is a new object once the change is in).
+ */
+function partFor(parts, thread) {
+  const anchor = thread.anchor;
+  const suggested = [...thread.comments].reverse().find((comment) => comment.suggestion)?.suggestion?.after;
+  return (anchor.objectId && parts.find((part) => part.objectId === anchor.objectId))
+    || parts.find((part) => part.place === anchor.place && part.label === anchor.label)
+    || (suggested != null ? parts.find((part) => part.value === suggested) : null)
+    || null;
+}
+
 /** Kinds Lasso writes itself when a suggestion is applied or an AI is asked: text, code, CSV, .xlsx cells and .xls numbers. */
 export function writable(file) {
   if (!file) return false;
@@ -121,11 +137,12 @@ export function editedFiles(db, timeline, projectId, base, current) {
 }
 
 export class FolderReview {
-  /** @param {{ db, timeline, records: import('./records.js').ReviewRecords }} context */
-  constructor({ db, timeline, records }) {
+  /** @param {{ db, timeline, records: import('./records.js').ReviewRecords, writers?: object[] }} context */
+  constructor({ db, timeline, records, writers = VALUE_WRITERS }) {
     this.db = db;
     this.timeline = timeline;
     this.records = records;
+    this.writers = writers;
     this.meaningfulCache = new BoundedCache({ maxEntries: 512 });
   }
 
@@ -291,10 +308,10 @@ export class FolderReview {
     const view = {
       path: file.path, previousPath: before && before.path !== file.path ? before.path : null, fileId: file.projectFileId,
       fileType: file.fileType, change: entry ? VERBS[entry.change] : 'unchanged', kind, code: kind === 'lines' && isCode(file.fileType),
-      contentHash: after?.contentHash ?? null, writable: writable(after),
+      contentHash: after?.contentHash ?? null, writable: writable(after) || (kind === 'values' && Boolean(valueWriter(this.writers, after))),
       viewed: after ? this.records.viewed(projectId, viewerId).get(file.path) === after.contentHash : false,
       size: { before: before?.size ?? null, after: after?.size ?? null },
-      lines: null, sheet: null, values: null, valueCount: 0,
+      lines: null, sheet: null, values: null, valueCount: 0, spots: null,
     };
     const placed = [];
     if (kind === 'lines') {
@@ -332,15 +349,23 @@ export class FolderReview {
         }
       }
       view.sheet = sheetDiff({ beforeBuffer: beforeBytes, afterBuffer: afterBytes, fileType: file.fileType, filePath: file.path, pinned });
-    } else if (kind === 'values' && entry) {
-      const { values, count } = valueChanges(this.db, projectId, file.path, range.base.version, range.current.version);
-      view.values = values;
-      view.valueCount = count;
+    } else if (kind === 'values') {
+      if (entry) {
+        const { values, count } = valueChanges(this.db, projectId, file.path, range.base.version, range.current.version);
+        view.values = values;
+        view.valueCount = count;
+      }
+      // Every part of the file as it reads now, so a note can sit on any of them.
+      view.spots = after ? fileSpots(this.timeline.dependencies?.objectsAt(projectId) ?? [], file.path) : [];
+      const parts = [
+        ...(view.values ?? []).filter((value) => value.after != null)
+          .map((value) => ({ objectId: value.objectId, place: value.place, label: value.label, value: value.after, spot: value.spot })),
+        ...view.spots,
+      ];
       for (const thread of threads) {
-        const anchor = thread.anchor;
-        const match = anchor?.kind === 'value' ? values.find((value) => value.place === anchor.place && value.label === anchor.label) : null;
-        placed.push({ thread, position: match ? { place: anchor.place, label: anchor.label } : null, place: anchor?.place ?? null,
-          current: match ? match.after : null });
+        const match = thread.anchor?.kind === 'value' ? partFor(parts, thread) : null;
+        placed.push({ thread, position: match ? { place: match.place, label: match.label, objectId: match.objectId, spot: match.spot } : null,
+          place: match?.place ?? thread.anchor?.place ?? null, current: match ? match.value : null });
       }
     }
     for (const thread of threads) if (!placed.some((item) => item.thread === thread)) placed.push({ thread, position: null, place: null, current: null });
@@ -356,7 +381,7 @@ export class FolderReview {
     const applied = thread.applied ?? (inFile ? { at: null, by: null, saved: true } : null);
     const state = applied ? 'applied' : thread.resolved ? 'resolved' : position || thread.anchor?.kind === 'file' ? 'open' : 'outdated';
     const comments = thread.comments.map((comment) => ({ ...comment, pending: comment.pending && comment.author.id === viewerId }));
-    return { ...thread, comments, applied, state, position, place: thread.anchor?.kind === 'file' ? null : place,
+    return { ...thread, comments, applied, state, position, place: thread.anchor?.kind === 'file' ? null : place, current: current ?? null,
       suggestion, pending: comments.some((comment) => comment.pending) };
   }
 }
