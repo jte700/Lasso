@@ -14,7 +14,7 @@ const MAX_LINKS_PER_ITEM = 50;
 
 /** One link as the window shows it: where it is written, what it cites and
  * what Lasso found. Values are quoted as recorded; nothing is inferred. */
-function linkDetail(dependency, fileIdAt) {
+export function linkDetail(dependency, fileIdAt) {
   const details = dependency.statusDetails ?? {};
   return {
     id: dependency.id,

@@ -6,8 +6,10 @@
 // (unused) to lime (most tabbed, opened, viewed, shared or linked). Hovering
 // a file lights up what it connects to and lists why; hovering a line says
 // what joins its two files, in one directory or across two
-// (LoopNetworkConnections.swift words it). Clicking a file brings it in from
-// the right, as a file chosen in a list does.
+// (LoopNetworkConnections.swift words it). A line whose quoted value changed
+// is amber, one whose source is gone red. Clicking a file pins what depends
+// on it over the top left (LoopNetworkImpactPanel.swift), whose Open brings
+// the file in from the right, as a file chosen in a list does.
 
 import Cocoa
 import SwiftUI
@@ -37,6 +39,8 @@ struct LoopNetworkView: View {
     @State private var hoveredID: String?
     /// The two files of the line under the pointer, by id, when no node is.
     @State private var hoveredPair: LoopNetworkPair?
+    /// The file whose dependents the panel shows, by id.
+    @State private var pinnedID: String?
     @State private var zoom: CGFloat = 1
     @State private var settledZoom: CGFloat = 1
     @State private var pan: CGSize = .zero
@@ -81,6 +85,12 @@ struct LoopNetworkView: View {
                             canvas(layout, size: geometry.size)
                             footer(layout)
                         }
+                        .overlay(alignment: .topLeading) {
+                            impactPanel(layout)
+                                .frame(maxHeight: max(160, geometry.size.height - 96), alignment: .topLeading)
+                                .padding(16)
+                        }
+                        .animation(.easeOut(duration: 0.18), value: pinnedID)
                     }
                 }
             }
@@ -157,7 +167,7 @@ struct LoopNetworkView: View {
             .help("Fit to Window")
             .accessibilityLabel("Fit to Window")
             Spacer(minLength: 8)
-            Text("Hover a file or a line to see what connects them; click a file to open it")
+            Text("Hover a line to see what joins two files; click a file to see what depends on it")
                 .font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink3)
                 .lineLimit(1).truncationMode(.tail)
         }
@@ -207,13 +217,17 @@ struct LoopNetworkView: View {
         let hovered = layout.index(of: hoveredID)
         let pair = hoveredPair.flatMap { pair in layout.index(of: pair.one).flatMap { one in layout.index(of: pair.two).map { (one, $0) } } }
         let hubs = layout.nodes.filter { $0.role == .hub }
+        let health = layout.linkHealth()
         let scene = LoopNetworkScene(
             layout: layout, place: place, zoom: zoom, pan: pan, hovered: hovered, hoveredPair: pair,
-            selected: layout.index(of: store.selectedSourceID),
-            lit: hovered.map { layout.neighbours(of: $0).union([$0]) } ?? pair.map { [$0.0, $0.1] } ?? found,
-            labelled: layout.labelledFiles(limit: 10),
+            selected: layout.index(of: pinnedID ?? store.selectedSourceID),
+            lit: hovered.map { layout.neighbours(of: $0).union([$0]) } ?? pair.map { [$0.0, $0.1] } ?? found
+                ?? layout.index(of: pinnedID).map { layout.neighbours(of: $0).union([$0]) },
+            // A file quoting or quoted for a value in trouble is always named.
+            labelled: layout.labelledFiles(limit: 10).union(health.keys),
             colors: Dictionary(hubs.map { ($0.directoryId, store.directory($0.directoryId)?.color ?? LoopLook.ink2) },
-                               uniquingKeysWith: { first, _ in first }))
+                               uniquingKeysWith: { first, _ in first }),
+            health: health)
         let accessibleLabels = Set(layout.labelledFiles(limit: 5))
         return Canvas { context, canvasSize in
             scene.draw(in: &context, size: canvasSize)
@@ -242,9 +256,13 @@ struct LoopNetworkView: View {
         }
         .gesture(SpatialTapGesture().onEnded { value in
             focusNetwork()
-            guard let index = hit(layout, at: value.location, place: place) else { store.selectedSourceID = nil; return }
+            guard let index = hit(layout, at: value.location, place: place) else {
+                pinnedID = nil
+                store.selectedSourceID = nil
+                return
+            }
             let node = layout.nodes[index]
-            if node.role == .file { store.selectedSourceID = node.id } else { store.networkDirectory = node.directoryId }
+            if node.role == .file { pinnedID = node.id } else { store.networkDirectory = node.directoryId }
         })
         .gesture(MagnificationGesture()
             .onChanged { zoom = min(4, max(0.5, settledZoom * $0)) }
@@ -327,6 +345,22 @@ struct LoopNetworkView: View {
     /// field, whose own typing would otherwise take ⌘Z.
     private func focusNetwork() {
         NSApp.keyWindow?.makeFirstResponder(nil)
+    }
+
+    // MARK: What depends on the pinned file
+
+    @ViewBuilder
+    private func impactPanel(_ layout: LoopNetworkLayout) -> some View {
+        if let pinnedID, store.source(pinnedID) != nil {
+            LoopNetworkImpactPanel(
+                store: store, impact: LoopImpact.make(fileId: pinnedID, edges: store.overview.network.edges),
+                // A file the picture leaves off has nothing to light, so it opens instead.
+                pick: { other in
+                    if layout.index(of: other) != nil { self.pinnedID = other } else { store.selectedSourceID = other }
+                },
+                open: { store.selectedSourceID = pinnedID },
+                close: { self.pinnedID = nil })
+        }
     }
 
     // MARK: Footer
@@ -490,13 +524,19 @@ private struct LoopNetworkLegend: View {
                 Capsule().fill(LoopLook.sky).frame(width: 16, height: 2)
                 Text("Across directories")
             }
+            ForEach([LoopLinkHealth.changed, .missing], id: \.self) { health in
+                HStack(spacing: 7) {
+                    Capsule().fill(LoopNetworkScene.color(for: health) ?? LoopLook.ink3).frame(width: 16, height: 2.5)
+                    Text(health.word)
+                }
+            }
         }
         .font(LoopLook.font(12)).foregroundStyle(LoopLook.ink3)
         .padding(.horizontal, 14)
         .frame(height: 34)
         .loopNetworkNote(capsule: true)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Grey for files not used yet, through to lime for the most used. Blue lines connect files in different directories.")
+        .accessibilityLabel("Grey for files not used yet, through to lime for the most used. Blue lines connect files in different directories. Amber lines quote a value that has since changed; red lines quote a source that can\u{2019}t be found.")
     }
 }
 

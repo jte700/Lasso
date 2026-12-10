@@ -1,7 +1,9 @@
 // How The Loop's Network is drawn on its panel: a faint dot grid that moves
 // with the view, lines from each file to its directory in that directory's
 // colour, connections between files (blue where they cross directories,
-// dashed where only a name is shared), directory hubs ringed in their colour,
+// dashed where only a name is shared; amber where a quoted value changed,
+// red where its source is gone, sand where it can't be verified, and those
+// files ringed the same), directory hubs ringed in their colour,
 // files from grey to lime by how much they are used, labels set where they do
 // not cover one already drawn, and on the lines in focus a tag saying what
 // joins their two files.
@@ -23,6 +25,8 @@ struct LoopNetworkScene {
     let labelled: Set<Int>
     /// Each directory's colour, by directory id.
     let colors: [String: Color]
+    /// Files with a quoted value in trouble, by node, worst state.
+    var health: [Int: LoopLinkHealth] = [:]
 
     /// Room kept clear round the network inside its panel.
     static let padding: CGFloat = 52
@@ -36,6 +40,19 @@ struct LoopNetworkScene {
         let amount = CGFloat(min(1, max(0, activity.isFinite ? activity : 0)))
         return Color(nsColor: unused.blended(withFraction: amount, of: busiest) ?? unused)
     }
+
+    /// A link state's colour; nil for a current link, which is drawn as any other line.
+    static func color(for health: LoopLinkHealth) -> Color? {
+        switch health {
+        case .current: return nil
+        case .unverified: return LoopLook.rope
+        case .changed: return amber
+        case .missing: return red
+        }
+    }
+
+    private static let amber = LoopLook.rgb(0xF2B84B)
+    private static let red = LoopLook.rgb(0xE5654B)
 
     /// How large a node is drawn at a zoom.
     static func radius(of node: LoopNetworkNode, zoom: CGFloat) -> CGFloat {
@@ -133,11 +150,15 @@ struct LoopNetworkScene {
                 continue
             }
             path.addQuadCurve(to: to, control: Self.bend(from: from, to: to))
-            let tint = line.crossesDirectories ? LoopLook.sky : LoopLook.ink
+            // A value in trouble keeps its colour and stays bright, so it is seen before anything is hovered.
+            let trouble = line.kind == "link" ? Self.color(for: line.health) : nil
+            let tint = trouble ?? (line.crossesDirectories ? LoopLook.sky : LoopLook.ink)
             let focused = isPair(line) || (hovered != nil && (line.from == hovered || line.to == hovered))
             let opacity = focused ? 0.95 : hoveredPair != nil ? 0.05
-                : lineLit ? (hovered == nil ? (line.crossesDirectories ? 0.5 : 0.28) : 0.9) : 0.05
-            let style = StrokeStyle(lineWidth: 1 + 0.55 * min(3, line.weight) + (isPair(line) ? 1.5 : 0), lineCap: .round,
+                : lineLit ? (hovered == nil ? (trouble != nil ? 0.85 : line.crossesDirectories ? 0.5 : 0.28) : 0.9)
+                : (trouble != nil ? 0.15 : 0.05)
+            let style = StrokeStyle(lineWidth: 1 + 0.55 * min(3, line.weight) + (isPair(line) ? 1.5 : 0)
+                                        + (trouble != nil ? 0.5 : 0), lineCap: .round,
                                     dash: line.kind == "same-name" ? [3, 4] : [])
             context.stroke(path, with: .color(tint.opacity(opacity)), style: style)
         }
@@ -159,6 +180,9 @@ struct LoopNetworkScene {
             } else {
                 context.fill(Path(ellipseIn: shape), with: .color(Self.fill(activity: node.activity)))
                 context.stroke(Path(ellipseIn: shape), with: .color(LoopLook.panel), lineWidth: 1.5)
+                if let trouble = health[index].flatMap(Self.color(for:)) {
+                    context.stroke(Path(ellipseIn: shape.insetBy(dx: -2.5, dy: -2.5)), with: .color(trouble), lineWidth: 1.5)
+                }
                 if index == hovered || index == selected {
                     context.stroke(Path(ellipseIn: shape.insetBy(dx: -4, dy: -4)), with: .color(LoopLook.ink), lineWidth: 1.5)
                 }

@@ -29,6 +29,10 @@ struct LoopNetworkLine: Equatable {
     let crossesDirectories: Bool
     /// Why the two files connect, as the server gave it.
     var reasons: [LoopEdgeReason] = []
+    /// A link line's worst link state, as the server gave it.
+    var status: String? = nil
+
+    var health: LoopLinkHealth { LoopLinkHealth(status: status) }
 }
 
 struct LoopNetworkLayout: Equatable {
@@ -116,7 +120,7 @@ struct LoopNetworkLayout: Equatable {
             guard let from = index[edge.from], let to = index[edge.to] else { continue }
             lines.append(LoopNetworkLine(from: from, to: to, kind: edge.kind, weight: edge.weight,
                                           crossesDirectories: nodes[from].directoryId != nodes[to].directoryId,
-                                          reasons: edge.reasons ?? []))
+                                          reasons: edge.reasons ?? [], status: edge.status))
         }
         return LoopNetworkLayout(nodes: relax(nodes, lines: lines, hubCount: fileStart), lines: lines, isStarter: isStarter)
     }

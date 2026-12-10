@@ -8,12 +8,13 @@ import { activityScore, latestTime, normalizedActivity } from '../src/loop/activ
 import { fileNamesIn, shareLinksIn } from '../src/loop/text-links.js';
 import { nameGroups, nameStem } from '../src/loop/name-groups.js';
 import { sourceKind } from '../src/loop/kinds.js';
-import { edgeCollector, mentionTargets } from '../src/loop/network.js';
+import { edgeCollector, MAX_LINKS_PER_EDGE, mentionTargets } from '../src/loop/network.js';
 import { linkReviewItems, readingReviewItems } from '../src/loop/review.js';
 import { shownCell, spreadsheetView } from '../src/loop/sheets.js';
 import { workbook } from './fixtures/workbook.js';
 import { LoopService, VISIT_SESSION_MS } from '../src/loop/service.js';
 import { bracketPart } from './fixtures/step-models.js';
+import { anchorForSpan } from '../src/dependencies/service.js';
 
 const actor = { id: 'human:loop', displayName: 'Loop test', actorType: 'HUMAN_SELF' };
 const FOREIGN_LINK = 'https://lasso.example.com/d/AbCdEfGhIjKlMnOpQrStUvWxYz012345';
@@ -99,6 +100,40 @@ test('an edge keeps a few distinct reasons, each saying which file it starts fro
     { from: 'b', text: '18,400' }, { from: 'b', text: 'Total load' }, { from: 'b', text: 'Span' },
   ]);
   assert.equal(collector.edges()[0].weight, 5);
+});
+
+test('a link edge carries each link\'s state, problems first, and the worst one as its own', () => {
+  // Arrange
+  const collector = edgeCollector();
+  const link = (id, status, linkedValue, currentValue = null) =>
+    ({ id, status, documentFileId: 'memo', text: linkedValue, linkedValue, currentValue });
+
+  // Act
+  collector.add('memo', 'budget', 'link', 1, { from: 'memo', text: '400' }, link('d1', 'LINKED', '400'));
+  collector.add('memo', 'budget', 'link', 1, { from: 'memo', text: '18,400' }, link('d2', 'STALE', '18,400', '19,250'));
+  collector.add('memo', 'budget', 'link', 1, { from: 'memo', text: '80' }, link('d3', 'NEEDS_REVIEW', '80'));
+  collector.add('memo', 'plan', 'mention', 1, { from: 'memo', text: 'plan.pdf' });
+
+  // Assert
+  const [linked, mention] = collector.edges();
+  assert.equal(linked.status, 'STALE', 'a changed value outranks one that cannot be verified');
+  assert.equal(linked.linkCount, 3);
+  assert.deepEqual(linked.links.map((entry) => entry.id), ['d2', 'd3', 'd1']);
+  assert.deepEqual(linked.links[0], link('d2', 'STALE', '18,400', '19,250'));
+  assert.equal('status' in mention, false, 'only links have a state');
+  assert.equal('links' in mention, false);
+});
+
+test('a link edge keeps a bounded number of links but counts them all', () => {
+  const collector = edgeCollector();
+  for (let index = 0; index < 40; index += 1) {
+    collector.add('memo', 'budget', 'link', 1, null, { id: `d${index}`, status: index === 39 ? 'BROKEN' : 'LINKED' });
+  }
+  const [edge] = collector.edges();
+  assert.equal(edge.linkCount, 40);
+  assert.equal(edge.status, 'BROKEN');
+  assert.equal(edge.links[0].id, 'd39', 'a problem found late still takes a place');
+  assert.equal(edge.links.length, MAX_LINKS_PER_EDGE);
 });
 
 test('a mention prefers the named file in its own directory and skips common names', () => {
@@ -230,6 +265,36 @@ test('the overview lists every directory and file with use, links, history and c
   const after = app.loop.overview().sources.find((source) => source.name === 'Income-Statement.csv');
   assert.equal(after.activeShares, 0);
   assert.equal(after.counts.shares, 1);
+});
+
+test('a network link says which document quotes which value and turns stale when the source changes', async (t) => {
+  // Arrange: a report in Models quotes the revenue from Finance's income statement.
+  const { app, finance, financeId, modelsId } = await library(t);
+  const models = path.join(path.dirname(finance), 'Models');
+  fs.writeFileSync(path.join(models, 'Report.md'), '# Report\n\nRevenue was 485000.\n');
+  app.timeline.capture(modelsId, actor);
+  const source = app.dependencies.objectsAt(financeId)
+    .find((object) => object.objectType === 'DATASET_VALUE' && object.valueText === '485000');
+  app.dependencies.link(modelsId, {
+    documentPath: 'Report.md', anchor: anchorForSpan(1, 'paragraph', 'Revenue was 485000.', 12, 18),
+    spanText: '485000', sourceObjectId: source.id, sourceSnapshotId: source.snapshotId,
+    selectionMethod: 'AUTOCOMPLETE', sessionId: 'loop-network',
+  }, actor);
+  const linkEdge = () => app.loop.overview().network.edges.find((edge) => edge.kind === 'link');
+
+  // Act and Assert: current at first, then stale once the statement is edited.
+  const before = linkEdge();
+  const byName = new Map(app.loop.overview().sources.map((entry) => [entry.name, entry.id]));
+  assert.equal(before.status, 'LINKED');
+  assert.equal(before.linkCount, 1);
+  assert.equal(before.links[0].documentFileId, byName.get('Report.md'));
+  assert.equal(before.links[0].linkedValue, '485000');
+
+  fs.writeFileSync(path.join(finance, 'Income-Statement.csv'), 'Account,Actual\nRevenue,490000\nNet income,48000\n');
+  app.timeline.capture(financeId, actor);
+  const after = linkEdge();
+  assert.equal(after.status, 'STALE');
+  assert.deepEqual([after.links[0].linkedValue, after.links[0].currentValue], ['485000', '490000']);
 });
 
 test('a capture that changed many files is one history row, so two weeks still fit', async (t) => {
