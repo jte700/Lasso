@@ -82,6 +82,10 @@ final class LoopStore: ObservableObject {
             directoriesByID = Dictionary(overview.directories.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             rebuildDirectoryCaches()
             rebuildNotifications()
+            flaggedFiles = Set(overview.review.compactMap(\.fileId))
+            orderCache.removeAll()
+            rowCache = (0, [:])
+            summaryCache.removeAll()
             termsCache.removeAll()
             localURLs.removeAll()
             clearLists()
@@ -141,8 +145,20 @@ final class LoopStore: ObservableObject {
     /// Each directory's files as listed: filtered, searched and sorted once per
     /// change, not on every redraw, which a large library would feel.
     private var listCache: [String: [LoopSource]] = [:]
+    /// Every file, and each directory's, in the file order: sorted once per
+    /// library read, so a search key only narrows what is already in order.
+    private var orderCache: [String: [LoopSource]] = [:]
     /// Each directory's outline in the sidebar, kept the same way.
     private var treeCache: [String: LoopTree] = [:]
+    /// Each list's rows and the counts above it, made again when the list
+    /// changes or a minute passes, since rows say how long ago a file was edited.
+    private var itemCache: [String: (minute: Int, items: [LoopListItem])] = [:]
+    /// Each file's row, kept across searches: narrowing a list picks from rows
+    /// already made. Cleared with the library, a colour change or the minute.
+    private var rowCache: (minute: Int, rows: [String: LoopListItem]) = (0, [:])
+    private var summaryCache: [String: (minute: Int, summary: LoopLibrarySummary)] = [:]
+    /// Files a Needs Review item is about, worked out once per library read.
+    private(set) var flaggedFiles: Set<String> = []
     @Published private(set) var hasLoaded = false
     @Published private(set) var loadError: String?
     @Published var section: Section? = .sources {
@@ -283,6 +299,8 @@ final class LoopStore: ObservableObject {
         // A colour chosen here, in the menu bar panel or in Settings redraws every directory.
         colorObserver = NotificationCenter.default.addObserver(forName: .directoryColorsDidChange, object: nil,
                                                                queue: .main) { [weak self] _ in
+            self?.itemCache.removeAll()
+            self?.rowCache = (0, [:])
             self?.objectWillChange.send()
         }
         reviews.$requests.dropFirst().receive(on: RunLoop.main).sink { [weak self] _ in self?.rebuildNotifications() }
@@ -426,15 +444,29 @@ final class LoopStore: ObservableObject {
         return sourcesByID[id]
     }
 
+    /// One directory's files, or with no directory every file, in the file order.
+    private func ordered(_ directoryId: String?) -> [LoopSource] {
+        let key = directoryId ?? Self.everyDirectory
+        if let kept = orderCache[key] { return kept }
+        let sorted = itemOrder.sorted(directoryId.map { sourcesByDirectory[$0] ?? [] } ?? overview.sources)
+        orderCache[key] = sorted
+        return sorted
+    }
+
+    /// Whether the search field, its chips or the kind filter narrow the lists.
+    private var narrowing: Bool {
+        kindFilter != .all || !searchChips.isEmpty || isSearching
+    }
+
     /// One directory's files in the file order, narrowed by the search field and the kind filter.
     func sources(in directoryId: String) -> [LoopSource] {
         if let listed = listCache[directoryId] { return listed }
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let named = directoryName(directoryId)
-        let listed = itemOrder.sorted((sourcesByDirectory[directoryId] ?? []).filter { source in
+        let listed = !narrowing ? ordered(directoryId) : ordered(directoryId).filter { source in
             kindFilter.includes(source) && (query.isEmpty || source.path.localizedCaseInsensitiveContains(query))
                 && LoopChipSearch.keeps(source, chips: searchChips, directoryName: named)
-        })
+        }
         listCache[directoryId] = listed
         return listed
     }
@@ -446,10 +478,10 @@ final class LoopStore: ObservableObject {
         if let listed = listCache[Self.everyDirectory] { return listed }
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let names = Dictionary(overview.directories.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-        let listed = itemOrder.sorted(overview.sources.filter { source in
+        let listed = !narrowing ? ordered(nil) : ordered(nil).filter { source in
             kindFilter.includes(source) && (query.isEmpty || source.path.localizedCaseInsensitiveContains(query))
                 && LoopChipSearch.keeps(source, chips: searchChips, directoryName: names[source.directoryId] ?? "")
-        })
+        }
         listCache[Self.everyDirectory] = listed
         return listed
     }
@@ -468,9 +500,43 @@ final class LoopStore: ObservableObject {
     /// No directory has this id, so the whole library's list can share the cache.
     private static let everyDirectory = "\u{0}every"
 
+    /// The rows a sources page lists, unranked and unfiltered by use.
+    func listedItems(in directoryId: String?) -> [LoopListItem] {
+        let key = directoryId ?? Self.everyDirectory
+        let minute = Self.minute()
+        if let kept = itemCache[key], kept.minute == minute { return kept.items }
+        let items = listedSources(in: directoryId).map(row)
+        itemCache[key] = (minute, items)
+        return items
+    }
+
+    /// A file's row in a sources list, as kept for this minute.
+    func row(_ source: LoopSource) -> LoopListItem {
+        let minute = Self.minute()
+        if rowCache.minute != minute { rowCache = (minute, [:]) }
+        if let kept = rowCache.rows[source.id] { return kept }
+        let made = LoopListItem(source: source, store: self, flagged: flaggedFiles.contains(source.id))
+        rowCache.rows[source.id] = made
+        return made
+    }
+
+    /// What a sources page counts above its list: kinds, changes this week and links.
+    func librarySummary(in directoryId: String?) -> LoopLibrarySummary {
+        let key = directoryId ?? Self.everyDirectory
+        let minute = Self.minute()
+        if let kept = summaryCache[key], kept.minute == minute { return kept.summary }
+        let summary = LoopLibrarySummary(sources: overview.sources, history: overview.history,
+                                         links: overview.links.outgoing, directoryId: directoryId)
+        summaryCache[key] = (minute, summary)
+        return summary
+    }
+
+    private static func minute() -> Int { Int(Date().timeIntervalSinceReferenceDate / 60) }
+
     private func clearLists() {
         listCache.removeAll()
         treeCache.removeAll()
+        itemCache.removeAll()
     }
 
     func directoryName(_ id: String) -> String { directory(id)?.name ?? "Removed directory" }
@@ -527,9 +593,9 @@ final class LoopStore: ObservableObject {
     func tree(in directoryId: String) -> LoopTree {
         if let tree = treeCache[directoryId] { return tree }
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let tree = LoopTree.make(itemOrder.sorted((sourcesByDirectory[directoryId] ?? []).filter { source in
-            query.isEmpty || source.path.localizedCaseInsensitiveContains(query)
-        }))
+        let tree = LoopTree.make(query.isEmpty ? ordered(directoryId) : ordered(directoryId).filter { source in
+            source.path.localizedCaseInsensitiveContains(query)
+        })
         treeCache[directoryId] = tree
         return tree
     }
@@ -823,19 +889,38 @@ final class LoopStore: ObservableObject {
 
     // MARK: Actions
 
+    private struct VisitAnswer: Decodable {
+        struct Visit: Decodable {
+            let fileId: String
+            let visits: Int
+            let lastVisitedAt: Date
+        }
+        let visit: Visit
+    }
+
     /// Tells the server a file was looked at; it counts once per half hour.
+    /// The server's count is applied here: it leaves its tag alone for a visit,
+    /// so the window is not sent the whole library again for one.
     private func recordVisit(_ id: String) {
         guard let serverURL, let source = source(id) else { return }
         var request = URLRequest(url: serverURL.appendingPathComponent("api/loop/visits"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: ["directoryId": source.directoryId, "path": source.path])
-        session.dataTask(with: LocalAPIAuth.authorized(request)) { _, response, error in
-            if let error { NSLog("The Loop could not record a visit: %@", error.localizedDescription) }
-            else if let status = (response as? HTTPURLResponse)?.statusCode, status != 200 {
-                NSLog("The Loop could not record a visit (HTTP %d)", status)
+        session.dataTask(with: LocalAPIAuth.authorized(request)) { [weak self] data, response, error in
+            if let error { return NSLog("The Loop could not record a visit: %@", error.localizedDescription) }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200 else { return NSLog("The Loop could not record a visit (HTTP %d)", status) }
+            guard let data, let answer = try? LoopOverview.decoder().decode(VisitAnswer.self, from: data) else {
+                return NSLog("The Loop could not read the server's answer to a visit")
             }
+            DispatchQueue.main.async { self?.applyVisit(answer.visit) }
         }.resume()
+    }
+
+    private func applyVisit(_ visit: VisitAnswer.Visit) {
+        let next = overview.recordingVisit(fileId: visit.fileId, visits: visit.visits, at: visit.lastVisitedAt)
+        if next != overview { overview = next }
     }
 
     /// The indexed object a share link for the whole file would pin.

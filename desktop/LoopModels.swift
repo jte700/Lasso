@@ -87,7 +87,12 @@ struct LoopSource: Decodable, Identifiable, Equatable {
     var isCode: Bool { fileType == "code" || fileType == "yaml" }
 
     /// The folders inside its directory, "" at the top.
-    var folder: String { (path as NSString).deletingLastPathComponent }
+    /// Cut at the last slash: the server's paths are relative, with no slash at
+    /// either end, and a large outline asks this of every file.
+    var folder: String {
+        guard let slash = path.utf8.lastIndex(of: UInt8(ascii: "/")) else { return "" }
+        return String(path[..<slash])
+    }
     var fileExtension: String { (name as NSString).pathExtension.lowercased() }
 }
 
@@ -505,6 +510,29 @@ struct LoopOverview: Decodable, Equatable {
     }
 }
 
+extension LoopOverview {
+    /// The library with one file's visits as the server just counted them, so
+    /// looking at a file shows at once without reading the whole library again.
+    func recordingVisit(fileId: String, visits: Int, at: Date) -> LoopOverview {
+        guard let index = sources.firstIndex(where: { $0.id == fileId }) else { return self }
+        let file = sources[index]
+        let counts = LoopCounts(tabs: file.counts.tabs, opens: file.counts.opens, visits: visits,
+                                shares: file.counts.shares, references: file.counts.references)
+        let lastUsed = file.lastUsedAt.map { max($0, at) } ?? at
+        let visited = LoopSource(id: file.id, directoryId: file.directoryId, path: file.path, name: file.name, kind: file.kind,
+                                 size: file.size, contentHash: file.contentHash, modifiedAt: file.modifiedAt,
+                                 createdAt: file.createdAt, lastUsedAt: lastUsed, counts: counts,
+                                 activeShares: file.activeShares, activity: file.activity,
+                                 fileType: file.fileType, shareable: file.shareable)
+        var listed = sources
+        listed[index] = visited
+        return LoopOverview(generatedAt: generatedAt, truncated: truncated, directories: directories, sources: listed,
+                            history: history, historyTruncated: historyTruncated, links: links, review: review,
+                            reviewTotal: reviewTotal, reviewTruncated: reviewTruncated,
+                            dismissedReviewCount: dismissedReviewCount, network: network)
+    }
+}
+
 /// Reads the ISO 8601 dates Lasso's server writes, with or without milliseconds.
 /// Format styles are about twenty times faster than ISO8601DateFormatter, which
 /// took most of the time a large library spent decoding.
@@ -547,20 +575,24 @@ struct LoopTree: Equatable {
     /// Folders in name order, each before the files beside it; files keep the order given.
     static func make(_ sources: [LoopSource]) -> LoopTree {
         var files: [String: [LoopSource]] = [:]
+        for source in sources { files[source.folder, default: []].append(source) }
+        // Each folder is walked up once, not once per file in it, and stops at
+        // a parent already recorded, whose own parents are then known too.
         var children: [String: Set<String>] = [:]
-        for source in sources {
-            files[source.folder, default: []].append(source)
-            var path = source.folder
+        var names: [String: String] = [:]
+        for folder in files.keys {
+            var path = folder
             while !path.isEmpty {
                 let parent = (path as NSString).deletingLastPathComponent
-                children[parent, default: []].insert(path)
+                guard children[parent, default: []].insert(path).inserted else { break }
+                names[path] = (path as NSString).lastPathComponent
                 path = parent
             }
         }
-        func name(_ path: String) -> String { (path as NSString).lastPathComponent }
         func folder(_ path: String) -> Folder {
-            let inside = (children[path] ?? []).sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }
-            return Folder(path: path, name: name(path), folders: inside.map(folder), files: files[path] ?? [])
+            let inside = (children[path] ?? []).map { (path: $0, name: names[$0] ?? $0) }
+                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            return Folder(path: path, name: names[path] ?? "", folders: inside.map { folder($0.path) }, files: files[path] ?? [])
         }
         return LoopTree(root: folder(""))
     }
@@ -601,16 +633,20 @@ enum LoopOrder: String, CaseIterable, Identifiable {
     }
 
     /// Never-used and undated items go last, then by name, in every order.
+    /// Sorts positions by dates read once, then lays the items out in that
+    /// order: moving whole files while sorting cost most of the time.
     private func ordered<Item>(_ items: [Item], date: (Item) -> Date?, name: (Item) -> String) -> [Item] {
         let ascending = self == .oldest
-        return items.sorted { left, right in
-            switch (date(left), date(right)) {
+        let dates = items.map(date)
+        let order = items.indices.sorted { left, right in
+            switch (dates[left], dates[right]) {
             case let (l?, r?) where l != r: return ascending ? l < r : l > r
             case (_?, nil): return true
             case (nil, _?): return false
-            default: return name(left).localizedStandardCompare(name(right)) == .orderedAscending
+            default: return name(items[left]).localizedStandardCompare(name(items[right])) == .orderedAscending
             }
         }
+        return order.map { items[$0] }
     }
 
     func sorted(_ directories: [LoopDirectory]) -> [LoopDirectory] {

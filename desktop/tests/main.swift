@@ -5243,6 +5243,87 @@ do {
           "a reply with a date that is not one fails to decode")
 }
 
+print("The Loop lays out and orders a large library quickly")
+do {
+    func file(_ id: String, _ path: String, modified: String?) -> String {
+        let quote: (String?) -> String = { $0.map { "\"\($0)\"" } ?? "null" }
+        return """
+        {"id": "\(id)", "directoryId": "d1", "path": "\(path)", "name": "\((path as NSString).lastPathComponent)",
+         "kind": "document", "size": 1, "contentHash": null, "modifiedAt": \(quote(modified)), "createdAt": null,
+         "lastUsedAt": null, "counts": {"tabs": 0, "opens": 0, "visits": 0, "shares": 0, "references": 0},
+         "activeShares": 0, "activity": 0}
+        """
+    }
+    func decode(_ files: [String]) -> [LoopSource] {
+        (try? LoopOverview.decoder().decode([LoopSource].self, from: Data("[\(files.joined(separator: ","))]".utf8))) ?? []
+    }
+
+    let small = decode([file("1", "Notes.md", modified: nil), file("2", "Site 10/Plan.pdf", modified: nil),
+                        file("3", "Site 2/Survey/Points.csv", modified: nil), file("4", "Site 2/Memo.docx", modified: nil),
+                        file("5", "Site 2/Survey/Grid.csv", modified: nil)])
+    let rows = LoopTree.make(small).rows { _ in true }.map(\.id)
+    check(rows == ["folder:Site 2", "folder:Site 2/Survey", "file:3", "file:5", "file:4", "folder:Site 10", "file:2", "file:1"],
+          "the outline puts folders in name order before the files beside them, which keep their order (\(rows))")
+
+    // Twenty thousand files in two thousand folders, three deep, edited a second apart.
+    let base = Date(timeIntervalSince1970: 1_790_000_000)
+    let many = decode((0..<20_000).map { index in
+        let path = "Project \(index % 10)/Phase \(index % 100)/Sheet \(index % 2_000)/File \(index).txt"
+        let modified = base.addingTimeInterval(-Double(index * 7_919 % 20_000)).formatted(.iso8601)
+        return file("f\(index)", path, modified: index % 50 == 0 ? nil : modified)
+    })
+    check(many.count == 20_000, "the large library decodes")
+
+    var started = Date()
+    let tree = LoopTree.make(many)
+    let treeSeconds = Date().timeIntervalSince(started)
+    check(tree.root.folders.count == 10 && tree.rows { _ in true }.filter { if case .file = $0 { return true }; return false }.count == 20_000,
+          "every file of a large directory is in its outline")
+    check(treeSeconds < 0.06, "a directory of twenty thousand files is outlined in under 60 ms (\(Int(treeSeconds * 1000)) ms)")
+
+    started = Date()
+    let ordered = LoopOrder.lastEdited.sorted(many)
+    let sortSeconds = Date().timeIntervalSince(started)
+    let dated = ordered.compactMap(\.modifiedAt)
+    check(dated.count == 19_600 && zip(dated, dated.dropFirst()).allSatisfy { $0 >= $1 }
+          && ordered.suffix(400).allSatisfy { $0.modifiedAt == nil },
+          "files are ordered last edited first, undated ones last")
+    let undated = ordered.suffix(400).map(\.path)
+    check(zip(undated, undated.dropFirst()).allSatisfy { $0.localizedStandardCompare($1) != .orderedDescending },
+          "files edited at the same time are ordered by name")
+    check(sortSeconds < 0.025, "twenty thousand files are ordered in under 25 ms (\(Int(sortSeconds * 1000)) ms)")
+}
+
+print("A file looked at in The Loop counts at once, without reading the library again")
+do {
+    let json = """
+    {"generatedAt": "2026-10-23T12:00:00.000Z", "truncated": false, "directories": [],
+     "sources": [{"id": "a", "directoryId": "d1", "path": "A.md", "name": "A.md", "kind": "document", "size": 1,
+                  "contentHash": null, "modifiedAt": null, "createdAt": null, "lastUsedAt": "2026-10-22T10:00:00.000Z",
+                  "counts": {"tabs": 2, "opens": 0, "visits": 1, "shares": 0, "references": 0}, "activeShares": 0, "activity": 0.5},
+                 {"id": "b", "directoryId": "d1", "path": "B.md", "name": "B.md", "kind": "document", "size": 1,
+                  "contentHash": null, "modifiedAt": null, "createdAt": null, "lastUsedAt": null,
+                  "counts": {"tabs": 0, "opens": 0, "visits": 0, "shares": 0, "references": 0}, "activeShares": 0, "activity": 0}],
+     "history": [], "historyTruncated": false, "links": {"outgoing": [], "received": []}, "review": [],
+     "network": {"edges": []}}
+    """
+    if let overview = try? LoopOverview.decode(Data(json.utf8)) {
+        let at = LoopDates.parse("2026-10-23T09:00:00.000Z")!
+        let visited = overview.recordingVisit(fileId: "b", visits: 1, at: at)
+        check(visited.sources[1].counts.visits == 1 && visited.sources[1].counts.total == 1 && visited.sources[1].lastUsedAt == at,
+              "the file's visits and last use take the server's answer")
+        check(visited.sources[0] == overview.sources[0] && visited.generatedAt == overview.generatedAt,
+              "every other file is left as it was")
+        let earlier = overview.recordingVisit(fileId: "a", visits: 2, at: LoopDates.parse("2026-10-01T09:00:00.000Z")!)
+        check(earlier.sources[0].counts.visits == 2 && earlier.sources[0].counts.tabs == 2
+              && earlier.sources[0].lastUsedAt == overview.sources[0].lastUsedAt,
+              "a visit older than the file's last use keeps the later time")
+        check(overview.recordingVisit(fileId: "gone", visits: 3, at: at) == overview, "a file no longer listed changes nothing")
+    } else {
+        check(false, "the visit fixture decodes")
+    }
+}
+
 do {
     func source(_ id: String, _ directory: String, _ name: String, modified: String?, created: String?,
                 used: String? = nil, activity: Double = 0) -> String {

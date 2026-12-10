@@ -81,6 +81,10 @@ struct LoopPDFView: NSViewRepresentable {
     final class Coordinator {
         var shown: String?
         var shownChanges: [LoopPassageChange] = []
+        /// The file asked for last, so a read that finishes after another was asked for is dropped.
+        var asked: URL?
+        /// What the view was last told to show, applied again once its document arrives.
+        var latest: LoopPDFView?
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -90,20 +94,44 @@ struct LoopPDFView: NSViewRepresentable {
         view.autoScales = true
         view.displayMode = .singlePageContinuous
         view.backgroundColor = .underPageBackgroundColor
-        view.document = PDFDocument(url: url)
         return view
     }
 
     func updateNSView(_ view: LoopChangesPDFView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.latest = self
+        if coordinator.asked != url { load(url, into: view, coordinator: coordinator) }
+        show(in: view, coordinator: coordinator)
+    }
+
+    /// Reads the document away from the main thread: a large PDF takes a
+    /// moment to open, and the window would stop while it did.
+    private func load(_ url: URL, into view: LoopChangesPDFView, coordinator: Coordinator) {
+        coordinator.asked = url
+        view.document = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            let document = PDFDocument(url: url)
+            DispatchQueue.main.async {
+                guard coordinator.asked == url else { return }
+                view.document = document
+                // The tints and the cited page were asked for before there was a page to put them on.
+                coordinator.shown = nil
+                coordinator.shownChanges = []
+                coordinator.latest?.show(in: view, coordinator: coordinator)
+            }
+        }
+    }
+
+    private func show(in view: LoopChangesPDFView, coordinator: Coordinator) {
         view.onNote = onChangeNote
-        if context.coordinator.shownChanges != changes {
-            context.coordinator.shownChanges = changes
+        guard let document = view.document, document.pageCount > 0 else { return }
+        if coordinator.shownChanges != changes {
+            coordinator.shownChanges = changes
             view.tint(changes)
         }
-        guard let document = view.document, document.pageCount > 0 else { return }
         let key = "\(page ?? 0)|\(find ?? "")"
-        guard context.coordinator.shown != key else { return }
-        context.coordinator.shown = key
+        guard coordinator.shown != key else { return }
+        coordinator.shown = key
         guard let page, let target = document.page(at: max(0, min(document.pageCount - 1, page - 1))) else {
             view.highlightedSelections = nil
             return

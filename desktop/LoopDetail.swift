@@ -69,8 +69,13 @@ struct LoopSourceDetail: View {
         .background(LoopTheme.surface)
         .onAppear {
             store.resolveFile(source) { file = $0 }
-            // Asking macOS which apps open a file reads the disk, so it is done once per file.
-            editors = LoopEditorChoice(url: localURL)
+            // Asking macOS which apps open a file reads the disk, so it is done
+            // once per file and away from the main thread.
+            let url = localURL
+            DispatchQueue.global(qos: .userInitiated).async {
+                let found = LoopEditorChoice(url: url)
+                DispatchQueue.main.async { editors = found }
+            }
         }
         .alert("The Share Link Couldn\u{2019}t Be Made", isPresented: Binding(get: { shareError != nil }, set: { if !$0 { shareError = nil } })) {
             Button("OK", role: .cancel) {}
