@@ -41,7 +41,8 @@ function attributesOf(tag, name) {
 /**
  * The document's root element. Each element has its local `name`,
  * `qualifiedName`, `namespace`, `attributes`, element `children`, the `text`
- * written directly inside it, the source `line` its tag starts on, and a
+ * written directly inside it, the source `line` its tag starts on and the
+ * `offset` of its tag in the source, and a
  * `path` that names it the same way in every version of the file: by its
  * `name` attribute where it has one, otherwise by its place among siblings of
  * the same tag (`/Invoice/InvoiceLine[2]/Price`).
@@ -88,7 +89,8 @@ export function parseXml(source) {
     const ordinal = (parent.childCounts.get(identity) ?? 0) + 1;
     parent.childCounts.set(identity, ordinal);
     const node = { name: localName, qualifiedName: name, namespace, namespaces, attributes, children: [], text: '',
-      childCounts: new Map(), path: `${parent.path}/${identity}${ordinal > 1 ? `[${ordinal}]` : ''}`, raw: tag, line: tagLine };
+      childCounts: new Map(), path: `${parent.path}/${identity}${ordinal > 1 ? `[${ordinal}]` : ''}`, raw: tag, line: tagLine,
+      offset: token.index };
     parent.children.push(node);
     if (!tag.endsWith('/>')) stack.push(node);
   }

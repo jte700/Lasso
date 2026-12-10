@@ -9,6 +9,8 @@ export const ASSEMBLY_ELEMENT = '@assembly';
 /** Overall sizes, then holes and cylinders, arcs and straight edges: the order a
  * part's measurements are kept in past the limit, and offered in while typing. */
 export const FEATURE_TIER = { extent: 0, hole: 1, cylinder: 1, arc: 2, edge: 3 };
+// A part's name is kept ahead of its sizes.
+const NAME_TIER = -1;
 const cache = new Map();
 
 const hash = (value) => createHash('sha256').update(value).digest('hex').slice(0, 20);
@@ -75,6 +77,24 @@ function factsForPart(part, model, unitLabel, instances) {
   return { facts, notes };
 }
 
+/**
+ * A part's name as a value of its own, when the file states it in a PRODUCT
+ * record: what a review note renames and its writer rewrites. A name Lasso
+ * made unique ("Bracket (2)") is not the file's own and is left out.
+ */
+function nameFact(part, instances) {
+  if (!part.productRecord || /\(\d+\)$/.test(part.name)) return null;
+  return { tier: NAME_TIER, annotation: {
+    id: `step-${hash(`STEP|${part.key}|name`)}`, label: `${part.name} part name`, entityName: part.name,
+    kind: 'text', value: part.name, numericValue: null, units: null,
+    rawText: `PRODUCT #${part.productRecord} names the part ${part.name}.`, confidence: 1,
+    measurementBasis: 'model-text', extractionMethod: 'step_product', entityType: 'PRODUCT', elementId: part.key,
+    featureId: 'name', featureName: 'name', featureType: 'name', count: 1, instances,
+    productId: part.productId || null, stepId: `#${part.productRecord}`, propertySet: 'Part', propertyName: 'Name',
+    searchTerms: 'part name product', bbox: null,
+  } };
+}
+
 /** Deterministic local extraction of a STEP AP203/AP214/AP242 file. */
 export function extractStepDocument(buffer) {
   const base = { isDrawing: true, format: 'STEP', method: 'step-brep-geometry', status: 'ready', warnings: [], pages: [] };
@@ -110,6 +130,8 @@ export function extractStepDocument(buffer) {
       }
     }
     model.parts.forEach((part, index) => {
+      const name = nameFact(part, instances.get(index) ?? 0);
+      if (name) ranked.push(name);
       if (!part.unitKnown) { warnings.push(`${part.name} has no supported length unit; its geometry was not measured.`); return; }
       const { facts, notes } = factsForPart(part, model, unitLabel, instances.get(index) ?? 0);
       ranked.push(...facts);

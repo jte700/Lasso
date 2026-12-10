@@ -118,7 +118,9 @@ export const linkedValuesMethods = {
     const describesVariable = (object) => dictionaryTables.has(tableKey(object))
       && (source.objectType === 'VARIABLE' || tableKey(object) !== tableKey(source));
     const relatesToSource = wholeDrawing
+      // A drawing's words (a DXF label, a STEP part's name) are parts a review can note, not its measurements.
       ? (object) => object.objectType === 'DRAWING_ANNOTATION' && object.path === source.path
+        && object.metadata?.measurementBasis !== 'model-text'
         && (object.anchor?.pageNumber ?? null) === (source.anchor?.pageNumber ?? null)
       : namedRow
         ? (object) => tableKey(object) === tableKey(source)

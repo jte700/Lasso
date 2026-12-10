@@ -95,7 +95,9 @@ export function editRequest({ file, bytes, anchor, prompt, conversation = [], wr
   }
   return { format: 'text', context: {},
     prompt: `${prompt}\n\n---\nThe file is ${file.path}.${anchor?.place ? ` The user is at ${anchor.place}.` : ''}`
-      + `${anchor?.value != null ? `\nIt reads: ${anchor.value}` : ''}${said}\n\nAnswer as ${FORMATS.text}` };
+      + `${anchor?.value != null ? `\nIt reads: ${anchor.value}` : ''}`
+      + `${anchor?.highlighted ? `\nThe user highlighted these words in it: ${anchor.highlighted}. Change those words and answer with the whole passage as it should read.` : ''}`
+      + `${said}\n\nAnswer as ${FORMATS.text}` };
 }
 
 /** The writer's answer as an object, from its text, Markdown fences or not. */

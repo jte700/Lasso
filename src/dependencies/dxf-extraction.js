@@ -26,6 +26,33 @@ function plainText(value) {
     .replace(/\\[Pp~]/g, ' ').replace(/\\[ACFHQTW][^;]*;/gi, '').replace(/\\[LlOoKk]/g, '')
     .replace(/[{}]/g, '').replace(/%%[dD]/g, '°').replace(/%%[pP]/g, '±').replace(/%%[cC]/g, 'Ø'));
 }
+// Words longer than this are notes, not labels: they are read into the page's text only.
+const MAX_TEXT_LABEL = 250;
+const TEXT_BOX = 0.02;
+const clamp = (value) => Math.min(Math.max(value, 0), 1 - TEXT_BOX);
+
+/**
+ * The drawing's words, each TEXT, MTEXT and ATTRIB as a value of its own keyed
+ * by its handle, so a review note can name one and be written into it. Its
+ * box is a small square at its insertion point.
+ */
+function textAnnotations(model, handleCounts, bounds, spanX, spanY) {
+  return model.filter((item) => ['TEXT', 'MTEXT', 'ATTRIB'].includes(item.type)).flatMap((item) => {
+    const handle = first(item, 5).toUpperCase();
+    const text = plainText(item.groups.filter((pair) => [1, 3].includes(pair.code)).map((pair) => pair.value).join(''));
+    if (!handle || handleCounts.get(handle) !== 1 || !text || text.length > MAX_TEXT_LABEL) return [];
+    const [x, y] = [numeric(item, 10, NaN), numeric(item, 20, NaN)];
+    const bbox = Number.isFinite(x) && Number.isFinite(y)
+      ? { x: clamp((x - bounds.minX) / spanX - TEXT_BOX / 2), y: clamp((bounds.maxY - y) / spanY - TEXT_BOX / 2), width: TEXT_BOX, height: TEXT_BOX } : null;
+    const layer = first(item, 8, '0');
+    return [{ id: `drawing-${hash(`DXF|${handle}|Text`)}`, pageNumber: 1, sheetNumber: null,
+      label: `${item.type === 'ATTRIB' ? first(item, 2, 'Attribute') : 'Text'} ${handle}${layer !== '0' ? ` on ${layer}` : ''}`,
+      kind: 'text', propertyName: 'Text', value: text, numericValue: null, units: null,
+      rawText: `${item.type} ${handle}; layer ${layer}; ${text}`, bbox, confidence: 1, extractionMethod: 'dxf_text',
+      measurementBasis: 'model-text', elementId: handle, entityType: item.type, layer }];
+  });
+}
+
 function areaOf(vertices) {
   // Translate to the first vertex to retain precision in survey coordinates.
   const [ox, oy] = vertices[0];
@@ -269,8 +296,10 @@ export function extractDxfDocument(buffer, { filePath: _filePath } = {}) {
     }
   }
   if (!polygons.length) warn('No supported closed planar LWPOLYLINE boundaries were found. Lines, blocks and circles remain unmeasured.');
+  const measured = annotations.length;
+  annotations.push(...textAnnotations(model, handleCounts, bounds, spanX, spanY));
   const text = model.filter((item) => ['TEXT', 'MTEXT', 'ATTRIB'].includes(item.type)).map((item) => plainText(item.groups.filter((pair) => [1, 3].includes(pair.code)).map((pair) => pair.value).join(''))).filter(Boolean).join('\n').slice(0, 300_000);
-  return { status: annotations.length ? (warnings.some((warning) => !isInformationalDxfWarning(warning)) ? 'partial' : 'ready') : 'unsupported', method: base.method, warnings,
+  return { status: measured ? (warnings.some((warning) => !isInformationalDxfWarning(warning)) ? 'partial' : 'ready') : 'unsupported', method: base.method, warnings,
     isDrawing: true, format: 'dxf', pageCount: 1, sourceUnits: units?.name ?? null, unitsCode,
     pages: [{ pageNumber: 1, sheetNumber: null, title: 'DXF model space', width: spanX, height: spanY, text,
       annotations, words: [], geometry: geometries, coordinateSystem: { units: units?.name ?? null, bounds, yAxis: 'up' }, isDrawing: true }] };

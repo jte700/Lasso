@@ -738,6 +738,33 @@ final class LoopStore: ObservableObject {
     }
 
     /// The file itself, or Lasso's saved copy when the original is out of reach.
+    /// A Word document's or deck's pages as a PDF Lasso lays out, kept in the caches by the file's content hash.
+    func documentPages(objectId: String, version: String, contentHash: String, completion: @escaping (Result<URL, Error>) -> Void) {
+        let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Lasso/Loop/\(contentHash)", isDirectory: true)
+        let copy = cache.appendingPathComponent("pages.pdf")
+        if FileManager.default.fileExists(atPath: copy.path) { return completion(.success(copy)) }
+        guard let serverURL, var components = URLComponents(url: serverURL.appendingPathComponent("api/dependency-objects/\(objectId)/pages"),
+                                                            resolvingAgainstBaseURL: false) else {
+            return completion(.failure(Self.failure("Lasso isn\u{2019}t running, so the pages can\u{2019}t be laid out.")))
+        }
+        components.queryItems = [URLQueryItem(name: "version", value: version)]
+        guard let url = components.url else { return completion(.failure(Self.failure("The file address is invalid."))) }
+        session.dataTask(with: LocalAPIAuth.authorized(url)) { data, response, error in
+            let result: Result<URL, Error>
+            if let data, (response as? HTTPURLResponse)?.statusCode == 200 {
+                result = Result {
+                    try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+                    try data.write(to: copy, options: .atomic)
+                    return copy
+                }
+            } else {
+                result = .failure(Self.failure(WorkspaceAPI.errorMessage(data: data, response: response, error: error)))
+            }
+            DispatchQueue.main.async { completion(result) }
+        }.resume()
+    }
+
     func resolveFile(_ source: LoopSource, completion: @escaping (Result<URL, Error>) -> Void) {
         if let local = localURL(for: source) { return completion(.success(local)) }
         guard let serverURL, let hash = source.contentHash,
@@ -1066,7 +1093,7 @@ final class LoopStore: ObservableObject {
         }.resume()
     }
 
-    private static func failure(_ message: String) -> NSError {
+    static func failure(_ message: String) -> NSError {
         NSError(domain: "LassoLoop", code: 2, userInfo: [NSLocalizedDescriptionKey: message])
     }
 }

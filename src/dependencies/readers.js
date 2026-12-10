@@ -40,7 +40,7 @@ export const READERS = Object.freeze([
   // 2: labels say a property once, without its attribute name ("rim elevation", not "rim elevation elev Rim").
   { id: 'landxml', version: 2, extract: 'file',
     accepts: (file) => file.fileType === 'xml' || path.extname(file.path).toLowerCase() === '.landxml' },
-  { id: 'design', version: 1, extract: 'file', accepts: (file) => isDesignFile(file) },
+  { id: 'design', version: 2, extract: 'file', accepts: (file) => isDesignFile(file) },
   { id: 'document', version: 1, extract: 'file', accepts: (file) => file.fileType === 'document' },
   { id: 'presentation', version: 1, extract: 'file', accepts: (file) => file.fileType === 'presentation' },
   { id: 'code', version: 1, extract: 'file', accepts: (file) => isCodeType(file.fileType) },

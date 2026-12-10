@@ -318,9 +318,9 @@ test('A backslash prompt on a workbook cell has ChatGPT set the cell, and never 
     'a formula cell named alongside is left as it is, for Excel to work out again');
 });
 
-test('A PDF\'s changes are its passages, and a backslash prompt there leaves ChatGPT\'s wording as a suggestion', async (t) => {
+test('A PDF\'s changes are its passages, and a backslash prompt there has ChatGPT write its wording into the PDF', async (t) => {
   // Arrange
-  const { reviews, id, save, read } = folder(t, { reply: { summary: 'Reworded the finding.', text: 'Soil was damp after two days of rain.' } });
+  const { reviews, id, save, read } = folder(t, { reply: { summary: 'Reworded the finding.', text: 'Soil was damp after the rain.' } });
   save('site.pdf', textPdf('Soil was dry at the east trench.'));
   reviews.approve(id, me);
   save('site.pdf', textPdf('Soil was damp at the east trench.'));
@@ -329,17 +329,18 @@ test('A PDF\'s changes are its passages, and a backslash prompt there leaves Cha
   // Act
   const file = reviews.file(id, 'site.pdf', me.id);
   const value = file.values.find((candidate) => candidate.kind === 'modified');
-  const { file: asked } = await reviews.ask(id, { path: 'site.pdf', anchor: { kind: 'value', place: value.place, label: value.label, value: value.after },
-    prompt: '\\ say it rained for two days' }, me);
+  const { file: asked } = await reviews.ask(id, { path: 'site.pdf', anchor: { kind: 'value', objectId: value.objectId, place: value.place,
+    label: value.label, value: value.after }, prompt: '\\ say it rained' }, me);
 
   // Assert
-  assert.deepEqual([file.kind, file.writable, value.kind, value.place], ['values', false, 'modified', 'Page 1']);
+  assert.deepEqual([file.kind, file.writable, value.kind, value.place], ['values', true, 'modified', 'Page 1']);
   assert.match(value.before, /dry/);
   assert.match(value.after, /damp/);
   const thread = asked.threads[0];
-  assert.deepEqual([thread.state, thread.comments.at(-1).suggestion.after], ['open', 'Soil was damp after two days of rain.'],
-    'the suggestion waits to be made in the file\'s own app');
-  assert.deepEqual(read('site.pdf'), bytes, 'the PDF is untouched');
+  assert.deepEqual([thread.state, thread.applied.by.name, thread.comments.at(-1).suggestion.after],
+    ['applied', 'ChatGPT', 'Soil was damp after the rain.']);
+  assert.deepEqual(read('site.pdf').subarray(0, bytes.length), bytes, 'the PDF keeps its own bytes, with the change added after them');
+  assert.ok(asked.spots.some((part) => part.value === 'Soil was damp after the rain.'));
 });
 
 test('A backslash prompt about a whole .xls has ChatGPT change the number, recorded as its edit and pinned to the cell', async (t) => {

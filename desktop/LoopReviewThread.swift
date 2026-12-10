@@ -17,6 +17,8 @@ struct LoopReviewPlace: Equatable {
     let label: String?
     /// What the place reads now, to start a suggested change from.
     let current: String?
+    /// The whole passage when `current` is words highlighted in it: a suggested change replaces those words in it.
+    var whole: String? = nil
 
     static func == (left: LoopReviewPlace, right: LoopReviewPlace) -> Bool { left.key == right.key }
 

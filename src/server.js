@@ -75,7 +75,7 @@ export function createApplication(overrides = {}) {
   const connections = new ConnectionService({ db, timeline, dependencies, workspace, config, fetchImpl: overrides.fetch });
   const loop = new LoopService({ timeline, dependencies, terminal, workspace, objectShares });
   const writing = new WritingService({ workspace, dependencies, config });
-  const reviews = new ReviewService({ timeline, writing });
+  const reviews = new ReviewService({ timeline, writing, ...(overrides.reviewWriters ? { writers: overrides.reviewWriters } : {}) });
   // What an AI wrote into each file, kept as saves are recorded.
   const authorship = new AuthorshipService({ db, timeline, config });
   timeline.authorship = authorship;

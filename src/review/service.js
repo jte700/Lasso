@@ -16,9 +16,11 @@ import { FolderReview, editedFiles, reviewRange, writable } from './folder-revie
 import { EDIT_INSTRUCTIONS, cellEdits, editRequest, lineEdits, parseAnswer, suggestedText } from './ai-edit.js';
 import { replaceLines, setDelimitedCell, setWorkbookCells } from './file-edits.js';
 import { setLegacyWorkbookCells } from './legacy-workbook.js';
+import { checkWritten } from './read-back.js';
 import { ReviewRecords } from './records.js';
 import { cellAddress, cellValue } from './sheet-diff.js';
 import { findLine, linesOf } from './text-diff.js';
+import { VALUE_WRITERS, valueWriter } from './writers.js';
 
 /** A CSV, .xlsx or .xls with cells set: edits are { sheet, row, column, value }. */
 function writeCells(file, bytes, edits) {
@@ -40,13 +42,14 @@ export const CHATGPT = Object.freeze({ id: 'agent:chatgpt', displayName: 'ChatGP
 export const LONGEST_PROMPT = 4000;
 
 export class ReviewService {
-  /** @param {{ timeline: object, writing?: object }} context */
-  constructor({ timeline, writing = null }) {
+  /** @param {{ timeline: object, writing?: object, writers?: object[] }} context */
+  constructor({ timeline, writing = null, writers = VALUE_WRITERS }) {
     this.timeline = timeline;
     this.db = timeline.db;
     this.writing = writing;
+    this.writers = writers;
     this.records = new ReviewRecords({ db: this.db, timeline });
-    this.reviews = new FolderReview({ db: this.db, timeline, records: this.records });
+    this.reviews = new FolderReview({ db: this.db, timeline, records: this.records, writers });
   }
 
   /** The switched-on folders, each with how much is waiting in its review and which files (the first that a review lists). */
@@ -122,6 +125,7 @@ export class ReviewService {
     if (shown.state === 'applied') return { file: view };
     const project = this.timeline.getProject(thread.projectId);
     const file = this.timeline.snapshotFile(project.currentSnapshotId, thread.path);
+    if (shown.anchor?.kind === 'value' && valueWriter(this.writers, file)) return this.applyValue(thread, shown, file, actor);
     if (!writable(file)) {
       throw new HttpError(409, 'Lasso can’t write this kind of file. Make the change in its own app; once it is saved, the suggestion shows as applied.');
     }
@@ -136,6 +140,32 @@ export class ReviewService {
     }
     this.write(thread.projectId, file, this.edited(file, bytes, shown.position, shown.suggestion.after), actor);
     this.records.markApplied(threadId, actor);
+    return { file: this.file(thread.projectId, thread.path, actor.id) };
+  }
+
+  /**
+   * The new bytes of a file with a value note's part changed by its kind's
+   * writer, read back to check that only that part changed.
+   */
+  writtenValue(file, bytes, part, before, after) {
+    const writer = valueWriter(this.writers, file);
+    if (!writer) throw new HttpError(409, 'Lasso can\u2019t write this kind of file. Make the change in its own app.');
+    const edit = { objectId: part.objectId ?? null, spot: part.spot ?? null, place: part.place ?? null, label: part.label ?? null, before, after };
+    const changed = writer.write(bytes, file, edit);
+    checkWritten(file, bytes, changed, edit);
+    return changed;
+  }
+
+  /** Applies a note on a part of a PDF, deck or drawing through its kind's writer, as the person's own edit. */
+  applyValue(thread, shown, file, actor) {
+    if (!shown.position) throw new HttpError(409, 'The part this was suggested for has changed since. Look at it again before applying.');
+    if (shown.suggestion.before != null && shown.current !== shown.suggestion.before) {
+      throw new HttpError(409, `${shown.place ?? 'That part'} has changed since this was suggested. Look at it again before applying.`);
+    }
+    const bytes = this.timeline.blobs.get(file.contentHash);
+    const changed = this.writtenValue(file, bytes, shown.position, shown.current, shown.suggestion.after);
+    this.write(thread.projectId, file, changed, actor);
+    this.records.markApplied(thread.id, actor);
     return { file: this.file(thread.projectId, thread.path, actor.id) };
   }
 
@@ -236,6 +266,10 @@ export class ReviewService {
       const result = suggestedText(answer);
       suggestion = { before: place.value ?? null, after: result.text };
       summary = result.summary;
+      // A part of a file Lasso has a writer for is changed at once, like a line or a cell.
+      if (place.kind === 'value' && valueWriter(this.writers, file)) {
+        changed = this.writtenValue(file, bytes, place, place.value ?? null, result.text);
+      }
     }
 
     let executionId = null;
