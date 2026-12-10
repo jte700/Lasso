@@ -776,6 +776,27 @@ final class LoopStore: ObservableObject {
                       completion: @escaping (AssistModelPreview?) -> Void) -> URLSessionDataTask? {
         let key = source.contentHash.map { $0 + "#" + (elementId ?? "") }
         if let key, let cached = previews[key] { completion(cached); return nil }
+        return filePreview(source, elementId: elementId) { [weak self] preview in
+            let model = preview.flatMap(AssistModelPreview.init(json:))
+            if let model, let key {
+                if self?.previews.count ?? 0 >= Self.cachedPreviews { self?.previews.removeAll() }
+                self?.previews[key] = model
+            }
+            completion(model)
+        }
+    }
+
+    /// A LandXML file whole: its plan when it states coordinates, and its property tables.
+    @discardableResult
+    func landXmlPreview(_ source: LoopSource, completion: @escaping (LoopLandXml?) -> Void) -> URLSessionDataTask? {
+        filePreview(source) { preview in completion(preview.flatMap(LoopLandXml.init(json:))) }
+    }
+
+    /// The preview the server draws of a whole file in the folder's current
+    /// version, as JSON, delivered on the main thread; nil when there is none.
+    @discardableResult
+    private func filePreview(_ source: LoopSource, elementId: String? = nil,
+                             completion: @escaping ([String: Any]?) -> Void) -> URLSessionDataTask? {
         guard let serverURL, let snapshot = directory(source.directoryId)?.snapshotId,
               var components = URLComponents(url: serverURL.appendingPathComponent("api/snapshots/\(snapshot)/preview"),
                                              resolvingAgainstBaseURL: false) else { completion(nil); return nil }
@@ -785,21 +806,19 @@ final class LoopStore: ObservableObject {
         var request = URLRequest(url: url)
         // A large model takes the reader a while; the viewer says it is reading.
         request.timeoutInterval = Self.modelTimeout
-        let task = session.dataTask(with: LocalAPIAuth.authorized(request)) { [weak self] data, _, error in
+        let task = session.dataTask(with: LocalAPIAuth.authorized(request)) { data, _, error in
             if (error as NSError?)?.code == NSURLErrorCancelled { return }
             let body = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-            let model = (body?["preview"] as? [String: Any]).flatMap(AssistModelPreview.init(json:))
             if let error { NSLog("The Loop could not read the model %@: %@", source.path, error.localizedDescription) }
-            DispatchQueue.main.async {
-                if let model, let key {
-                    if self?.previews.count ?? 0 >= Self.cachedPreviews { self?.previews.removeAll() }
-                    self?.previews[key] = model
-                }
-                completion(model)
-            }
+            DispatchQueue.main.async { completion(body?["preview"] as? [String: Any]) }
         }
         task.resume()
         return task
+    }
+
+    /// The file a native CAD file was exported to, beside it in its folder, which Lasso can draw.
+    func export(of source: LoopSource) -> LoopSource? {
+        LoopNativeCAD.export(of: source, among: sourcesByDirectory[source.directoryId] ?? [])
     }
 
     /// A workbook's cells as Lasso reads them; nil when it has none to show,

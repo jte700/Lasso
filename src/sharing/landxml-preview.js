@@ -9,7 +9,7 @@
 import path from 'node:path';
 import { extractLandXmlDocument, isLandXmlContent } from '../dependencies/landxml-extraction.js';
 import { buildLandXmlPlan } from './landxml-plan.js';
-import { columnName, landXmlTable, rowName, tableKind } from './landxml-table.js';
+import { columnName, landXmlTable, landXmlTables, rowName, tableKind } from './landxml-table.js';
 
 const CITED_TEXT_LENGTH = 1200;
 
@@ -103,6 +103,20 @@ export function buildLandXmlPreview(content, anchor, context) {
   if (plan) return { ...plan, ...told, location: cited ? table?.location ?? cited.label : 'Plan view' };
   if (table) return { ...table, ...told };
   return outlinePreview(page, facts, cited, context);
+}
+
+/**
+ * A whole LandXML file as a reviewer looks it over: its plan when it states
+ * coordinates, and every property table it fills either way. Null when Lasso
+ * reads no value from it.
+ */
+export function buildLandXmlOverview(content) {
+  const buffer = Buffer.isBuffer(content) ? content : Buffer.from(String(content ?? ''));
+  const page = extractLandXmlDocument(buffer).pages[0];
+  if (!page?.annotations.length) return null;
+  const overview = { format: 'landxml', title: projectTitle(page.title), tables: landXmlTables(page.annotations) };
+  const plan = buildLandXmlPlan(buffer);
+  return plan ? { ...plan, ...overview } : { kind: 'property-tables', ...overview };
 }
 
 function outlinePreview(page, facts, cited, context) {

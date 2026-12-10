@@ -348,6 +348,12 @@ struct LoopFileViewer: View {
     @State private var request: URLSessionDataTask?
     /// A model or drawing still being read after a few seconds.
     @State private var slow = false
+    @State private var landXml: LoopLandXml?
+    /// A LandXML file with a plan shows its property tables instead.
+    @State private var landXmlTables = false
+    /// The export drawn in place of a native CAD file, and whether it is still being fetched.
+    @State private var standIn: LoopStandIn?
+    @State private var lookingForExport = false
     /// Quick Look's rendering of a workbook's own layout, instead of its cells.
     @AppStorage("LoopSheetLayout") private var originalLayout = false
     @Environment(\.colorScheme) private var colorScheme
@@ -357,16 +363,18 @@ struct LoopFileViewer: View {
     private var kind: LoopViewerKind { failed ? .quickLook : LoopViewerKind.choose(for: source) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if LoopViewerKind.choose(for: source) == .sheet && !failed {
-                LoopFilterBar {
-                    LoopSegmented(selection: $originalLayout, options: [(false, "Cells"), (true, "Original Layout")])
-                        .help("Cells shows what Lasso reads from each cell; Original Layout shows the file as Quick Look draws it")
+        Group {
+            if let standIn {
+                VStack(spacing: 0) {
+                    LoopFilterBar {
+                        Text(LoopNativeCAD.note(for: source, export: standIn.source) ?? "")
+                            .font(LoopTheme.captionFont).foregroundStyle(LoopTheme.secondaryInk).lineLimit(1)
+                    }
+                    // The export is a file of its own, drawn as its kind is.
+                    AnyView(LoopFileViewer(store: store, source: standIn.source, url: standIn.url, citedCell: $citedCell))
                 }
-            }
-            ZStack(alignment: .bottom) {
-                viewer
-                notes
+            } else {
+                shown
             }
         }
         .onAppear(perform: load)
@@ -376,9 +384,35 @@ struct LoopFileViewer: View {
         .onChange(of: focus) { _ in findCitedCell() }
     }
 
+    private var shown: some View {
+        VStack(spacing: 0) {
+            if LoopViewerKind.choose(for: source) == .sheet && !failed {
+                LoopFilterBar {
+                    LoopSegmented(selection: $originalLayout, options: [(false, "Cells"), (true, "Original Layout")])
+                        .help("Cells shows what Lasso reads from each cell; Original Layout shows the file as Quick Look draws it")
+                }
+            }
+            if kind == .landxml, landXml?.plan != nil, landXml?.tables.isEmpty == false {
+                LoopFilterBar {
+                    LoopSegmented(selection: $landXmlTables, options: [(false, "Plan"), (true, "Tables")])
+                        .help("Plan draws what the file places; Tables lists its pipes, structures, parcels and the rest")
+                }
+            }
+            ZStack(alignment: .bottom) {
+                viewer
+                notes
+            }
+        }
+    }
+
+    /// A LandXML plan, while it is the one shown.
+    private var landXmlPlan: AssistModelPreview? { landXmlTables ? nil : landXml?.plan }
+
     @ViewBuilder
     private var viewer: some View {
         switch kind {
+        case .quickLook where lookingForExport:
+            loading("Reading the model\u{2026}")
         case .quickLook:
             // PDFs always open in PDFKit, so a review link can turn to its page
             // without swapping viewers under it.
@@ -423,6 +457,14 @@ struct LoopFileViewer: View {
             } else {
                 loading("Reading the drawing\u{2026}")
             }
+        case .landxml:
+            if let landXmlPlan {
+                LoopPlanView(model: landXmlPlan, resetToken: reset).background(LoopTheme.card)
+            } else if let landXml {
+                LoopPropertyTablesView(tables: landXml.tables)
+            } else {
+                loading("Reading the survey\u{2026}")
+            }
         }
     }
 
@@ -445,8 +487,15 @@ struct LoopFileViewer: View {
             .font(LoopTheme.captionFont)
             .loopTooltip()
             .padding(.bottom, 14)
+        } else if kind == .quickLook, !lookingForExport, let note = LoopNativeCAD.note(for: source, export: nil) {
+            Text(note)
+                .font(LoopTheme.captionFont)
+                .lineLimit(3)
+                .frame(maxWidth: 520)
+                .loopTooltip()
+                .padding(.bottom, 14)
         }
-        if let hint = kind.hint, scene != nil || plan != nil {
+        if let hint = kind.hint, scene != nil || plan != nil || landXmlPlan != nil {
             HStack(spacing: 10) {
                 Text(hint).foregroundStyle(LoopTheme.onTooltipSecondary)
                 Button { reset += 1 } label: {
@@ -506,6 +555,7 @@ struct LoopFileViewer: View {
     private func load() {
         request?.cancel()
         slow = false
+        if drawExport() { return }
         loadPassageChanges()
         switch LoopViewerKind.choose(for: source) {
         case .quickLook:
@@ -543,14 +593,36 @@ struct LoopFileViewer: View {
             request = store.modelPreview(source, elementId: focus?.anchor?.elementId) { model in
                 if let model { plan = model } else { failed = true }
             }
+        case .landxml:
+            noteIfSlow()
+            request = store.landXmlPreview(source) { found in
+                if let found { landXml = found } else { failed = true }
+            }
         }
+    }
+
+    /// Draws the export of a native CAD file in its place, when its folder has one; false when it has none.
+    private func drawExport() -> Bool {
+        guard standIn == nil, !failed, let export = store.export(of: source) else { return false }
+        lookingForExport = true
+        store.resolveFile(export) { result in
+            lookingForExport = false
+            if case .success(let url) = result { standIn = LoopStandIn(source: export, url: url) }
+        }
+        return true
     }
 
     private func noteIfSlow() {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.slowAfter) {
-            if scene == nil && plan == nil && !failed { slow = true }
+            if scene == nil && plan == nil && landXml == nil && !failed { slow = true }
         }
     }
+}
+
+/// The file drawn in place of one Lasso can't open, with where it is on this Mac.
+struct LoopStandIn {
+    let source: LoopSource
+    let url: URL
 }
 
 struct LoopDirectorySummary: View {

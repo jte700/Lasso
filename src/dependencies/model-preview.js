@@ -2,12 +2,15 @@ import path from 'node:path';
 import { buildIfcPlan } from './ifc-geometry.js';
 import { buildDxfPlan } from './dxf-geometry.js';
 import { buildStepView } from './step-geometry.js';
+import { buildLandXmlOverview, isLandXmlFile } from '../sharing/landxml-preview.js';
 
 /** Render only the supplied, versioned bytes and the indexed element identity:
  * an IFC product or DXF entity (plan view), or a STEP part and measured
- * feature (isometric view). */
+ * feature (isometric view). A LandXML file is drawn whole: its plan when it
+ * states coordinates, and its property tables. */
 export async function buildModelPreview(file, source = {}) {
   const extension = path.extname(file?.path ?? '').toLowerCase();
+  if (file?.content && isLandXmlFile(file)) return buildLandXmlOverview(file.content);
   if (!file?.content || !['.ifc', '.dxf', '.step', '.stp'].includes(extension)) return null;
   const anchor = source.anchor ?? {};
   const metadata = source.metadata ?? {};
