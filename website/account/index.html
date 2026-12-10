@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Account · Lasso</title>
+<meta name="description" content="Sign in to your Lasso account, or make one.">
+<meta name="robots" content="noindex">
+<link rel="canonical" href="https://www.mylasso.ca/account/">
+<meta name="theme-color" content="#0b0b0a">
+<meta property="og:title" content="Account · Lasso">
+<meta property="og:description" content="Sign in to your Lasso account, or make one.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://www.mylasso.ca/account/">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:site" content="@typelasso">
+<link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml">
+<script>/* light or dark follows the system setting, and keeps in step if it changes */
+(function(){var d=document.documentElement,m=matchMedia('(prefers-color-scheme: light)');try{localStorage.removeItem('lasso.theme')}catch(e){}var apply=function(){var t=m.matches?'light':'dark';d.dataset.theme=t;var c=document.querySelector('meta[name=theme-color]');if(c)c.content=t==='light'?'#ffffff':'#0b0b0a'};apply();m.addEventListener('change',function(){apply();document.dispatchEvent(new CustomEvent('lasso:theme'))})})();
+['pagereveal','pageswap'].forEach(function(n){addEventListener(n,function(e){var v=e.viewTransition;if(v){v.ready.catch(function(){});v.finished.catch(function(){})}})})</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="/assets/css/site.css">
+<link rel="stylesheet" href="/assets/css/trial.css">
+<link rel="stylesheet" href="/assets/css/pages.css">
+
+<script defer src="/assets/js/data.js"></script>
+<script defer src="/assets/js/core.js"></script>
+<script defer src="/assets/js/account.js"></script>
+<link rel="stylesheet" href="/assets/css/account.css">
+
+</head>
+<body class="trial">
+<a class="sr" href="#main">Skip to content</a>
+<header class="nav">
+  <a class="brand" href="/" aria-label="Lasso, home"><img class="logo-tile" src="/assets/img/logo.svg" width="30" height="30" alt=""><span>Lasso</span></a>
+  <nav class="nav-links" aria-label="Main">
+    <a class="nav-link" href="/">Home</a>
+    <a class="nav-link" href="/security/">Security</a>
+    <a class="nav-link" href="/benchmarks/">Benchmarks</a>
+    <a class="nav-link" href="/mcp/">MCP</a>
+    <a class="nav-link" href="/loop/">The Loop</a>
+  </nav>
+  <div class="nav-tools">
+    <button class="icon-btn slop" type="button" data-action="palette" aria-label="Search the site"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg><span class="tip" aria-hidden="true"><kbd data-mod>⌘</kbd><kbd>K</kbd></span></button>
+    <a class="btn btn--ink btn--sm" href="/download/">Download</a>
+    <button class="icon-btn slop nav-burger" type="button" data-action="menu" aria-label="Menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 9h14M5 15h14"/></svg></button>
+  </div>
+</header>
+<main id="main">
+
+<section class="page-hero"><div class="wrap"><nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="/">Home</a></li><li aria-current="page">Account</li></ol></nav><p class="eyebrow" id="acct-eyebrow">Account</p><h1 class="h1" id="acct-title">Your Lasso account</h1><p class="lead" id="acct-lead">One account for Lasso on each of your computers. Your files never come here.</p></div></section>
+<section class="section section--tight"><div class="wrap">
+  <div class="acct" aria-live="polite">
+    <p class="acct-loading" data-view="loading">Checking whether you are signed in…</p>
+
+    <form class="acct-card" data-view="signin" hidden novalidate>
+      <h2 class="h3">Sign in</h2>
+      <div class="field"><label for="si-email">Email</label><input id="si-email" name="email" type="email" autocomplete="username" required></div>
+      <div class="field"><div class="field-top"><label for="si-password">Password</label><button class="acct-link" type="button" data-go="forgot">Forgot password?</button></div><input id="si-password" name="password" type="password" autocomplete="current-password" required></div>
+      <p class="acct-error" role="alert" hidden></p>
+      <button class="btn btn--pop" type="submit">Sign in</button>
+      <p class="acct-switch">New to Lasso? <button class="acct-link" type="button" data-go="signup">Make an account</button></p>
+    </form>
+
+    <form class="acct-card" data-view="signup" hidden novalidate>
+      <h2 class="h3">Make an account</h2>
+      <div class="field"><label for="su-name">Name</label><input id="su-name" name="name" type="text" autocomplete="name" maxlength="80"></div>
+      <div class="field"><label for="su-email">Email</label><input id="su-email" name="email" type="email" autocomplete="email" required></div>
+      <div class="field"><label for="su-password">Password</label><input id="su-password" name="password" type="password" autocomplete="new-password" minlength="8" required><small>At least 8 characters. A long phrase is easier to remember than a short jumble.</small></div>
+      <p class="acct-error" role="alert" hidden></p>
+      <button class="btn btn--pop" type="submit">Make account</button>
+      <p class="acct-switch">Already have one? <button class="acct-link" type="button" data-go="signin">Sign in</button></p>
+    </form>
+
+    <form class="acct-card" data-view="verify" hidden novalidate>
+      <h2 class="h3">Check your email</h2>
+      <p>We sent a six-digit code to <strong data-email></strong>. It works for 10 minutes.</p>
+      <div class="field"><label for="vf-code">Code</label><input id="vf-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div>
+      <p class="acct-error" role="alert" hidden></p>
+      <button class="btn btn--pop" type="submit">Confirm</button>
+      <p class="acct-switch">No email? <button class="acct-link" type="button" data-action="resend">Send another code</button></p>
+    </form>
+
+    <form class="acct-card" data-view="forgot" hidden novalidate>
+      <h2 class="h3">Forgot your password?</h2>
+      <p>We will email you a code to choose a new one.</p>
+      <div class="field"><label for="fg-email">Email</label><input id="fg-email" name="email" type="email" autocomplete="username" required></div>
+      <p class="acct-error" role="alert" hidden></p>
+      <button class="btn btn--pop" type="submit">Email me a code</button>
+      <p class="acct-switch"><button class="acct-link" type="button" data-go="signin">Back to sign in</button></p>
+    </form>
+
+    <form class="acct-card" data-view="reset" hidden novalidate>
+      <h2 class="h3">Choose a new password</h2>
+      <p>If <strong data-email></strong> has an account, we sent it a six-digit code.</p>
+      <div class="field"><label for="rs-code">Code</label><input id="rs-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div>
+      <div class="field"><label for="rs-password">New password</label><input id="rs-password" name="password" type="password" autocomplete="new-password" minlength="8" required><small>Choosing one signs you out everywhere else.</small></div>
+      <p class="acct-error" role="alert" hidden></p>
+      <button class="btn btn--pop" type="submit">Set password</button>
+    </form>
+
+    <div class="acct-card" data-view="authorize" hidden>
+      <h2 class="h3">Sign in to <span data-app>Lasso</span>?</h2>
+      <p><span data-app>Lasso</span> on this computer will be signed in as <strong data-email></strong> and will see your account's name and email. You can sign it out here at any time.</p>
+      <p class="acct-error" role="alert" hidden></p>
+      <div class="dls"><button class="btn btn--pop" type="button" data-action="allow">Continue</button><button class="btn" type="button" data-action="deny">Not now</button></div>
+      <p class="acct-switch">Not you? <button class="acct-link" type="button" data-action="switch">Use another account</button></p>
+    </div>
+
+    <div class="acct-card acct-card--wide" data-view="account" hidden>
+      <div class="acct-who">
+        <div><h2 class="h3" data-name></h2><p data-email></p></div>
+        <button class="btn btn--sm" type="button" data-action="signout">Sign out</button>
+      </div>
+
+      <form class="acct-row" data-form="rename" novalidate>
+        <div class="field"><label for="ac-name">Name</label><input id="ac-name" name="name" type="text" autocomplete="name" maxlength="80"></div>
+        <button class="btn btn--sm" type="submit">Save</button>
+      </form>
+
+      <section class="acct-sessions">
+        <div class="field-top"><h3 class="acct-h">Signed in</h3><button class="acct-link" type="button" data-action="signout-others">Sign out everywhere else</button></div>
+        <ul data-sessions></ul>
+      </section>
+
+      <details class="acct-more">
+        <summary>Change password</summary>
+        <form data-form="password" novalidate>
+          <div class="field"><label for="pw-current">Current password</label><input id="pw-current" name="current" type="password" autocomplete="current-password" required></div>
+          <div class="field"><label for="pw-new">New password</label><input id="pw-new" name="password" type="password" autocomplete="new-password" minlength="8" required><small>Changing it signs you out everywhere else.</small></div>
+          <p class="acct-error" role="alert" hidden></p>
+          <button class="btn btn--sm" type="submit">Change password</button>
+        </form>
+      </details>
+
+      <details class="acct-more">
+        <summary>Delete account</summary>
+        <form data-form="delete" novalidate>
+          <p>This deletes your account and signs out every computer. Links you already shared stay until they expire. It cannot be undone.</p>
+          <div class="field"><label for="dl-password">Password</label><input id="dl-password" name="password" type="password" autocomplete="current-password" required></div>
+          <p class="acct-error" role="alert" hidden></p>
+          <button class="btn btn--sm acct-danger" type="submit">Delete my account</button>
+        </form>
+      </details>
+    </div>
+  </div>
+  <noscript><p class="note">Signing in needs JavaScript.</p></noscript>
+</div></section>
+
+
+</main>
+<footer class="footer">
+  <div class="wrap">
+    <div class="footer-grid footer-grid--5">
+      <div><a class="brand" href="/"><img class="logo-tile" src="/assets/img/logo.svg" width="30" height="30" alt=""><span>Lasso</span></a><p>Autocomplete from your own files, with the source attached.</p></div>
+      <div><h5>Product</h5><ul>
+        <li><a href="/product/">All features</a></li><li><a href="/product/autocomplete/">Autocomplete</a></li><li><a href="/product/picker/">Cell and passage picker</a></li><li><a href="/product/ai-writer/">AI writer</a></li><li><a href="/product/provenance/">Provenance</a></li><li><a href="/product/sharing/">Sharing</a></li></ul></div>
+      <div><h5>For your work</h5><ul>
+        <li><a href="/finance/">Finance and accounting</a></li><li><a href="/security/">Security</a></li><li><a href="/loop/">The Loop</a></li><li><a href="/download/">Download</a></li><li><a href="/product/#keys">Keyboard shortcuts</a></li></ul></div>
+      <div><h5>Evidence</h5><ul>
+        <li><a href="/benchmarks/">Benchmarks</a></li><li><a href="/mcp/">Lasso MCP</a></li><li><a href="/mcp/#calc">Savings calculator</a></li><li><a href="/sources/">Sources</a></li></ul></div>
+      <div><h5>Company</h5><ul>
+        <li><a href="/contact/">Contact</a></li><li><a href="/privacy/">Privacy</a></li><li><a href="/terms/">Terms</a></li><li><a href="https://x.com/typelasso" rel="noopener">X, @typelasso</a></li><li><a href="https://github.com/jte700/Lasso" rel="noopener">GitHub</a></li></ul></div>
+    </div>
+    <div class="footer-base"><span>© 2026 Lasso · Ontario, Canada · support@mylasso.ca</span><span>Press <kbd data-mod>⌘</kbd><kbd>K</kbd> to search</span></div>
+  </div>
+</footer>
+</body>
+</html>

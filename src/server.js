@@ -16,6 +16,7 @@ import { RemovableDriveService } from './drives/service.js';
 import { createTerminal } from './terminal/service.js';
 import { WorkspaceService } from './workspace.js';
 import { ConnectionService } from './connections/service.js';
+import { AccountLink } from './account/account-link.js';
 import { LoopService } from './loop/service.js';
 import { ReviewService } from './review/service.js';
 import { WritingService } from './writing/service.js';
@@ -94,7 +95,9 @@ export function createApplication(overrides = {}) {
   retention.start();
   compaction.start();
   connections.start();
-  const handle = createRequestHandler(timeline, rfi, dependencies, config, objectShares, terminal, workspace, connections, loop, writing, reviews, authorship);
+  // This Lasso's Lasso account, signed in through the browser.
+  const account = new AccountLink({ dataDir: config.dataDir, baseUrl: config.accountBaseUrl, port: () => config.port, fetchImpl: overrides.fetch });
+  const handle = createRequestHandler(timeline, rfi, dependencies, config, objectShares, terminal, workspace, connections, loop, writing, reviews, authorship, account);
   objectShares.publisher = new HostedSharePublisher({ config, db, handler: handle });
   const server = http.createServer((request, response) => {
     if (!isBackgroundPoll(request)) caches.active();
@@ -118,6 +121,7 @@ export function createApplication(overrides = {}) {
     writing,
     reviews,
     authorship,
+    account,
     retention,
     compaction,
     server,

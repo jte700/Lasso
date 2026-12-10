@@ -1,0 +1,11 @@
+{
+  "name": "lasso-website",
+  "private": true,
+  "description": "mylasso.ca: the static pages and the Vercel functions in api/. Only the accounts functions need a package (pg).",
+  "scripts": {
+    "migrate": "node db/migrate.mjs"
+  },
+  "dependencies": {
+    "pg": "8.23.1"
+  }
+}

@@ -7,6 +7,10 @@ To view it on a Mac: double-click "Open Lasso site.command" (if macOS blocks it,
 
 Anywhere else: in this folder run  python3 -m http.server 8765  and visit http://localhost:8765.
 
+Accounts (/account/ and /api/account) need Postgres: set DATABASE_URL on the Vercel project and run the migrations once with
+  npm install && DATABASE_URL=... npm run migrate
+in this folder (again whenever db/migrations gains a file). See docs/accounts.md in the repository.
+
 Opening index.html directly will not work fully; the browser blocks the 3D mascot and the demos without a local server. An internet connection is needed for the fonts and the 3D mascot library. The waitlist and share links need the Vercel functions in api/, so they only work when deployed.
 
 The homepage's films are drawn to look like screen recordings of Lasso, close up on a corner of the window with
