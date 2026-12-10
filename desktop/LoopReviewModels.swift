@@ -245,6 +245,8 @@ struct LoopReviewThread: Decodable, Equatable, Identifiable {
         var value: String? = nil
         var place: String? = nil
         var label: String? = nil
+        /// The part of a PDF, deck or drawing a value note was left on.
+        var objectId: String? = nil
     }
     struct Position: Decodable, Equatable {
         var line: Int? = nil
@@ -253,6 +255,9 @@ struct LoopReviewThread: Decodable, Equatable, Identifiable {
         var column: Int? = nil
         var place: String? = nil
         var label: String? = nil
+        /// The part of a PDF, deck or drawing the note is on, and where it sits.
+        var objectId: String? = nil
+        var spot: LoopReviewFileView.Spot? = nil
     }
     struct Mark: Decodable, Equatable {
         let at: Date?
@@ -354,6 +359,40 @@ struct LoopReviewFileView: Decodable, Equatable {
         let before: String?
         let after: String?
         var recalculated: Bool? = nil
+        /// The object the value is now, and where it sits in the file.
+        var objectId: String? = nil
+        var spot: Spot? = nil
+    }
+    /// Where a part sits: a page or slide and a box on it as shares from its top left, a Word paragraph, or a drawing's element.
+    struct Spot: Decodable, Equatable {
+        struct Box: Decodable, Equatable {
+            let x: Double
+            let y: Double
+            let width: Double
+            let height: Double
+
+            func contains(_ point: CGPoint) -> Bool {
+                point.x >= x && point.x <= x + width && point.y >= y && point.y <= y + height
+            }
+            var area: Double { width * height }
+        }
+        var page: Int? = nil
+        var slide: Int? = nil
+        var paragraph: Double? = nil
+        var elementId: String? = nil
+        var property: String? = nil
+        var bbox: Box? = nil
+    }
+    /// A part of a file a note can sit on, as it reads now.
+    struct Part: Decodable, Equatable, Identifiable {
+        let objectId: String
+        var versionId: String? = nil
+        var place: String? = nil
+        var label: String? = nil
+        var value: String? = nil
+        var spot: Spot? = nil
+
+        var id: String { objectId }
     }
     struct Size: Decodable, Equatable {
         let before: Int?
@@ -378,11 +417,40 @@ struct LoopReviewFileView: Decodable, Equatable {
     let sheet: Grid?
     let values: [Value]?
     let valueCount: Int
+    /// Every part of a PDF, deck or drawing as it reads now, so a note can sit on any of them.
+    var spots: [Part]? = nil
     let threads: [LoopReviewThread]
 
     private struct Envelope: Decodable { let file: LoopReviewFileView }
     static func decode(_ data: Data) throws -> LoopReviewFileView {
         try LoopOverview.decoder().decode(Envelope.self, from: data).file
+    }
+}
+
+/// A passage drawn on a page.
+struct LoopNoteMark: Equatable {
+    enum Tone { case plain, changed, chosen, lit }
+    let objectId: String
+    /// The page, when the part's reader knew it (a PDF page, a slide); otherwise its words are looked for in every page.
+    let page: Int?
+    /// Where on the page, when the reader knew; otherwise found on the page by `words`.
+    let box: LoopReviewFileView.Spot.Box?
+    let tone: Tone
+    /// Open notes on it; a pin shows when there are any, or a tick once all are closed.
+    let notes: Int
+    let closed: Bool
+    /// A part's words, looked for on the pages when its reader gave no box.
+    var words: String? = nil
+
+    /// The box on a page whose crop box is `bounds`, in PDF page space (origin bottom left).
+    static func rect(_ box: LoopReviewFileView.Spot.Box, in bounds: CGRect) -> CGRect {
+        CGRect(x: bounds.minX + box.x * bounds.width, y: bounds.maxY - (box.y + box.height) * bounds.height,
+               width: box.width * bounds.width, height: box.height * bounds.height)
+    }
+
+    /// A point on a page as shares of its crop box from the top left, as spots are given.
+    static func share(_ point: CGPoint, in bounds: CGRect) -> CGPoint {
+        CGPoint(x: (point.x - bounds.minX) / bounds.width, y: (bounds.maxY - point.y) / bounds.height)
     }
 }
 

@@ -578,6 +578,22 @@ struct LoopReviewFileArea: View {
                 LoopReviewPinned(model: model, store: store, file: view, threads: loose, place: nil, composing: $composing, send: send)
             }
             switch view.kind {
+            case "values" where LoopReviewCanvas.shows(view):
+                if let source = LoopReviewWholeFile.source(for: view, directoryId: directoryId, store: store) {
+                    LoopReviewCanvas(model: model, store: store, file: view, source: source, composing: $composing, send: send)
+                }
+                if let values = view.values, !values.isEmpty {
+                    LoopReviewChangedFold(count: view.valueCount) {
+                        LoopReviewValuesBody(model: model, store: store, file: view, values: values, composing: $composing, send: send)
+                    }
+                }
+            case "values" where view.fileType == "drawing" && view.spots?.isEmpty == false:
+                LoopReviewPartsBody(model: model, store: store, file: view, composing: $composing, send: send)
+                if let values = view.values, !values.isEmpty {
+                    LoopReviewChangedFold(count: view.valueCount) {
+                        LoopReviewValuesBody(model: model, store: store, file: view, values: values, composing: $composing, send: send)
+                    }
+                }
             case "lines" where view.lines != nil:
                 LoopReviewLinesBody(model: model, store: store, file: view, lines: view.lines!, composing: $composing, send: send)
             case "sheet" where view.sheet != nil:
@@ -641,7 +657,14 @@ struct LoopReviewFileArea: View {
             model.ask(path: file.path, anchor: place.anchor, prompt: text) { _ in }
             return
         }
-        let suggested: [String: Any]? = suggestion.map { ["before": place.current ?? NSNull(), "after": $0] }
+        let suggested: [String: Any]? = suggestion.map { after in
+            // Words highlighted in a passage are changed in it, so the suggestion is the whole passage as it would read.
+            if let whole = place.whole, let piece = place.current {
+                let changed = whole.range(of: piece).map { whole.replacingCharacters(in: $0, with: after) } ?? after
+                return ["before": whole, "after": changed]
+            }
+            return ["before": place.current ?? NSNull(), "after": after]
+        }
         model.comment(path: file.path, anchor: place.anchor, body: text, suggestion: suggested) { _ in }
     }
 }

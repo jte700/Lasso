@@ -8381,5 +8381,19 @@ do {
           "saving one group's order keeps the other group's ids")
 }
 
+// A note on a PDF is pinned where its passage sits on the page, and a click there finds it again.
+do {
+    let box = LoopReviewFileView.Spot.Box(x: 0.1, y: 0.2, width: 0.5, height: 0.05)
+    let page = CGRect(x: 0, y: 0, width: 612, height: 792)
+    let rect = LoopNoteMark.rect(box, in: page)
+    check(abs(rect.minX - 61.2) < 0.01 && abs(rect.maxY - 633.6) < 0.01 && abs(rect.width - 306) < 0.01,
+          "a passage's box, given from the page's top left, lands in PDF space from its bottom left")
+    let clicked = LoopNoteMark.share(CGPoint(x: rect.midX, y: rect.midY), in: page)
+    check(box.contains(clicked), "a click in the middle of the drawn box is inside the passage's box")
+    let cropped = CGRect(x: 36, y: 36, width: 540, height: 720)
+    check(box.contains(LoopNoteMark.share(CGPoint(x: LoopNoteMark.rect(box, in: cropped).midX, y: LoopNoteMark.rect(box, in: cropped).midY), in: cropped)),
+          "a page cropped from its corner places and finds the box the same way")
+}
+
 print(failures == 0 ? "\(checks) checks passed" : "\(failures) of \(checks) checks FAILED")
 exit(failures == 0 ? 0 : 1)
