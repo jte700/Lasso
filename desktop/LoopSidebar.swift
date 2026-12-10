@@ -100,9 +100,8 @@ struct LoopSidebar: View {
                     .buttonStyle(LoopSidebarToolStyle())
                     .help("Add a directory")
                     .accessibilityLabel("Add Directory")
-                }
-                if directoriesOpen && store.orderedDirectories.count > 10 {
-                    directoryFilterBar
+                } lead: {
+                    if store.orderedDirectories.count > 10 { directoryFilterBar }
                 }
                 if directoriesOpen && store.folders.isEmpty && store.hasLoaded {
                     Text("No work directories yet.").font(LoopTreeStyle.font(13))
@@ -303,14 +302,17 @@ struct LoopSidebar: View {
     }
 
     /// A section of directories under its folding heading; nothing when it is
-    /// empty, unless it is the directories' own section.
+    /// empty, unless it is the directories' own section. What `lead` draws sits
+    /// between the heading and the rows while the section is open.
     @ViewBuilder
-    private func section<Trailing: View>(_ title: String, open: Binding<Bool>, _ branches: [LoopBranch],
-                                         place: Place, always: Bool = false,
-                                         @ViewBuilder trailing: () -> Trailing = { EmptyView() }) -> some View {
+    private func section<Trailing: View, Lead: View>(_ title: String, open: Binding<Bool>, _ branches: [LoopBranch],
+                                                     place: Place, always: Bool = false,
+                                                     @ViewBuilder trailing: () -> Trailing = { EmptyView() },
+                                                     @ViewBuilder lead: () -> Lead = { EmptyView() }) -> some View {
         if always || !branches.isEmpty {
             LoopSidebarSectionHeading(title: title, open: open) { HStack(spacing: 2) { trailing() } }
             if open.wrappedValue {
+                lead()
                 ForEach(branches, id: \.directory.id) { branch in
                     outline(branch, place: place, showsWork: title == "Active")
                 }
