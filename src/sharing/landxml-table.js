@@ -81,6 +81,34 @@ function tableRows(facts, kind, group) {
   return [...rows.values()];
 }
 
+/** Rows one table of a whole file lists; past these it counts the rest. */
+const MAX_OVERVIEW_ROWS = 500;
+
+/**
+ * Every table a LandXML file's values fill, in file order, as a reviewer
+ * looks the whole file over: `{ title, headers, rows, moreRows }`, each row
+ * the element's name and then a value per column.
+ */
+export function landXmlTables(facts) {
+  const tables = new Map();
+  for (const fact of facts) {
+    const type = tableKind(fact);
+    if (!type || fact.pipeRef) continue;
+    const group = fact.group ?? null;
+    const key = `${type.kind}\u0000${group ?? ''}`;
+    if (!tables.has(key)) tables.set(key, { type, group });
+  }
+  return [...tables.values()].map(({ type, group }) => {
+    const rows = tableRows(facts, type.kind, group);
+    const columns = [...new Set(rows.flatMap((row) => [...row.cells.keys()]))];
+    return {
+      title: type.title(group), headers: [type.first, ...columns],
+      rows: rows.slice(0, MAX_OVERVIEW_ROWS).map((row) => [row.name, ...columns.map((column) => row.cells.get(column)?.value ?? '')]),
+      moreRows: Math.max(0, rows.length - MAX_OVERVIEW_ROWS),
+    };
+  }).filter((table) => table.rows.length);
+}
+
 /**
  * The table a cited value is shown in, with its cell marked; null when the
  * value is not one Lasso lists in a table. A structure's invert for a pipe

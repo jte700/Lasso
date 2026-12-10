@@ -366,6 +366,8 @@ struct LoopReviewFileView: Decodable, Equatable {
     let fileType: String?
     let change: String
     let kind: String
+    /// The version shown; nil for a file removed from the folder.
+    var contentHash: String? = nil
     /// Written in code, so shown in a code face.
     let code: Bool
     /// Lasso writes this kind of file itself when a suggestion is applied.

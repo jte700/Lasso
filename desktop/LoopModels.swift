@@ -743,6 +743,8 @@ enum LoopViewerKind: Equatable {
     case mesh
     /// DXF and IFC plans.
     case plan
+    /// LandXML: its plan where it states coordinates, and its property tables.
+    case landxml
     /// Workbooks, as cells Lasso reads, with Quick Look's layout a click away.
     case sheet
     /// PowerPoint decks, as the pictures Lasso draws of each slide, under a slide menu.
@@ -765,6 +767,7 @@ enum LoopViewerKind: Equatable {
         switch fileExtension.lowercased() {
         case "step", "stp": return .wireframe
         case "dxf", "ifc": return .plan
+        case "landxml": return .landxml
         case let other where meshExtensions.contains(other): return .mesh
         case let other where sheetExtensions.contains(other): return .sheet
         case "pptx": return .slides
@@ -775,7 +778,7 @@ enum LoopViewerKind: Equatable {
     var hint: String? {
         switch self {
         case .wireframe, .mesh: return "Drag to rotate \u{00B7} Pinch or scroll to zoom \u{00B7} Option-drag to pan"
-        case .plan: return "Pinch or scroll to zoom \u{00B7} Drag to pan"
+        case .plan, .landxml: return "Pinch or scroll to zoom \u{00B7} Drag to pan"
         case .quickLook, .code, .text, .sheet, .slides: return nil
         }
     }

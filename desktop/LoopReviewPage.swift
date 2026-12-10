@@ -221,7 +221,7 @@ struct LoopReviewCard: View {
 
     @ViewBuilder private var fileArea: some View {
         if let chosen = model.tabs(review).first(where: { $0.path == model.chosenFile }) {
-            LoopReviewFileArea(store: store, model: model, file: chosen, view: model.files[chosen.path],
+            LoopReviewFileArea(store: store, model: model, directoryId: review.directoryId, file: chosen, view: model.files[chosen.path],
                                canRevert: chosen.change == "edited" && review.approval == nil)
                 .id(chosen.path)
         }
@@ -512,6 +512,7 @@ struct LoopReviewTab: View {
 struct LoopReviewFileArea: View {
     @ObservedObject var store: LoopStore
     @ObservedObject var model: LoopReviewModel
+    let directoryId: String
     let file: LoopReview.File
     let view: LoopReviewFileView?
     /// An edited file in a review not yet approved can be written back as it read before.
@@ -642,8 +643,12 @@ struct LoopReviewFileArea: View {
             case "values" where view.values?.isEmpty == false:
                 LoopReviewValuesBody(model: model, store: store, file: view, values: view.values!, composing: $composing, send: send)
             default:
-                Text(nothingShown(view)).font(LoopLook.font(14)).foregroundStyle(LoopLook.ink2)
-                    .padding(.horizontal, 28).padding(.vertical, 22).frame(maxWidth: .infinity, alignment: .leading)
+                if let source = LoopReviewWholeFile.source(for: view, directoryId: directoryId, store: store) {
+                    LoopReviewWholeFile(store: store, source: source, caption: nothingShown(view))
+                } else {
+                    Text(nothingShown(view)).font(LoopLook.font(14)).foregroundStyle(LoopLook.ink2)
+                        .padding(.horizontal, 28).padding(.vertical, 22).frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             LoopReviewPinned(model: model, store: store, file: view, threads: [], place: filePlace(view), composing: $composing, send: send)
             footer(view)
