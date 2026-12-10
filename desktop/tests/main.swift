@@ -8343,5 +8343,43 @@ do {
     check(ShadowText.apply(.insert("a"), to: "Hi😀", cursor: 3) == nil, "a caret inside a character is not guessed at")
 }
 
+do {
+    // Review Changes' tabs, dragged into an order of the person's own.
+    check(LoopTabOrder.arranged(["a", "b", "c"], saved: []) == ["a", "b", "c"], "with nothing saved, tabs keep the order they come in")
+    check(LoopTabOrder.arranged(["a", "b", "c"], saved: ["c", "a"]) == ["c", "a", "b"],
+          "saved tabs come first in their saved order, a new one after them")
+    check(LoopTabOrder.arranged(["a", "b"], saved: ["gone", "b"]) == ["b", "a"], "a saved tab no longer shown is passed over")
+
+    let widths: [String: CGFloat] = ["a": 100, "b": 80, "c": 120]
+    let still = LoopTabOrder.dragged("a", by: 39, in: ["a", "b", "c"], widths: widths)
+    check(still.order == ["a", "b", "c"] && still.offset == 39, "a tab dragged less than half its neighbour stays put")
+    let past = LoopTabOrder.dragged("a", by: 41, in: ["a", "b", "c"], widths: widths)
+    check(past.order == ["b", "a", "c"] && past.offset == -39, "past the neighbour's middle the tabs swap, and the offset counts from the new place")
+    let far = LoopTabOrder.dragged("a", by: 150, in: ["a", "b", "c"], widths: widths)
+    check(far.order == ["b", "c", "a"] && far.offset == -50, "a long drag passes several tabs at once")
+    let back = LoopTabOrder.dragged("c", by: -50, in: ["a", "b", "c"], widths: widths)
+    check(back.order == ["a", "c", "b"] && back.offset == 30, "a drag to the left swaps with the tab before")
+    let end = LoopTabOrder.dragged("c", by: 500, in: ["a", "b", "c"], widths: widths)
+    check(end.order == ["a", "b", "c"] && end.offset == 500, "the last tab has nothing to pass on its right")
+
+    check(LoopTabOrder.slide("b", from: ["a", "b", "c"], to: ["b", "a", "c"], by: 100) == -100,
+          "a tab the dragged one has passed slides back by the dragged tab's width")
+    check(LoopTabOrder.slide("c", from: ["a", "b", "c"], to: ["b", "a", "c"], by: 100) == 0, "a tab not yet passed stays put")
+    check(LoopTabOrder.slide("b", from: ["a", "b", "c"], to: ["a", "c", "b"], by: 120) == 120,
+          "a tab passed by one dragged leftward slides right")
+    let even: [String: CGFloat] = ["a": 100, "b": 100, "c": 100]
+    check(LoopTabOrder.slotOffset("a", from: ["a", "b", "c"], to: ["b", "a", "c"], widths: even) == 100,
+          "a dragged tab's slot is one tab further once it has passed a neighbour")
+    check(LoopTabOrder.slotOffset("c", from: ["a", "b", "c"], to: ["c", "a", "b"], widths: widths) == -180,
+          "a slot to the left is as far back as the tabs it passed are wide")
+    check(LoopTabOrder.magnetized(30, slot: 0) == 7.5, "a dragged tab leans only a quarter of the way toward the pointer")
+    check(LoopTabOrder.magnetized(41, slot: 100) == 85.25, "past a neighbour's middle it is pulled into the next slot, leaning back")
+    check(LoopTabOrder.width(room: 1000, tabs: 4) == 220 && LoopTabOrder.width(room: 600, tabs: 4) == 150
+          && LoopTabOrder.width(room: 300, tabs: 4) == 128 && LoopTabOrder.width(room: 600, tabs: 0) == 220,
+          "every tab is as wide as the others: the widest a tab gets, shared out when crowded, never narrower than the least")
+    check(LoopTabOrder.saving(["b", "a"], into: ["x", "a", "y", "b"]) == ["x", "y", "b", "a"],
+          "saving one group's order keeps the other group's ids")
+}
+
 print(failures == 0 ? "\(checks) checks passed" : "\(failures) of \(checks) checks FAILED")
 exit(failures == 0 ? 0 : 1)

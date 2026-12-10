@@ -186,7 +186,7 @@ struct LoopInvitee: Identifiable, Equatable, Hashable {
     }
 }
 
-/// A review asked for by name, as the page's chips list it.
+/// A review asked for by name, as the page's tabs list it.
 struct LoopReviewRequest: Decodable, Identifiable, Equatable {
     let id: String
     let directoryId: String

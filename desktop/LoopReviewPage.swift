@@ -12,15 +12,23 @@ struct LoopReviewPage: View {
     @ObservedObject var store: LoopStore
     @ObservedObject var model: LoopReviewModel
     @State private var keys = LoopReviewKeys()
+    /// The card's height when last drawn, kept for the empty card shown while the next review loads.
+    @State private var cardHeight: CGFloat = 0
+    private static let firstCardHeight: CGFloat = 220
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                chips
+            // The tab strip overlaps the card by its border, so the chosen tab runs into the card.
+            VStack(alignment: .leading, spacing: 0) {
+                LoopReviewTabStrip(store: store, model: model, folders: shownFolders, requests: shownRequests)
+                    .zIndex(1).padding(.bottom, -1)
                 if let review = model.review, review.state != "empty" || model.tabs(review).count > 0 {
                     LoopReviewCard(store: store, model: model, review: review)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cardHeight = $0 }
                 } else if model.review != nil || model.folders.isEmpty {
                     empty
+                } else {
+                    loadingCard
                 }
             }
             .padding(.horizontal, 28).padding(.vertical, 24)
@@ -49,85 +57,19 @@ struct LoopReviewPage: View {
         model.folders.filter { $0.state != "empty" || $0.id == model.chosenFolder }
     }
 
-    private var chips: some View {
-        HStack(spacing: 12) {
-            ScrollView(.horizontal, showsIndicators: shownFolders.count + shownRequests.count > 6) {
-                LazyHStack(spacing: 8) {
-                    if shownFolders.count + shownRequests.count > 1 || !shownRequests.isEmpty {
-                        if !shownFolders.isEmpty { chipLabel("Edits") }
-                        folderChips
-                        if !shownRequests.isEmpty {
-                            chipLabel("Requests").padding(.leading, shownFolders.isEmpty ? 0 : 10)
-                            ForEach(shownRequests) { asked in requestChip(asked) }
-                        }
-                    }
-                }
-            }
-            Spacer(minLength: 0)
-            Button { model.startReview(folder: model.chosenFolder) } label: {
-                Label("New Review", systemImage: "plus")
-                    .font(LoopLook.font(13.5, .medium)).foregroundStyle(LoopLook.onSky)
-                    .padding(.horizontal, 14).frame(height: 34)
-                    .background(Capsule().fill(LoopLook.sky))
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(LoopDipButtonStyle())
-            .help("Ask for a review: choose reviewers and the files to look at")
-        }
-    }
-
-    /// Names the kind of review the chips after it open: a folder's edits, or reviews someone asked for.
-    private func chipLabel(_ title: String) -> some View {
-        Text(title).font(LoopLook.font(12.5, .medium)).foregroundStyle(LoopLook.ink3).padding(.trailing, 2)
-    }
-
-    private func requestChip(_ asked: LoopReviewRequest) -> some View {
-        let chosen = asked.id == model.chosenRequest
-        return Button { model.choose(request: asked.id) } label: {
-            HStack(spacing: 8) {
-                Image(systemName: asked.state == "approved" ? "checkmark.circle" : "person.2")
-                    .font(.system(size: 11, weight: .medium)).foregroundStyle(LoopLook.sky)
-                Text(asked.title).font(LoopLook.font(13.5, chosen ? .medium : .regular))
-                    .foregroundStyle(chosen ? LoopLook.ink : LoopLook.ink2).lineLimit(1)
-                Text("\(asked.files)").font(LoopLook.font(12, .medium)).foregroundStyle(LoopLook.ink3)
-                if asked.state == "open" { LoopPriorityBadge(priority: LoopReviewPriority(asked.priority), size: 15) }
-            }
-            .padding(.horizontal, 14).frame(height: 34)
-            .background(Capsule().fill(chosen ? LoopLook.raise : .clear))
-            .overlay(Capsule().strokeBorder(LoopLook.line, lineWidth: chosen ? 0 : 1))
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .help(LoopReviewWords.requestHelp(asked))
-    }
-
-    private var folderChips: some View {
-        ForEach(shownFolders) { folder in
-                    let chosen = folder.id == model.chosenFolder && model.chosenRequest == nil
-                    Button { model.choose(folder: folder.id) } label: {
-                        HStack(spacing: 8) {
-                            Circle().fill(store.directory(folder.id)?.color ?? LoopLook.ink3).frame(width: 7, height: 7)
-                            Text(folder.name).font(LoopLook.font(13.5, chosen ? .medium : .regular))
-                                .foregroundStyle(chosen ? LoopLook.ink : LoopLook.ink2)
-                            if folder.state == "open" && folder.files > 0 {
-                                Text("\(folder.files)").font(LoopLook.font(12, .medium)).foregroundStyle(LoopLook.ink3)
-                            }
-                        }
-                        .padding(.horizontal, 14).frame(height: 34)
-                        .background(Capsule().fill(chosen ? LoopLook.raise : .clear))
-                        .overlay(Capsule().strokeBorder(LoopLook.line, lineWidth: chosen ? 0 : 1))
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Files edited in \(folder.name) since it was last approved")
-        }
+    /// The card's outline at its last height while another tab's review loads, so the page keeps its length:
+    /// a page that shrank would lose its scroll bar, widen, and shake every tab as it narrowed again.
+    private var loadingCard: some View {
+        RoundedRectangle(cornerRadius: LoopLook.cardRadius + 6, style: .continuous).fill(LoopLook.panel)
+            .overlay(RoundedRectangle(cornerRadius: LoopLook.cardRadius + 6, style: .continuous).strokeBorder(LoopLook.line, lineWidth: 1))
+            .frame(height: cardHeight > 0 ? cardHeight : Self.firstCardHeight)
     }
 
     private var empty: some View {
         VStack(spacing: 10) {
             Image(systemName: "checkmark.circle").font(.system(size: 28, weight: .light)).foregroundStyle(LoopLook.sky)
             Text("Nothing to review").font(LoopLook.font(17, .medium)).foregroundStyle(LoopLook.ink)
-            Text("Files someone edits in your folders wait here until you approve them. To ask someone to look at files, choose New Review.")
+            Text("Files someone edits in your folders wait here until you approve them. To ask someone to look at files, choose + beside the tabs.")
                 .font(LoopLook.font(14)).foregroundStyle(LoopLook.ink2).multilineTextAlignment(.center)
                 .frame(maxWidth: 440)
         }
