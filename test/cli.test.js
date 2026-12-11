@@ -227,6 +227,82 @@ test('one-shot lasso prints an answer, prints JSON when asked, and exits 1 when 
   assert.match(unknown.text, /There is no \/frobnicate/);
 });
 
+test('words typed on the prompt get Lasso\'s suggestions in a peek panel, and Tab writes the chosen one', async (t) => {
+  // Arrange
+  const library = buildLibrary(t);
+  await library.close();
+  const screen = new Screen({ columns: 110 });
+  const output = { columns: 110, isTTY: true, write: (chunk) => screen.write(chunk), on() {} };
+  const input = new PassThrough();
+  const shown = async (pattern, timeout = 20_000) => {
+    const started = Date.now();
+    while (!pattern.test(screen.text())) {
+      if (Date.now() - started > timeout) assert.fail(`never showed ${pattern}:\n${screen.text()}`);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  };
+  const type = async (keys) => {
+    for (const key of keys) {
+      input.write(key);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+  };
+  const finished = runShell({ dataDir: library.dataDir, cwd: library.sandbox, paint: createPainter('truecolor'), version: '9.9.9',
+    intro: false, input, output, historyFile: path.join(library.sandbox, 'history') });
+  t.after(() => { input.write('\u0015'); input.write('\u0004'); });
+  await shown(/for commands/);
+
+  // Act
+  await type([...'Revenue was']);
+  await shown(/Suggestions \(\d+\)/);
+  const panel = screen.lines();
+  const first = panel.join('\n').match(/│  › (\d+)/)?.[1];
+  await type(['\t']);
+  await shown(new RegExp(`› Revenue was ${first}\\s`));
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  const accepted = screen.text();
+  await type(['\u0015', '\u0004']);
+  const code = await finished;
+
+  // Assert
+  const rule = panel.findIndex((line) => /^─+▲─+$/.test(line));
+  assert.ok(rule > 0, 'a rule in Lasso\'s blue opens the panel, pointing up at the typed words');
+  assert.match(panel[rule + 1], /Income-Statement\.csv \/Finance\/Q3 – Suggestions \(\d+\)\s+esc ✕/);
+  const body = panel.slice(rule + 2, rule + 8).join('\n');
+  assert.match(body, /Account\s+Current Period/, 'the source\'s header row');
+  assert.match(body, /Revenue\s+4215500\s+3980000/, 'the cited row of the table');
+  assert.match(body, /│ ⌄ Income-Statement\.csv\s+\d/, 'the list groups suggestions by file, with a count');
+  assert.ok(['4215500', '3980000'].includes(first), `the first suggestion is a revenue figure, not ${first}`);
+  assert.match(accepted, new RegExp(`› Revenue was ${first} *│`), 'Tab writes the chosen figure once, after a space');
+  assert.match(panel.join('\n'), /tab inserts · ↑↓ choose · esc closes/);
+  assert.doesNotMatch(accepted, /Suggestions \(/, 'the panel closes once a suggestion is written');
+  assert.equal(code, 0);
+});
+
+test('the peek panel stays out of a slash command being named', async (t) => {
+  // Arrange
+  const library = buildLibrary(t);
+  await library.close();
+  const screen = new Screen({ columns: 100 });
+  const output = { columns: 100, isTTY: true, write: (chunk) => screen.write(chunk), on() {} };
+  const input = new PassThrough();
+  const finished = runShell({ dataDir: library.dataDir, cwd: library.sandbox, paint: createPainter('none'), version: '9.9.9',
+    intro: false, input, output, historyFile: path.join(library.sandbox, 'history') });
+  while (!screen.text().includes('for commands')) await new Promise((resolve) => setTimeout(resolve, 25));
+
+  // Act
+  for (const key of '/hist') { input.write(key); await new Promise((resolve) => setTimeout(resolve, 15)); }
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  const shown = screen.text();
+  input.write('\u0015');
+  input.write('\u0004');
+  await finished;
+
+  // Assert
+  assert.match(shown, /\/history/);
+  assert.doesNotMatch(shown, /Suggestions \(/);
+});
+
 test('the shell opens with the mascot, runs a slash command, completes from the menu and leaves on Ctrl+D', async (t) => {
   // Arrange
   const library = buildLibrary(t);

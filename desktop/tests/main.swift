@@ -8480,6 +8480,27 @@ do {
 }
 
 do {
+    // A lasso shell's note keeps the card out only of the app the shell runs inside.
+    let parents: [pid_t: pid_t] = [900: 800, 800: 700, 700: 1]
+    let parent = { (process: pid_t) in parents[process] }
+    check(TerminalShellFocus.runs(900, inside: 700, parent: parent), "a shell under a terminal's helper runs inside the terminal app")
+    check(!TerminalShellFocus.runs(900, inside: 650, parent: parent), "a shell does not run inside an unrelated app")
+
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lasso-shell-focus-test-\(getpid())", isDirectory: true)
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let me = getpid()
+    check(!TerminalShellFocus.holdsKeyboard(in: me, folder: folder), "with no note, no shell holds the keyboard")
+    FileManager.default.createFile(atPath: folder.appendingPathComponent(String(me)).path, contents: Data())
+    check(TerminalShellFocus.holdsKeyboard(in: me, folder: folder), "a running shell's note holds the keyboard in the app it runs in")
+    check(!TerminalShellFocus.holdsKeyboard(in: 999_999, folder: folder), "another app in front gets the card back")
+    let gone = folder.appendingPathComponent("999997")
+    FileManager.default.createFile(atPath: gone.path, contents: Data())
+    _ = TerminalShellFocus.holdsKeyboard(in: me, folder: folder)
+    check(!FileManager.default.fileExists(atPath: gone.path), "a note left by a shell that was killed is cleared")
+}
+
+do {
     // The Loop's account row: what the local server says, in the row's words.
     let out = LoopAccountStatus.decode(Data(#"{"signedIn":false,"signingIn":true,"site":"https://www.mylasso.ca"}"#.utf8))
     check(out?.signedIn == false && out?.signingIn == true && out?.title == "Sign in to Lasso" && out?.detail == nil,

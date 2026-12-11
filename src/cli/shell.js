@@ -6,6 +6,10 @@
 //
 // Only the "live area" (spinner, prompt box, menu, footer) is redrawn; it is
 // drawn at the bottom and everything above it is ordinary scrollback.
+//
+// Words typed on the prompt get Lasso's own suggestions in a peek panel under
+// it (peek.js), the ones the Mac app's card would show: the card stays out of
+// a terminal while this shell has its keyboard (shell-focus.js).
 
 import readline from 'node:readline';
 import { PALETTE, box, cursor as move, padEnd, printable, truncate, width } from './style.js';
@@ -16,10 +20,17 @@ import { HISTORY_FILE, LineEditor, loadHistory, saveHistory } from './editor.js'
 import { renderEvent } from './views.js';
 import { count, plural } from './format.js';
 import { startBackendWorker } from './backend.js';
+import { groupedSuggestions, peekLines } from './peek.js';
+import { shellFocus } from './shell-focus.js';
 
 const FRAME_MS = 80;
 const MENU_ROWS = 7;
 const MIN_INTRO_MS = 1300;
+/** How long typing pauses before Lasso is asked for suggestions. */
+const PEEK_PAUSE_MS = 110;
+/** Terminal focus reports, sent while mode 1004 is on: the window or tab gained or lost the keyboard. */
+const FOCUS_IN = '\u001b[I';
+const FOCUS_OUT = '\u001b[O';
 
 const PLACEHOLDERS = [
   'Where did a number come from? Try /trace, or type / for commands',
@@ -61,6 +72,10 @@ class Shell {
     this.pasting = false;
     this.placeholder = PLACEHOLDERS[Math.floor(Math.random() * PLACEHOLDERS.length)];
     this.completionToken = 0;
+    this.peek = { line: null, offset: 0, items: [], index: 0, hiddenFor: null, previews: new Map() };
+    this.peekToken = 0;
+    // Only a shell drawn on this process's own terminal tells the Mac app it has the keyboard.
+    this.focus = output === process.stdout && output.isTTY ? shellFocus() : null;
   }
 
   get columns() { return Math.max(40, this.output.columns || 80); }
@@ -73,9 +88,13 @@ class Shell {
   // ── start and stop ─────────────────────────────────────────────────────
 
   async start() {
-    this.output.write(`${move.hide}\u001b[?2004h`);
+    this.output.write(`${move.hide}\u001b[?2004h${this.focus ? '\u001b[?1004h' : ''}`);
+    this.focus?.held(true);
     this.exitPromise = new Promise((resolve) => { this.resolveExit = resolve; });
-    const restore = () => this.output.write(`${move.show}\u001b[?2004l`);
+    const restore = () => {
+      this.focus?.held(false);
+      this.output.write(`${move.show}\u001b[?2004l${this.focus ? '\u001b[?1004l' : ''}`);
+    };
     this.restoreOnExit = restore;
     process.once('exit', restore);
     this.output.on('resize', () => this.render());
@@ -94,6 +113,7 @@ class Shell {
     }
     this.commit([...this.welcome({ hello }), '']);
     this.ready = true;
+    if (hello.library !== false) this.backend.call('peekWarm').catch(() => {});
     this.listen();
     this.ticker = setInterval(() => this.tick(), FRAME_MS);
     this.render();
@@ -167,6 +187,7 @@ class Shell {
     clearInterval(this.ticker);
     this.stopWatching(false);
     this.closed = true;
+    this.focus?.held(false);
     if (this.restoreOnExit) process.removeListener('exit', this.restoreOnExit);
     saveHistory(this.editor.history, this.historyFile);
     await this.backend.close().catch(() => {});
@@ -180,7 +201,8 @@ class Shell {
     this.clearLive();
     this.closed = true;
     const name = this.name ? `, ${this.name}` : '';
-    this.output.write(`${this.paint.accent('◠')} ${this.paint.dim(`Happy trails${name}.`)}\n${move.show}\u001b[?2004l`);
+    this.focus?.held(false);
+    this.output.write(`${this.paint.accent('◠')} ${this.paint.dim(`Happy trails${name}.`)}\n${move.show}\u001b[?2004l${this.focus ? '\u001b[?1004l' : ''}`);
     saveHistory(this.editor.history, this.historyFile);
     if (this.input.isTTY) this.input.setRawMode(false);
     this.input.pause();
@@ -269,7 +291,9 @@ class Shell {
     const prompt = this.promptBox(columns);
     const top = lines.length;
     lines.push(...prompt.lines);
-    lines.push(...this.menuLines(columns));
+    const peek = this.peekShown() ? peekLines({ ...this.peek, preview: this.chosenPreview() },
+      { paint: this.paint, columns, pointer: prompt.pointer }) : [];
+    lines.push(...(peek.length ? peek : this.menuLines(columns)));
     this.draw(lines, { row: top + prompt.caret.row, column: prompt.caret.column });
   }
 
@@ -279,10 +303,14 @@ class Shell {
     const avail = inner - 2;
     const text = this.editor.chars;
     const ghost = this.ghost();
+    const chosen = this.peekShown() ? this.peek.items[this.peek.index] : null;
+    // The character the peek's suggestion answers from, which its top rule points at.
+    const answered = chosen ? [...this.editor.text.slice(0, this.peek.offset + chosen.start)].length : -1;
     const rows = [[]];
     let row = 0;
     let column = 0;
     let caret = null;
+    let pointer = null;
     const place = (char, kind) => {
       const charWidth = width(char) || 1;
       if (column + charWidth > avail) { row += 1; column = 0; rows.push([]); }
@@ -291,8 +319,10 @@ class Shell {
     };
     text.forEach((char, index) => {
       if (index === this.editor.cursor) caret = { row, column };
+      if (index === answered) pointer = column;
       place(char, 'text');
     });
+    if (answered >= text.length) pointer = column;
     if (!caret) {
       if (column >= avail) { row += 1; column = 0; rows.push([]); }
       caret = { row, column };
@@ -305,7 +335,8 @@ class Shell {
       return lead + cells.map((cell) => (cell.kind === 'ghost' ? p.faint(cell.char) : cell.char)).join('');
     });
     const border = this.busy ? PALETTE.faint : this.watching ? PALETTE.sage : PALETTE.grey;
-    return { lines: box(body, columns, { paint: p, border }), caret: { row: 1 + caret.row, column: 2 + 2 + caret.column } };
+    return { lines: box(body, columns, { paint: p, border }), caret: { row: 1 + caret.row, column: 2 + 2 + caret.column },
+      pointer: pointer == null ? null : 2 + 2 + pointer };
   }
 
   menuLines(columns) {
@@ -351,6 +382,7 @@ class Shell {
   ghost() {
     if (!this.editor.atEnd()) return [];
     const text = this.editor.text;
+    if (this.peekShown()) return [...this.peekGhost()];
     const items = this.menuItems();
     const chosen = items[this.menu.index] ?? items[0];
     if (!chosen || !text) return [];
@@ -396,6 +428,92 @@ class Shell {
     return this.render();
   }
 
+  // ── peek: Lasso's suggestions for the words typed ──────────────────────
+
+  /**
+   * The words on the prompt Lasso suggests for, and where they start: a line
+   * of plain words (run as /find or /ask), or what follows /find or /ask.
+   * Null for a command being named, a path, or another command's arguments,
+   * which have their own completions.
+   */
+  peekWords(text = this.editor.text) {
+    if (!text.trim() || /^\s/.test(text) || /^\/\S*$/.test(text) || /^["']?[~./]/.test(text)) return null;
+    const asked = text.match(/^\/?(?:find|ask)\s+/i);
+    if (asked) return { offset: asked[0].length, words: text.slice(asked[0].length) };
+    if (text.startsWith('/') || commandNamed(text.split(/\s+/)[0].toLowerCase())) return null;
+    return { offset: 0, words: text };
+  }
+
+  peekShown() {
+    const text = this.editor.text;
+    return Boolean(!this.busy && !this.watching && this.peek.items.length && this.peek.line === text
+      && this.peek.hiddenFor !== text && this.editor.atEnd() && !this.menuItems().length);
+  }
+
+  /** The line as it reads with suggestion `item` written in. */
+  peekAccepted(item) {
+    const text = this.editor.text;
+    const start = this.peek.offset + item.start;
+    const before = text.slice(0, start);
+    // A value written straight after a word gets a space before it, as one is typed.
+    const spaced = /[\p{L}\p{N}]$/u.test(before) && /^[\p{L}\p{N}]/u.test(item.insert) && item.start === item.end ? ' ' : '';
+    return `${before}${spaced}${item.insert}${text.slice(this.peek.offset + item.end)}`;
+  }
+
+  /** What Tab would add after the caret, when the suggestion only adds to what is typed. */
+  peekGhost() {
+    const item = this.peek.items[this.peek.index];
+    if (!item) return '';
+    const text = this.editor.text;
+    const accepted = this.peekAccepted(item);
+    return accepted.toLowerCase().startsWith(text.toLowerCase()) ? accepted.slice(text.length) : '';
+  }
+
+  acceptPeek() {
+    const item = this.peek.items[this.peek.index];
+    if (!item) return false;
+    this.editor.set(this.peekAccepted(item));
+    // The line just written is not asked about again; the next word typed is.
+    this.peek = { ...this.peek, line: null, items: [], index: 0, hiddenFor: this.editor.text };
+    return true;
+  }
+
+  /** Asks Lasso what it would suggest once typing pauses; an answer for an older line is dropped. */
+  refreshPeek() {
+    const text = this.editor.text;
+    const asked = this.summary ? this.peekWords(text) : null;
+    clearTimeout(this.peekTimer);
+    if (this.peek.line !== text) this.peek = { ...this.peek, line: null, items: [], index: 0 };
+    if (!asked || !asked.words.trim() || this.busy || this.watching || this.peek.hiddenFor === text) return;
+    const token = ++this.peekToken;
+    this.peekTimer = setTimeout(async () => {
+      let items = [];
+      try { items = await this.backend.call('peek', asked.words); } catch { items = []; }
+      if (token !== this.peekToken || this.editor.text !== text) return;
+      this.peek = { ...this.peek, line: text, offset: asked.offset, items: groupedSuggestions(items ?? []), index: 0 };
+      this.loadPreview();
+      this.render();
+    }, PEEK_PAUSE_MS);
+  }
+
+  chosenPreview() {
+    const item = this.peek.items[this.peek.index];
+    return item ? this.peek.previews.get(item.id) ?? null : null;
+  }
+
+  /** Reads the highlighted suggestion's source for the panel's left side, once per suggestion. */
+  loadPreview() {
+    const item = this.peek.items[this.peek.index];
+    if (!item?.source || this.peek.previews.has(item.id)) return;
+    const previews = this.peek.previews;
+    if (previews.size > 64) previews.clear();
+    previews.set(item.id, null);
+    const words = this.peekWords()?.words ?? '';
+    this.backend.call('peekPreview', item.source, words)
+      .then((preview) => { previews.set(item.id, preview); this.render(); })
+      .catch(() => {});
+  }
+
   accept() {
     const items = this.menuItems();
     const chosen = items[this.menu.index] ?? items[0];
@@ -425,6 +543,7 @@ class Shell {
   }
 
   key(sequence, key) {
+    if (sequence === FOCUS_IN || sequence === FOCUS_OUT) { this.focus?.held(sequence === FOCUS_IN); return; }
     if (key.name === 'paste-start') { this.pasting = true; return; }
     if (key.name === 'paste-end') { this.pasting = false; this.changed(); return; }
     if (this.pasting) {
@@ -441,6 +560,7 @@ class Shell {
     if (key.name === 'escape') {
       if (this.busy || this.watching) return this.interrupt();
       if (this.menuItems().length) { this.menu.hiddenFor = editor.text; return this.render(); }
+      if (this.peekShown()) { this.peek.hiddenFor = editor.text; return this.render(); }
       editor.clear();
       return this.changed();
     }
@@ -451,8 +571,15 @@ class Shell {
     }
     if (key.name === 'return' || key.name === 'enter') return this.enter();
     if (key.name === 'tab') {
+      if (this.peekShown() && this.acceptPeek()) return this.changed();
       if (this.accept()) return this.render();
       return this.completeNow();
+    }
+    if ((key.name === 'up' || key.name === 'down') && this.peekShown()) {
+      const count = this.peek.items.length;
+      this.peek.index = (this.peek.index + (key.name === 'up' ? -1 : 1) + count) % count;
+      this.loadPreview();
+      return this.render();
     }
     if (key.name === 'up' || key.name === 'down') {
       const items = this.menuItems();
@@ -465,7 +592,11 @@ class Shell {
     }
     if (key.name === 'left') { if (key.meta || key.ctrl) editor.wordLeft(); else editor.left(); return this.render(); }
     if (key.name === 'right') {
-      if (editor.atEnd() && this.ghost().length) { this.accept(); return this.render(); }
+      if (editor.atEnd() && this.ghost().length) {
+        if (this.peekShown()) { this.acceptPeek(); return this.changed(); }
+        this.accept();
+        return this.render();
+      }
       if (key.meta || key.ctrl) editor.wordRight(); else editor.right();
       return this.render();
     }
@@ -488,7 +619,9 @@ class Shell {
   changed() {
     this.exitArmedAt = 0;
     if (this.menu.hiddenFor !== this.editor.text) this.menu.hiddenFor = null;
+    if (this.peek.hiddenFor !== this.editor.text) this.peek.hiddenFor = null;
     this.refreshCompletions();
+    this.refreshPeek();
     this.render();
   }
 
@@ -532,6 +665,9 @@ class Shell {
   async submit(line) {
     const p = this.paint;
     this.menu = { items: [], index: 0, hiddenFor: null, line: null };
+    clearTimeout(this.peekTimer);
+    this.peekToken += 1;
+    this.peek = { ...this.peek, line: null, items: [], index: 0, hiddenFor: null };
     this.print([`${p.accent('›')} ${p.bold(line)}`]);
     let cancel;
     const cancelled = new Promise((resolve) => { cancel = () => resolve({ cancelled: true }); });
