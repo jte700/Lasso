@@ -8393,6 +8393,29 @@ do {
     let cropped = CGRect(x: 36, y: 36, width: 540, height: 720)
     check(box.contains(LoopNoteMark.share(CGPoint(x: LoopNoteMark.rect(box, in: cropped).midX, y: LoopNoteMark.rect(box, in: cropped).midY), in: cropped)),
           "a page cropped from its corner places and finds the box the same way")
+    if let back = LoopReviewFileView.Spot.Box.from(rect, in: page) {
+        check(abs(back.x - box.x) < 0.0001 && abs(back.y - box.y) < 0.0001
+              && abs(back.width - box.width) < 0.0001 && abs(back.height - box.height) < 0.0001,
+              "a PDFKit selection rect converts back to the same normalized top-left box")
+    } else {
+        check(false, "a PDFKit selection rect converts back to a normalized box")
+    }
+}
+
+// Highlighted words match inside a passage across spacing, curly quote, and dash differences, and replace only those words.
+do {
+    let whole = "A fictional commercial fit-out. Rev 02 supersedes the original conference room concept."
+    check(LoopReviewHighlight.contains(whole, "A fictional commercial fit-out."), "exact highlight matches its passage")
+    check(LoopReviewHighlight.contains(whole, "commercial\nfit\u{2013}out."), "highlight matches across line break and en-dash")
+    check(LoopReviewHighlight.replacing("A fictional commercial fit-out.", in: whole, with: "A real commercial fit-out.")
+          == "A real commercial fit-out. Rev 02 supersedes the original conference room concept.",
+          "replacing highlighted words keeps the rest of the passage intact")
+    let curly = "Owner\u{2019}s representative approved the scope."
+    check(LoopReviewHighlight.replacing("Owner's representative", in: curly, with: "The architect")
+          == "The architect approved the scope.",
+          "straight apostrophe in a highlight matches and replaces a curly apostrophe in the passage")
+    check(LoopReviewHighlight.replacing("missing phrase", in: whole, with: "anything") == nil,
+          "replacing words not in the passage returns nil")
 }
 
 print(failures == 0 ? "\(checks) checks passed" : "\(failures) of \(checks) checks FAILED")

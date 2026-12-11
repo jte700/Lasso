@@ -247,6 +247,8 @@ struct LoopReviewThread: Decodable, Equatable, Identifiable {
         var label: String? = nil
         /// The part of a PDF, deck or drawing a value note was left on.
         var objectId: String? = nil
+        var spot: LoopReviewFileView.Spot? = nil
+        var highlighted: String? = nil
     }
     struct Position: Decodable, Equatable {
         var line: Int? = nil
@@ -282,6 +284,7 @@ struct LoopReviewThread: Decodable, Equatable, Identifiable {
     let position: Position?
     /// "Line 9", "Accounting!B18", "Page 2".
     let place: String?
+    var current: String? = nil
     let suggestion: Suggestion?
     let pending: Bool
     let comments: [LoopReviewComment]
@@ -375,6 +378,14 @@ struct LoopReviewFileView: Decodable, Equatable {
                 point.x >= x && point.x <= x + width && point.y >= y && point.y <= y + height
             }
             var area: Double { width * height }
+            /// Normalized box (top-left shares 0...1) from a rect in PDF page space (bottom-left origin).
+            static func from(_ rect: CGRect, in bounds: CGRect) -> Box? {
+                guard bounds.width > 0, bounds.height > 0 else { return nil }
+                return Box(x: Double((rect.minX - bounds.minX) / bounds.width),
+                           y: Double((bounds.maxY - rect.maxY) / bounds.height),
+                           width: Double(rect.width / bounds.width),
+                           height: Double(rect.height / bounds.height))
+            }
         }
         var page: Int? = nil
         var slide: Int? = nil
@@ -391,6 +402,8 @@ struct LoopReviewFileView: Decodable, Equatable {
         var label: String? = nil
         var value: String? = nil
         var spot: Spot? = nil
+        /// False for a value Lasso works out (an area from lines, a size from the solid) or a whole model: notes only.
+        var editable: Bool? = nil
 
         var id: String { objectId }
     }
@@ -451,6 +464,51 @@ struct LoopNoteMark: Equatable {
     /// A point on a page as shares of its crop box from the top left, as spots are given.
     static func share(_ point: CGPoint, in bounds: CGRect) -> CGPoint {
         CGPoint(x: (point.x - bounds.minX) / bounds.width, y: (bounds.maxY - point.y) / bounds.height)
+    }
+}
+
+/// Words highlighted in a passage, line or value, found again in its text: a page's layout may break, space or
+/// curl the words differently from the file (a line break for a space, a curly quote for a straight one, a ligature).
+enum LoopReviewHighlight {
+    /// Highlighted words with their spacing made plain, or nil for none.
+    static func words(_ text: String?) -> String? {
+        let words = (text ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return words.isEmpty ? nil : words
+    }
+
+    /// Where `piece` sits in `whole`, any run of spaces matching any other and quote, dash and ligature forms matching
+    /// each other; nil when it isn't there.
+    static func range(of piece: String, in whole: String) -> Range<String.Index>? {
+        let words = piece.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !words.isEmpty else { return nil }
+        let pattern = words.map(Self.pattern).joined(separator: #"\s+"#)
+        return whole.range(of: pattern, options: [.regularExpression, .caseInsensitive])
+    }
+
+    static func contains(_ whole: String?, _ piece: String) -> Bool {
+        guard let whole else { return false }
+        return range(of: piece, in: whole) != nil
+    }
+
+    /// `whole` with the highlighted `piece` replaced by `after`; nil when the piece isn't in it.
+    static func replacing(_ piece: String, in whole: String, with after: String) -> String? {
+        if piece == whole { return after }
+        guard let found = range(of: piece, in: whole) else { return nil }
+        return whole.replacingCharacters(in: found, with: after)
+    }
+
+    /// One word as a pattern: each character matched literally, with its look-alikes.
+    private static func pattern(_ word: String) -> String {
+        var out = ""
+        for character in word.precomposedStringWithCompatibilityMapping {
+            switch character {
+            case "'", "\u{2018}", "\u{2019}", "`", "\u{2032}": out += "['\u{2018}\u{2019}`\u{2032}]"
+            case "\"", "\u{201C}", "\u{201D}", "\u{2033}": out += "[\"\u{201C}\u{201D}\u{2033}]"
+            case "-", "\u{2010}", "\u{2011}", "\u{2012}", "\u{2013}", "\u{2014}", "\u{2212}": out += "[-\u{2010}-\u{2014}\u{2212}]"
+            default: out += NSRegularExpression.escapedPattern(for: String(character))
+            }
+        }
+        return out
     }
 }
 

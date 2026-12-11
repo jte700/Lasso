@@ -455,6 +455,8 @@ final class LoopPlanCanvas: NSView {
     init(model: AssistModelPreview) {
         self.model = model
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
     }
 
     required init?(coder: NSCoder) { nil }

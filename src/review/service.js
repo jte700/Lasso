@@ -19,6 +19,7 @@ import { setLegacyWorkbookCells } from './legacy-workbook.js';
 import { checkWritten } from './read-back.js';
 import { ReviewRecords } from './records.js';
 import { cellAddress, cellValue } from './sheet-diff.js';
+import { fileSpots } from './spots.js';
 import { findLine, linesOf } from './text-diff.js';
 import { VALUE_WRITERS, valueWriter } from './writers.js';
 
@@ -268,7 +269,11 @@ export class ReviewService {
       summary = result.summary;
       // A part of a file Lasso has a writer for is changed at once, like a line or a cell.
       if (place.kind === 'value' && valueWriter(this.writers, file)) {
-        changed = this.writtenValue(file, bytes, place, place.value ?? null, result.text);
+        const resolved = !place.spot && place.objectId
+          ? fileSpots(this.timeline.dependencies?.objectsAt(projectId) ?? [], target).find((spot) => spot.objectId === place.objectId)
+          : null;
+        const part = resolved ? { ...place, spot: resolved.spot, place: resolved.place ?? place.place, label: resolved.label ?? place.label } : place;
+        changed = this.writtenValue(file, bytes, part, place.value ?? null, result.text);
       }
     }
 

@@ -46,7 +46,8 @@ function textAnnotations(model, handleCounts, bounds, spanX, spanY) {
       ? { x: clamp((x - bounds.minX) / spanX - TEXT_BOX / 2), y: clamp((bounds.maxY - y) / spanY - TEXT_BOX / 2), width: TEXT_BOX, height: TEXT_BOX } : null;
     const layer = first(item, 8, '0');
     return [{ id: `drawing-${hash(`DXF|${handle}|Text`)}`, pageNumber: 1, sheetNumber: null,
-      label: `${item.type === 'ATTRIB' ? first(item, 2, 'Attribute') : 'Text'} ${handle}${layer !== '0' ? ` on ${layer}` : ''}`,
+      // Named by what it is and its layer, as a drafter knows it; the handle stays its key, not its name.
+      label: `${item.type === 'ATTRIB' ? first(item, 2, 'Attribute') : 'Text'}${layer !== '0' ? ` on ${layer}` : ''}`,
       kind: 'text', propertyName: 'Text', value: text, numericValue: null, units: null,
       rawText: `${item.type} ${handle}; layer ${layer}; ${text}`, bbox, confidence: 1, extractionMethod: 'dxf_text',
       measurementBasis: 'model-text', elementId: handle, entityType: item.type, layer }];

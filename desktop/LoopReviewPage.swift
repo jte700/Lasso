@@ -8,32 +8,42 @@
 
 import SwiftUI
 
+/// Non-invalidating box for the last drawn card height so measuring a scrolling LazyVStack
+/// never feeds back into a full LoopReviewPage redraw on every scroll frame.
+private final class LoopReviewHeightBox {
+    var value: CGFloat = 0
+}
+
 struct LoopReviewPage: View {
     @ObservedObject var store: LoopStore
     @ObservedObject var model: LoopReviewModel
     @State private var keys = LoopReviewKeys()
     /// The card's height when last drawn, kept for the empty card shown while the next review loads.
-    @State private var cardHeight: CGFloat = 0
+    @State private var cardHeight = LoopReviewHeightBox()
     private static let firstCardHeight: CGFloat = 220
 
     var body: some View {
-        ScrollView {
-            // The tab strip overlaps the card by its border, so the chosen tab runs into the card.
-            VStack(alignment: .leading, spacing: 0) {
-                LoopReviewTabStrip(store: store, model: model, folders: shownFolders, requests: shownRequests)
-                    .zIndex(1).padding(.bottom, -1)
-                if let review = model.review, review.state != "empty" || model.tabs(review).count > 0 {
-                    LoopReviewCard(store: store, model: model, review: review)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cardHeight = $0 }
-                } else if model.review != nil || model.folders.isEmpty {
-                    empty
-                } else {
-                    loadingCard
+        ScrollViewReader { scroller in
+            ScrollView {
+                // The tab strip overlaps the card by its border, so the chosen tab runs into the card.
+                VStack(alignment: .leading, spacing: 0) {
+                    LoopReviewTabStrip(store: store, model: model, folders: shownFolders, requests: shownRequests)
+                        .zIndex(1).padding(.bottom, -1)
+                    if let review = model.review, review.state != "empty" || model.tabs(review).count > 0 {
+                        LoopReviewCard(store: store, model: model, review: review, scrollTo: { id in
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.88)) { scroller.scrollTo(id, anchor: .center) }
+                        })
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cardHeight.value = $0 }
+                    } else if model.review != nil || model.folders.isEmpty {
+                        empty
+                    } else {
+                        loadingCard
+                    }
                 }
+                .padding(.horizontal, 28).padding(.vertical, 24)
+                .frame(maxWidth: 1180, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 28).padding(.vertical, 24)
-            .frame(maxWidth: 1180, alignment: .leading)
-            .frame(maxWidth: .infinity)
         }
         .onAppear { model.serverURL = store.serverURL; model.refresh(); keys.attach(model) }
         .onDisappear { keys.detach() }
@@ -62,7 +72,7 @@ struct LoopReviewPage: View {
     private var loadingCard: some View {
         RoundedRectangle(cornerRadius: LoopLook.cardRadius + 6, style: .continuous).fill(LoopLook.panel)
             .overlay(RoundedRectangle(cornerRadius: LoopLook.cardRadius + 6, style: .continuous).strokeBorder(LoopLook.line, lineWidth: 1))
-            .frame(height: cardHeight > 0 ? cardHeight : Self.firstCardHeight)
+            .frame(height: cardHeight.value > 0 ? cardHeight.value : Self.firstCardHeight)
     }
 
     private var empty: some View {
@@ -104,6 +114,7 @@ struct LoopReviewCard: View {
     @ObservedObject var store: LoopStore
     @ObservedObject var model: LoopReviewModel
     let review: LoopReview
+    var scrollTo: ((String) -> Void)? = nil
     @State private var confirming = false
     @State private var listing = false
     /// The card's width, which decides between the file list and tabs.
@@ -164,7 +175,7 @@ struct LoopReviewCard: View {
     @ViewBuilder private var fileArea: some View {
         if let chosen = model.tabs(review).first(where: { $0.path == model.chosenFile }) {
             LoopReviewFileArea(store: store, model: model, directoryId: review.directoryId, file: chosen, view: model.files[chosen.path],
-                               canRevert: chosen.change == "edited" && review.approval == nil)
+                               canRevert: chosen.change == "edited" && review.approval == nil, scrollTo: scrollTo)
                 .id(chosen.path)
         }
     }
@@ -459,6 +470,7 @@ struct LoopReviewFileArea: View {
     let view: LoopReviewFileView?
     /// An edited file in a review not yet approved can be written back as it read before.
     var canRevert = false
+    var scrollTo: ((String) -> Void)? = nil
     @State private var composing: LoopReviewPlace?
     @State private var askingRevert = false
 
@@ -473,8 +485,7 @@ struct LoopReviewFileArea: View {
                     .padding(28).frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
             }
         }
-        .animation(.spring(response: 0.42, dampingFraction: 0.88), value: view)
-        .animation(.spring(response: 0.42, dampingFraction: 0.88), value: composing)
+        .animation(.spring(response: 0.42, dampingFraction: 0.88), value: view.map { "\($0.path)|\($0.contentHash ?? "")" })
         .onAppear(perform: openIfAsked)
         .onChange(of: view?.path) { _ in openIfAsked() }
         .onChange(of: model.composeFor) { _ in openIfAsked() }
@@ -580,15 +591,21 @@ struct LoopReviewFileArea: View {
             switch view.kind {
             case "values" where LoopReviewCanvas.shows(view):
                 if let source = LoopReviewWholeFile.source(for: view, directoryId: directoryId, store: store) {
-                    LoopReviewCanvas(model: model, store: store, file: view, source: source, composing: $composing, send: send)
+                    LoopReviewCanvas(model: model, store: store, file: view, source: source, composing: $composing,
+                                     onRevealStrip: { scrollTo?("canvas-strip") }, send: send)
+                }
+                if view.path.lowercased().hasSuffix(".pptx"), view.spots?.isEmpty == false {
+                    LoopReviewPartsBody(model: model, store: store, file: view, source: nil, composing: $composing, send: send)
                 }
                 if let values = view.values, !values.isEmpty {
                     LoopReviewChangedFold(count: view.valueCount) {
                         LoopReviewValuesBody(model: model, store: store, file: view, values: values, composing: $composing, send: send)
                     }
                 }
-            case "values" where view.fileType == "drawing" && view.spots?.isEmpty == false:
-                LoopReviewPartsBody(model: model, store: store, file: view, composing: $composing, send: send)
+            case "values" where view.spots?.isEmpty == false:
+                LoopReviewPartsBody(model: model, store: store, file: view,
+                                    source: LoopReviewWholeFile.source(for: view, directoryId: directoryId, store: store),
+                                    composing: $composing, send: send)
                 if let values = view.values, !values.isEmpty {
                     LoopReviewChangedFold(count: view.valueCount) {
                         LoopReviewValuesBody(model: model, store: store, file: view, values: values, composing: $composing, send: send)
@@ -657,13 +674,20 @@ struct LoopReviewFileArea: View {
             model.ask(path: file.path, anchor: place.anchor, prompt: text) { _ in }
             return
         }
-        let suggested: [String: Any]? = suggestion.map { after in
-            // Words highlighted in a passage are changed in it, so the suggestion is the whole passage as it would read.
+        var suggested: [String: Any]?
+        if let after = suggestion {
+            // Words highlighted in a passage, line or value are changed in it, so the suggestion is the whole of it as it would read.
             if let whole = place.whole, let piece = place.current {
-                let changed = whole.range(of: piece).map { whole.replacingCharacters(in: $0, with: after) } ?? after
-                return ["before": whole, "after": changed]
+                guard let changed = LoopReviewHighlight.replacing(piece, in: whole, with: after) else {
+                    withAnimation(LoopLook.spring) {
+                        model.problem = "Lasso couldn\u{2019}t find the highlighted words in that passage. Highlight words inside one passage and try again."
+                    }
+                    return
+                }
+                suggested = ["before": whole, "after": changed]
+            } else {
+                suggested = ["before": place.current ?? NSNull(), "after": after]
             }
-            return ["before": place.current ?? NSNull(), "after": after]
         }
         model.comment(path: file.path, anchor: place.anchor, body: text, suggestion: suggested) { _ in }
     }

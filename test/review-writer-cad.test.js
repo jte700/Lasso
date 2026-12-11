@@ -158,3 +158,33 @@ test('A STEP size is refused, since it is measured from the solid', () => {
   assert.throws(() => writeStep(STEP, STEP_FILE, { label: size.label, before: size.value, after: '810 mm', spot: { elementId: size.elementId, property: size.propertyName } }), /solid geometry/);
   assert.equal(stepString('Ø35'), "'\\X2\\00D8\\X0\\35'");
 });
+
+test('A review lists which parts of a drawing can be written: stated values and labels, not worked-out sizes or the whole model', async () => {
+  // Arrange
+  const { fileSpots } = await import('../src/review/spots.js');
+  const part = (id, objectType, measurementBasis) => ({
+    id, path: 'plan.dxf', objectType, label: id, valueText: '1', anchor: { kind: 'cad-property' }, metadata: { measurementBasis },
+  });
+  const objects = [
+    part('stated', 'DRAWING_ANNOTATION', 'model-property'),
+    part('label', 'DRAWING_ANNOTATION', 'model-text'),
+    part('area', 'DRAWING_ANNOTATION', 'geometry'),
+    part('depth', 'DRAWING_ANNOTATION', 'computed-from-elevations'),
+    part('model', 'DRAWING', undefined),
+  ];
+
+  // Act
+  const editable = Object.fromEntries(fileSpots(objects, 'plan.dxf').map((spot) => [spot.objectId, spot.editable]));
+
+  // Assert
+  assert.deepEqual(editable, { stated: true, label: true, area: false, depth: false, model: false });
+});
+
+test('A DXF label is named by what it is and its layer, not by its handle', () => {
+  // Act
+  const label = dxfAnnotations(DXF).find((item) => item.value === 'KITCHEN / DINING 101');
+
+  // Assert
+  assert.match(label.label, /^Text( on \S+)?$/);
+  assert.ok(!label.label.includes(label.elementId), 'the handle stays its key');
+});

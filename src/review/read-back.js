@@ -7,11 +7,13 @@
 
 import { objectsFromFile } from '../dependencies/file-objects.js';
 import { HttpError } from '../history/errors.js';
+import { ooxmlHasText } from './ooxml-edit.js';
+import { pdfHasText } from './pdf/text-edit.js';
+import { workedOut } from './spots.js';
 
 // Thousands separators aside, so "1,850 m²" reads as "1850 m²".
 const words = (text) => String(text ?? '').replace(/(\d),(?=\d{3}(?!\d))/g, '$1').replace(/\s+/g, ' ').trim().toLowerCase();
 // A value a reader works out from others (a slope from two inverts) follows the value it comes from.
-const workedOut = (object) => Boolean(object.metadata?.measurementBasis) && !['model-property', 'model-text'].includes(object.metadata.measurementBasis);
 const signature = (object) => `${object.key}\u0000${words(object.label)}\u0000${words(object.value)}`;
 const readsOf = (object) => [words(object.value), words(object.label)].filter(Boolean);
 
@@ -37,7 +39,15 @@ export function changedParts(file, beforeBytes, afterBytes) {
 export function checkWritten(file, beforeBytes, afterBytes, edit) {
   const [was, now] = [words(edit.before), words(edit.after)];
   const { removed, added } = changedParts(file, beforeBytes, afterBytes);
-  const landed = !now || added.some((object) => readsOf(object).some((text) => text.includes(now)));
+  let landed = !now || added.some((object) => readsOf(object).some((text) => text.includes(now)));
+  // Words highlighted directly on a page (such as a short heading Lasso's passage reader skips) are verified in the page itself.
+  if (!landed && !edit.objectId) {
+    if (file.fileType === 'pdf' || /\.pdf$/i.test(file.path ?? '')) {
+      landed = pdfHasText(afterBytes, edit.spot?.page ?? null, edit.spot?.bbox ?? null, edit.after);
+    } else if (/\.(?:docx|pptx)$/i.test(file.path ?? '')) {
+      landed = ooxmlHasText(afterBytes, file, edit.spot ?? null, edit.after);
+    }
+  }
   const strays = [...removed.map((object) => [object, was]), ...added.map((object) => [object, now])]
     .filter(([object, noted]) => !workedOut(object) && !readsOf(object).some((text) => touches(text, noted)));
   if (!landed || strays.length) {

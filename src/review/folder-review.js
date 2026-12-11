@@ -13,8 +13,11 @@
 // changed. Comments sit beside the line, cell or passage they are pinned to.
 
 import { BoundedCache } from '../cache.js';
+import { isLandXmlContent } from '../dependencies/landxml-extraction.js';
 import { isCodeType, isTextualType } from '../history/file-types.js';
 import { MAX_FILES_PER_EVENT } from '../loop/history.js';
+import { ooxmlHasText } from './ooxml-edit.js';
+import { pdfHasText } from './pdf/text-edit.js';
 import { cellAddress, cellValueInGrids, sheetDiff, sheetGrids } from './sheet-diff.js';
 import { MAX_COMPARED_TEXT, MAX_SHOWN_LINES, findLine, lineDiff, linesOf } from './text-diff.js';
 import { fileSpots } from './spots.js';
@@ -36,8 +39,14 @@ export function viewKind(fileType) {
   return 'file';
 }
 
-const CODE_TYPES = new Set(['json', 'yaml', 'notebook']);
+const CODE_TYPES = new Set(['json', 'yaml', 'notebook', 'xml']);
 const isCode = (fileType) => isCodeType(fileType) || CODE_TYPES.has(fileType);
+
+/** How a specific file is shown: LandXML .xml files as values, other .xml files as code lines. */
+function fileViewKind(file, bytes) {
+  if (file?.fileType === 'xml') return bytes && isLandXmlContent(bytes) ? 'values' : 'lines';
+  return viewKind(file?.fileType);
+}
 /**
  * The part of a file a value note is on: the object it names, otherwise the
  * one at its place with its label, otherwise one that now reads as the note
@@ -56,7 +65,7 @@ function partFor(parts, thread) {
 export function writable(file) {
   if (!file) return false;
   if (file.fileType === 'spreadsheet') return /\.xlsx?$/i.test(file.path);
-  return viewKind(file.fileType) === 'lines' || file.fileType === 'table';
+  return viewKind(file.fileType) === 'lines' || file.fileType === 'table' || file.fileType === 'xml';
 }
 
 /**
@@ -212,9 +221,13 @@ export class FolderReview {
     const file = entry.after ?? entry.before;
     const fileThreads = threadsByPath.get(file.path) ?? [];
     const open = fileThreads.filter((thread) => !thread.resolved && !thread.applied);
+    let kind = viewKind(file.fileType);
+    if (file.fileType === 'xml') {
+      try { kind = fileViewKind(file, this.timeline.blobs.get(file.contentHash)); } catch { kind = 'lines'; }
+    }
     return {
       path: file.path, previousPath: entry.change === 'RENAMED' || (entry.before && entry.before.path !== file.path) ? entry.before.path : null,
-      fileId: file.projectFileId, fileType: file.fileType, change: VERBS[entry.change] ?? entry.change.toLowerCase(), kind: viewKind(file.fileType),
+      fileId: file.projectFileId, fileType: file.fileType, change: VERBS[entry.change] ?? entry.change.toLowerCase(), kind,
       contentHash: entry.after?.contentHash ?? null,
       viewed: entry.after ? viewed.get(file.path) === entry.after.contentHash : viewed.has(file.path),
       comments: fileThreads.reduce((sum, thread) => sum + thread.comments.length, 0),
@@ -303,12 +316,12 @@ export class FolderReview {
         throw error;
       }
     };
-    const kind = viewKind(file.fileType);
+    const kind = fileViewKind(file, read(after));
     const threads = this.records.threads(projectId, filePath);
     const view = {
       path: file.path, previousPath: before && before.path !== file.path ? before.path : null, fileId: file.projectFileId,
       fileType: file.fileType, change: entry ? VERBS[entry.change] : 'unchanged', kind, code: kind === 'lines' && isCode(file.fileType),
-      contentHash: after?.contentHash ?? null, writable: writable(after) || (kind === 'values' && Boolean(valueWriter(this.writers, after))),
+      contentHash: after?.contentHash ?? null, writable: (kind !== 'values' && writable(after)) || (kind === 'values' && Boolean(valueWriter(this.writers, after))),
       viewed: after ? this.records.viewed(projectId, viewerId).get(file.path) === after.contentHash : false,
       size: { before: before?.size ?? null, after: after?.size ?? null },
       lines: null, sheet: null, values: null, valueCount: 0, spots: null,
@@ -362,10 +375,39 @@ export class FolderReview {
           .map((value) => ({ objectId: value.objectId, place: value.place, label: value.label, value: value.after, spot: value.spot })),
         ...view.spots,
       ];
+      let afterBytes;
+      const bytesNow = () => { if (afterBytes === undefined) afterBytes = read(after); return afterBytes; };
+      const hasDirectWords = (spot, text) => {
+        if (!text) return false;
+        const bytes = bytesNow();
+        if (!bytes) return false;
+        if (file.fileType === 'pdf') return pdfHasText(bytes, spot?.page ?? null, spot?.bbox ?? null, text);
+        if (file.fileType === 'document' || file.fileType === 'presentation') return ooxmlHasText(bytes, file, spot ?? null, text);
+        return false;
+      };
       for (const thread of threads) {
         const match = thread.anchor?.kind === 'value' ? partFor(parts, thread) : null;
-        placed.push({ thread, position: match ? { place: match.place, label: match.label, objectId: match.objectId, spot: match.spot } : null,
-          place: match?.place ?? thread.anchor?.place ?? null, current: match ? match.value : null });
+        if (match) {
+          placed.push({ thread, position: { place: match.place, label: match.label, objectId: match.objectId, spot: match.spot },
+            place: match.place ?? thread.anchor?.place ?? null, current: match.value });
+          continue;
+        }
+        // Words highlighted directly on a PDF, Word or deck page that Lasso's passage reader did not index as an object.
+        if (thread.anchor?.kind === 'value' && thread.anchor.value) {
+          const suggested = [...thread.comments].reverse().find((comment) => comment.suggestion)?.suggestion?.after ?? null;
+          const spot = thread.anchor.spot ?? null;
+          if (suggested != null && hasDirectWords(spot, suggested)) {
+            placed.push({ thread, position: { place: thread.anchor.place ?? null, label: thread.anchor.label ?? null, objectId: null, spot },
+              place: thread.anchor.place ?? null, current: suggested });
+            continue;
+          }
+          if (hasDirectWords(spot, thread.anchor.value)) {
+            placed.push({ thread, position: { place: thread.anchor.place ?? null, label: thread.anchor.label ?? null, objectId: null, spot },
+              place: thread.anchor.place ?? null, current: thread.anchor.value });
+            continue;
+          }
+        }
+        placed.push({ thread, position: null, place: thread.anchor?.place ?? null, current: null });
       }
     }
     for (const thread of threads) if (!placed.some((item) => item.thread === thread)) placed.push({ thread, position: null, place: null, current: null });

@@ -10,6 +10,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApplication } from '../src/server.js';
+import { pdfHasText } from '../src/review/pdf/text-edit.js';
+import { VALUE_WRITERS } from '../src/review/writers.js';
+import { linesPdf } from './fixtures/pdf-builder.js';
 import { extractPdfText } from './fixtures/pdf-text.js';
 import { textPdf } from './fixtures/pdf.js';
 
@@ -175,4 +178,96 @@ test('A backslash prompt on a passage has ChatGPT write the new words into the P
   const [newest] = app.loop.overview().history;
   const detail = app.loop.change({ id: newest.id });
   assert.deepEqual([detail.source, detail.actor.name, detail.request], ['AGENT_EDIT', 'ChatGPT', 'say it was damp']);
+});
+
+test('Highlighting a short heading on a PDF that Lasso did not index as a passage still writes it cleanly', (t) => {
+  // Arrange: a PDF with a short heading ("Project JH-26-021") and a longer passage below it.
+  const { reviews, id, save, read } = folder(t, { writers: VALUE_WRITERS });
+  const headingPdf = linesPdf([
+    'Project JH-26-021',
+    'A fictional commercial fit-out. Rev 02 supersedes the original conference room concept.',
+  ]);
+  save('juniper.pdf', headingPdf);
+  const opened = reviews.file(id, 'juniper.pdf', me.id);
+  assert.equal(opened.spots.some((s) => s.value === 'Project JH-26-021'), false, 'short heading is not an indexed passage');
+
+  // Act: comment directly on the highlighted heading with a page spot and no objectId, then apply.
+  const anchor = { kind: 'value', place: 'Page 1', label: 'Project JH-26-021', value: 'Project JH-26-021', spot: { page: 1 } };
+  const { threadId } = reviews.comment(id, {
+    path: 'juniper.pdf', anchor, body: 'Suggested edit',
+    suggestion: { before: 'Project JH-26-021', after: 'Project JH-26-099' },
+  }, dana);
+  const beforeApply = reviews.file(id, 'juniper.pdf', me.id);
+  const openThread = beforeApply.threads.find((candidate) => candidate.id === threadId);
+  assert.equal(openThread.state, 'open', 'the direct highlight is placed on the page as open');
+  assert.equal(openThread.current, 'Project JH-26-021');
+
+  const { file } = reviews.apply(threadId, me);
+
+  // Assert
+  assert.equal(pdfHasText(read('juniper.pdf'), 1, null, 'Project JH-26-099'), true);
+  assert.equal(pdfHasText(read('juniper.pdf'), 1, null, 'Project JH-26-021'), false);
+  const appliedThread = file.threads.find((candidate) => candidate.id === threadId);
+  assert.equal(appliedThread.state, 'applied');
+});
+
+test('Plain .xml files are shown and editable as code lines, while LandXML .xml files are shown and editable as values', (t) => {
+  // Arrange
+  const { reviews, id, save, read } = folder(t, { writers: VALUE_WRITERS });
+  const landxml = fs.readFileSync(new URL('./fixtures/drawings/juniper-site-plan.landxml', import.meta.url));
+  save('config.xml', Buffer.from('<config>\n  <timeout>30</timeout>\n</config>\n', 'utf8'));
+  save('export.xml', landxml);
+
+  // Act: inspect both .xml files in the review.
+  const plainView = reviews.file(id, 'config.xml', me.id);
+  const landView = reviews.file(id, 'export.xml', me.id);
+
+  // Assert plain XML is code lines & writable by line
+  assert.deepEqual([plainView.kind, plainView.code, plainView.writable], ['lines', true, true]);
+  const lineThread = reviews.comment(id, {
+    path: 'config.xml',
+    anchor: { kind: 'line', line: 2, text: '  <timeout>30</timeout>' },
+    body: 'Raise timeout',
+    suggestion: { before: '  <timeout>30</timeout>', after: '  <timeout>60</timeout>' },
+  }, dana).threadId;
+  reviews.apply(lineThread, me);
+  assert.match(read('config.xml').toString('utf8'), /<timeout>60<\/timeout>/);
+
+  // Assert LandXML .xml is values & writable via landXmlWriter
+  assert.deepEqual([landView.kind, landView.writable], ['values', true]);
+  const areaSpot = landView.spots.find((spot) => spot.spot?.property === 'area');
+  assert.ok(areaSpot, 'LandXML .xml exposes its editable spots');
+  const valThread = reviews.comment(id, {
+    path: 'export.xml',
+    anchor: { kind: 'value', objectId: areaSpot.objectId, place: areaSpot.place, label: areaSpot.label, value: areaSpot.value },
+    body: 'Update area',
+    suggestion: { before: areaSpot.value, after: '1900 m²' },
+  }, dana).threadId;
+  reviews.apply(valThread, me);
+  assert.match(read('export.xml').toString('utf8'), /area="1900"/);
+});
+
+test('Editing one sentence inside a multi-sentence paragraph lists only that 1 changed sentence, not the enclosing paragraph too', (t) => {
+  // Arrange: a two-sentence paragraph that indexes both the sentence and its enclosing paragraph.
+  const { reviews, id, save } = folder(t, { writers: VALUE_WRITERS });
+  save('plan.pdf', linesPdf(['A fictional commercial fit-out. Rev 02 supersedes the original conference room', 'concept.']));
+  reviews.approve(id, me);
+  const opened = reviews.file(id, 'plan.pdf', me.id);
+  const sentence = opened.spots.find((spot) => spot.value === 'A fictional commercial fit-out.');
+  assert.ok(sentence, 'sentence spot exists');
+  const threadId = reviews.comment(id, {
+    path: 'plan.pdf',
+    anchor: { kind: 'value', objectId: sentence.objectId, place: sentence.place, label: sentence.label, value: sentence.value },
+    body: 'Suggested edit',
+    suggestion: { before: sentence.value, after: 'A non-fictional commercial fit-out.' },
+  }, dana).threadId;
+
+  // Act
+  const { file } = reviews.apply(threadId, me);
+
+  // Assert
+  assert.equal(file.valueCount, 1);
+  assert.equal(file.values.length, 1);
+  assert.equal(file.values[0].before, 'A fictional commercial fit-out.');
+  assert.equal(file.values[0].after, 'A non-fictional commercial fit-out.');
 });

@@ -48,7 +48,16 @@ struct LoopReviewWholeFile: View {
     /// The file a review tab is about, as the library lists it; nil for one removed from the folder.
     static func source(for view: LoopReviewFileView, directoryId: String, store: LoopStore) -> LoopSource? {
         guard view.change != "removed" else { return nil }
-        if let listed = store.source(view.fileId), listed.path == view.path { return listed }
+        if let listed = store.source(view.fileId), listed.path == view.path {
+            if let hash = view.contentHash, hash != listed.contentHash {
+                return LoopSource(id: listed.id, directoryId: listed.directoryId, path: listed.path, name: listed.name,
+                                  kind: listed.kind, size: view.size.after ?? listed.size, contentHash: hash,
+                                  modifiedAt: listed.modifiedAt, createdAt: listed.createdAt, lastUsedAt: listed.lastUsedAt,
+                                  counts: listed.counts, activeShares: listed.activeShares, activity: listed.activity,
+                                  fileType: listed.fileType ?? view.fileType, shareable: listed.shareable)
+            }
+            return listed
+        }
         // A library too large to list whole may leave the file out; the review knows enough to show it.
         let name = (view.path as NSString).lastPathComponent
         return LoopSource(id: view.fileId ?? view.path, directoryId: directoryId, path: view.path, name: name,

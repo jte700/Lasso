@@ -32,15 +32,26 @@ struct LoopReviewPinned: View {
                 LoopReviewWorking(words: file.writable ? "ChatGPT is making the change\u{2026}" : "ChatGPT is writing a suggestion\u{2026}")
                     .background(LoopLook.panel)
             }
-            if let place, composing == place {
-                LoopReviewComposer(place: place, code: file.code, canSuggest: place.anchor["kind"] as? String != "file",
-                                    send: { send(place, $0, $1) },
+            // The open composer's own place: it may carry words highlighted in this one.
+            if let place, let open = composing, open == place {
+                LoopReviewComposer(place: open, code: file.code, canSuggest: open.suggestable && open.anchor["kind"] as? String != "file",
+                                    suggestFirst: open.suggestFirst || LoopReviewPinned.suggestsFirst(open, in: file),
+                                    send: { send(open, $0, $1) },
                                     cancel: { withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) { composing = nil } })
+                    .id("\(open.key)|\(open.current ?? "")|\(open.suggestFirst)")
                     .background(LoopLook.panel)
                     .overlay(alignment: .top) { LoopLook.line2.frame(height: 1) }
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
+    }
+
+    /// A composer opens ready to suggest a change for highlighted words, and for a value or cell of a file Lasso writes.
+    static func suggestsFirst(_ place: LoopReviewPlace, in file: LoopReviewFileView) -> Bool {
+        guard place.suggestable else { return false }
+        if place.whole != nil { return true }
+        let kind = place.anchor["kind"] as? String
+        return file.writable && place.current != nil && (kind == "value" || kind == "cell")
     }
 }
 
@@ -80,9 +91,11 @@ struct LoopReviewLinesBody: View {
                 header(hunk)
                 ForEach(Array(hunk.lines.enumerated()), id: \.offset) { _, line in
                     let place = self.place(line)
-                    LoopReviewLineRow(line: line, code: file.code,
+                    let editPlace = place.map { p -> LoopReviewPlace in var copy = p; copy.suggestFirst = true; return copy }
+                    LoopReviewLineRow(line: line, code: file.code, writable: file.writable,
                                        flashed: line.after.map { model.flashed == LoopReviewModel.flashKey(file.path, line: $0) } ?? false,
                                        composing: place != nil && composing == place,
+                                       suggestEdit: editPlace.map { target in { withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) { composing = target } } },
                                        comment: place.map { place in { withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) { composing = place } } })
                     if let after = line.after {
                         let here = threadsByLine[after] ?? []
@@ -129,8 +142,10 @@ struct LoopReviewLinesBody: View {
 struct LoopReviewLineRow: View {
     let line: LoopReviewFileView.Line
     let code: Bool
+    var writable: Bool = false
     let flashed: Bool
     let composing: Bool
+    var suggestEdit: (() -> Void)? = nil
     let comment: (() -> Void)?
 
     var body: some View {
@@ -157,12 +172,31 @@ struct LoopReviewLineRow: View {
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.trailing, 24)
+                    .padding(.trailing, writable && hovering && !composing && suggestEdit != nil ? 8 : 24)
+                if writable, let suggestEdit, hovering, !composing {
+                    Button(action: suggestEdit) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "pencil").font(.system(size: 10, weight: .semibold))
+                            Text("Suggest edit").font(LoopLook.font(11.5, .medium))
+                        }
+                        .foregroundStyle(LoopLook.onSky)
+                        .padding(.horizontal, 8).frame(height: 22)
+                        .background(Capsule().fill(LoopLook.sky))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.trailing, 14)
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                }
             }
             .padding(.vertical, code ? 3 : 4)
             .frame(minHeight: code ? 25 : 28)
             .background(background)
             .animation(.easeOut(duration: 0.2), value: composing)
+            .contextMenu {
+                if writable, let suggestEdit { Button("Suggest edit", action: suggestEdit) }
+                if let comment { Button("Comment on line", action: comment) }
+            }
         }
     }
 
@@ -393,6 +427,8 @@ struct LoopReviewCellView: View {
             .frame(width: width, height: changed ? 44 : 32)
             .background(background)
             .overlay(Rectangle().strokeBorder(composing ? LoopLook.sky : LoopLook.line2, lineWidth: composing ? 1.5 : 0.5))
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { comment?() }
             .animation(.spring(response: 0.25, dampingFraction: 0.8), value: hovering)
         }
     }

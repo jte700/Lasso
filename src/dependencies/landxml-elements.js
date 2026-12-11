@@ -131,7 +131,8 @@ function readAlignments(root, children, record, warnings) {
     const start = numeric(alignment.attributes.staStart);
     if (start != null) {
       record.station(alignment, alignment, 'staStart', `Alignment ${name} start station`, start, group);
-      if (length != null) record.station(alignment, alignment, 'staEnd', `Alignment ${name} end station`, start + length, group);
+      // Worked out as start plus length: a file states no end station of its own.
+      if (length != null) record.station(alignment, alignment, 'staEnd', `Alignment ${name} end station`, start + length, { ...group, measurementBasis: 'computed-from-stations' });
     }
     let curve = 0;
     for (const geometry of children(alignment, 'CoordGeom')) for (const part of children(geometry, 'Curve')) {

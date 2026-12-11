@@ -361,10 +361,15 @@ final class LoopReviewModel: ObservableObject {
         request.httpBody = try? JSONSerialization.data(withJSONObject: payload)
         LocalAPIAuth.dataTask(with: request, in: chosen ?? session) { [weak self] data, response, error in
             let ok = (response as? HTTPURLResponse)?.statusCode == 200
+            let decodedFile = ok ? data.flatMap { try? LoopReviewFileView.decode($0) } : nil
+            let decodedReview = ok ? data.flatMap { try? LoopReview.decode($0) } : nil
             let message = ok ? nil : WorkspaceAPI.errorMessage(data: data, response: response, error: error)
             DispatchQueue.main.async {
                 guard let self else { return }
-                if let data, ok { self.absorb(data); answer?(data) }
+                if let data, ok {
+                    self.absorb(file: decodedFile, review: decodedReview)
+                    answer?(data)
+                }
                 if let message { withAnimation(LoopLook.spring) { self.problem = message } }
                 done(ok)
                 if ok { self.refresh() }
@@ -373,11 +378,11 @@ final class LoopReviewModel: ObservableObject {
     }
 
     /// Takes in a file or review an action answered with.
-    private func absorb(_ data: Data) {
-        if let file = try? LoopReviewFileView.decode(data) {
-            withAnimation(LoopLook.spring) { files[file.path] = file }
+    private func absorb(file: LoopReviewFileView?, review: LoopReview?) {
+        if let file {
+            files[file.path] = file
         }
-        if let review = try? LoopReview.decode(data), review.directoryId == chosenFolder, review.requestId == chosenRequest {
+        if let review, review.directoryId == chosenFolder, review.requestId == chosenRequest {
             withAnimation(LoopLook.spring) { self.review = review }
         }
     }

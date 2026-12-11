@@ -35,6 +35,13 @@ export function spotOf(anchor, metadata = {}) {
   return null;
 }
 
+/** A value Lasso works out from others (an area from lines, a depth from elevations, a size from the solid) rather than one the file states. */
+export const workedOut = (object) => Boolean(object.metadata?.measurementBasis)
+  && !['model-property', 'model-text'].includes(object.metadata.measurementBasis);
+
+/** Whether a writer could change this part: not a worked-out value, nor a drawing or model as a whole. */
+export const editable = (object) => object.objectType !== 'DRAWING' && !workedOut(object);
+
 /** What a part reads as in a review: its value when it has one, otherwise its words. */
 export function shownValue(object) {
   return clip(object.valueText != null ? shownCell(null, object.valueText) : object.label);
@@ -49,7 +56,7 @@ export function fileSpots(objects, filePath) {
     .map((object) => ({
       objectId: object.id, versionId: object.versionId, objectType: object.objectType,
       place: placeOf(object.anchor, object.metadata, filePath), label: clip(object.label), value: shownValue(object),
-      spot: spotOf(object.anchor, object.metadata), order: readingOrder(object.anchor),
+      spot: spotOf(object.anchor, object.metadata), editable: editable(object), order: readingOrder(object.anchor),
     }))
     .sort((left, right) => compareOrder(left.order, right.order))
     .slice(0, MAX_SPOTS)

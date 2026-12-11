@@ -35,6 +35,31 @@ const parse = (text) => {
 const clip = (text) => (text == null ? null : String(text).length > MAX_TEXT ? `${String(text).slice(0, MAX_TEXT)}…` : String(text));
 
 /**
+ * Drops enclosing passages whose diff is already explained by shorter changed
+ * passages inside them at the same place (e.g., a paragraph repeating a single
+ * edited sentence that is already listed on its own).
+ */
+function withoutEnclosingDuplicates(values) {
+  const norm = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
+  const modified = values.filter((item) => item.kind === 'modified' && item.before && item.after);
+  return values.filter((outer) => {
+    if (outer.kind !== 'modified' || !outer.before || !outer.after) return true;
+    const outerBefore = norm(outer.before);
+    const outerAfter = norm(outer.after);
+    const inners = modified.filter((inner) => inner !== outer && inner.place === outer.place
+      && norm(inner.before).length < outerBefore.length && outerBefore.includes(norm(inner.before)));
+    if (!inners.length) return true;
+    let rewritten = outerBefore;
+    for (const inner of inners.sort((a, b) => norm(b.before).length - norm(a.before).length)) {
+      const from = norm(inner.before);
+      const to = norm(inner.after);
+      if (rewritten.includes(from)) rewritten = rewritten.replace(from, to);
+    }
+    return norm(rewritten) !== outerAfter;
+  });
+}
+
+/**
  * The file's changed values from version `fromVersion` (exclusive) to
  * `toVersion`: [{ kind: added | removed | modified, label, place, before, after,
  * recalculated?, objectId, beforeVersionId, afterVersionId, spot }] in reading
@@ -94,6 +119,7 @@ export function valueChanges(db, projectId, filePath, fromVersion, toVersion) {
       order: [kind === 'modified' && !labelOnly && last.formula ? 1 : 0, ...readingOrder(anchor)],
     });
   }
-  values.sort((left, right) => compareOrder(left.order, right.order));
-  return { values: values.slice(0, MAX_VALUES).map(({ order, ...value }) => value), count: values.length };
+  const deduped = withoutEnclosingDuplicates(values);
+  deduped.sort((left, right) => compareOrder(left.order, right.order));
+  return { values: deduped.slice(0, MAX_VALUES).map(({ order, ...value }) => value), count: deduped.length };
 }

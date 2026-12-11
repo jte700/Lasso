@@ -169,6 +169,35 @@ export function writePptx(bytes, file, edit) {
   throw notFound('slide');
 }
 
+/** Whether a Word document or PowerPoint deck holds `text` in a paragraph or slide table row. */
+export function ooxmlHasText(bytes, file, spot, text) {
+  if (!bytes || !letters(text)) return false;
+  try {
+    const zip = readZip(bytes);
+    if (!zip) return false;
+    if (/\.docx$/i.test(file?.path ?? '')) {
+      const xml = partXml(zip, WORD_PART);
+      if (xml == null) return false;
+      const paragraphs = [...xml.matchAll(KINDS.word.paragraph)].map((match) => textNodes(match[0], 'word'));
+      return paragraphs.some((nodes) => Boolean(locate(nodes, text)));
+    }
+    if (/\.pptx$/i.test(file?.path ?? '')) {
+      const parts = slideParts(zip).map((slide) => slide.part);
+      const noted = Number.isInteger(spot?.slide) ? parts[spot.slide - 1] : null;
+      for (const part of noted ? [noted, ...parts.filter((name) => name !== noted)] : parts) {
+        const xml = partXml(zip, part);
+        if (xml == null) continue;
+        const paragraphs = [...xml.matchAll(KINDS.slide.paragraph)].map((match) => textNodes(match[0], 'slide'));
+        if (paragraphs.some((nodes) => Boolean(locate(nodes, text)))) return true;
+        if (rewriteRow(xml, text, text) != null) return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export const docxWriter = Object.freeze({
   name: 'docx', handles: (file) => /\.docx$/i.test(file.path ?? ''), write: writeDocx,
 });

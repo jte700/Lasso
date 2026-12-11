@@ -19,6 +19,10 @@ struct LoopReviewPlace: Equatable {
     let current: String?
     /// The whole passage when `current` is words highlighted in it: a suggested change replaces those words in it.
     var whole: String? = nil
+    /// Opens the composer directly with Suggest a change ticked and focused on the current text.
+    var suggestFirst: Bool = false
+    /// False where a change can't be written, so the composer offers a comment only.
+    var suggestable: Bool = true
 
     static func == (left: LoopReviewPlace, right: LoopReviewPlace) -> Bool { left.key == right.key }
 
@@ -152,6 +156,9 @@ struct LoopReviewComposer: View {
     var code = false
     var canSuggest = true
     var replying = false
+    /// Opens with Suggest a change ticked and its field holding the words to change, ready to be typed over:
+    /// for words highlighted in a file, and for a value or cell of a file Lasso writes.
+    var suggestFirst = false
     /// The words, and the suggested change when there is one.
     let send: (String, String?) -> Void
     let cancel: () -> Void
@@ -160,9 +167,13 @@ struct LoopReviewComposer: View {
     @State private var suggesting = false
     @State private var suggestion = ""
     @FocusState private var focused: Bool
+    @FocusState private var suggestionFocused: Bool
 
     private var prompt: Bool { LoopReviewWords.isPrompt(text) }
-    private var ready: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).filter { $0 != "\\" }.isEmpty }
+    private var hasWords: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).filter { $0 != "\\" }.isEmpty }
+    /// A suggested change that changes something can be sent on its own, without a comment.
+    private var suggests: Bool { canSuggest && suggesting && !prompt && suggestion != (place?.current ?? "") }
+    private var ready: Bool { hasWords || suggests }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -181,7 +192,7 @@ struct LoopReviewComposer: View {
                         }
                         Spacer(minLength: 8)
                         LoopReviewQuietButton(title: "Cancel", action: cancel)
-                        LoopReviewFilledButton(title: prompt ? "Ask ChatGPT" : replying ? "Reply" : "Comment",
+                        LoopReviewFilledButton(title: prompt ? "Ask ChatGPT" : replying ? "Reply" : suggesting && canSuggest ? "Suggest" : "Comment",
                                                 systemImage: prompt ? "sparkles" : nil, enabled: ready, action: submit)
                     }
                 }
@@ -192,7 +203,15 @@ struct LoopReviewComposer: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: suggesting)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: prompt)
-        .onAppear { DispatchQueue.main.async { focused = true } }
+        .onAppear {
+            if suggestFirst && canSuggest && !replying {
+                suggestion = place?.current ?? ""
+                suggesting = true
+                DispatchQueue.main.async { suggestionFocused = true }
+            } else {
+                DispatchQueue.main.async { focused = true }
+            }
+        }
     }
 
     private var field: some View {
@@ -201,7 +220,8 @@ struct LoopReviewComposer: View {
                 Image(systemName: "sparkles").font(.system(size: 12, weight: .medium)).foregroundStyle(LoopLook.sky)
                     .padding(.top, 2).transition(.scale.combined(with: .opacity))
             }
-            TextField(prompt ? "" : "Leave a comment, or start with \\ to ask ChatGPT", text: $text, axis: .vertical)
+            TextField(prompt ? "" : suggesting && canSuggest ? "Add a comment (optional), or start with \\ to ask ChatGPT"
+                      : "Leave a comment, or start with \\ to ask ChatGPT", text: $text, axis: .vertical)
                 .textFieldStyle(.plain).font(LoopLook.font(14)).foregroundStyle(LoopLook.ink)
                 .lineLimit(2...8)
                 .focused($focused)
@@ -217,9 +237,11 @@ struct LoopReviewComposer: View {
 
     private var suggestionField: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Should read").font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink3)
+            Text(place?.whole != nil ? "Change the highlighted words to" : "Should read").font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink3)
             TextField("", text: $suggestion, axis: .vertical)
                 .textFieldStyle(.plain)
+                .focused($suggestionFocused)
+                .onSubmit(submit)
                 .font(code ? .system(size: 12.5, design: .monospaced) : LoopLook.font(13.5)).foregroundStyle(LoopLook.ink)
                 .lineLimit(1...8)
                 .padding(.horizontal, 12).padding(.vertical, 8)
@@ -244,7 +266,8 @@ struct LoopReviewComposer: View {
 
     private func submit() {
         guard ready else { return }
-        send(text.trimmingCharacters(in: .whitespacesAndNewlines), suggesting && !prompt ? suggestion : nil)
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        send(words.isEmpty ? "Suggested edit" : words, suggesting && canSuggest && !prompt ? suggestion : nil)
     }
 }
 

@@ -170,6 +170,15 @@ const siteCard = (label) => {
     { kind: 'cad-property', identifier: fact.id, elementId: fact.elementId, propertyName: fact.propertyName }, {}, label, 'DRAWING_ANNOTATION');
 };
 
+test('A LandXML alignment\'s end station is worked out from its start and length, so it is marked as worked out rather than stated', () => {
+  // Act
+  const [start, end] = ['start', 'end'].map((which) => siteValue(`Alignment Juniper Access Road ${which} station`));
+
+  // Assert
+  assert.equal(start.measurementBasis, 'model-property');
+  assert.equal(end.measurementBasis, 'computed-from-stations');
+});
+
 test('LandXML offers what civil designers write about: stations, curves, PVIs, pipe routes, materials, slopes, depths, points and surfaces', () => {
   // Act
   const values = Object.fromEntries(siteFacts().map((fact) => [fact.label, fact.value]));
