@@ -15,6 +15,7 @@ import { Provenance } from './provenance.js';
 import { Anywhere } from './anywhere.js';
 import { SYSTEM } from './disk-facts.js';
 import { hookState } from './ai-hooks-install.js';
+import { peekPreview, peekSuggestions } from './peek-source.js';
 
 /** Who the CLI records actions as, beside the Mac app's "Desktop". */
 export const TERMINAL_ACTOR = Object.freeze({ id: 'human:terminal', displayName: 'Terminal', actorType: 'HUMAN_SELF' });
@@ -82,6 +83,11 @@ export function openBackend({ dataDir = null, cwd = process.cwd(), readHistory =
     cursor: withLibrary(() => provenance.cursor()),
     events: withLibrary((cursor) => provenance.events(cursor)),
     files: (prefix) => (provenance ? fileNames(provenance, prefix) : []),
+    // The shell's peek panel: what Lasso's card would suggest for the prompt's words, and the highlighted one's source.
+    peek: (text) => (engine ? peekSuggestions(engine.workspace, text) : []),
+    peekPreview: (source, text) => (engine ? peekPreview(engine, source, text) : null),
+    // The first suggestion reads each folder's search index; done once the shell is up, before the first word.
+    peekWarm: () => (engine ? peekSuggestions(engine.workspace, 'the').then(() => true) : false),
   };
   return {
     dataDir: library,

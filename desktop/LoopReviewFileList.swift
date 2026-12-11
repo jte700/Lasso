@@ -1,9 +1,9 @@
-// The review card's file list, down the card's left side when it is wide
-// enough: how many files are viewed, then the files grouped by what is left
-// to do with them (open conversations, to review, viewed, removed). Each row
-// is the file's name, its folder when it sits in one, the faces of anyone else
-// who edited it and its comment count. A ticked file moves to Viewed as the
-// next one opens. Narrow cards keep the row of tabs instead.
+// The open review's file list, from the files button beside its tabs: how
+// many files are viewed, then the files grouped by what is left to do with
+// them (open conversations, to review, viewed, removed). Each row is the
+// file's name, its folder when it sits in one, the faces of anyone else who
+// edited it and its comment count. A ticked file moves to Viewed as the next
+// one opens.
 
 import SwiftUI
 
@@ -11,6 +11,8 @@ struct LoopReviewFileList: View {
     @ObservedObject var model: LoopReviewModel
     let review: LoopReview
     let files: [LoopReview.File]
+    /// After a file is chosen from the list.
+    var chose: (() -> Void)? = nil
 
     /// Past this many files the list scrolls on its own, so the open file stays near it.
     private static let rowsBeforeScrolling = 14
@@ -26,7 +28,7 @@ struct LoopReviewFileList: View {
             }
             if review.moreFiles > 0 {
                 Text(LoopReviewWords.unlisted(listed: review.files.count, more: review.moreFiles))
-                    .font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink3)
+                    .font(LoopReviewStyle.font(12)).foregroundStyle(LoopLook.ink3)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 20).padding(.top, 10)
             }
@@ -39,13 +41,14 @@ struct LoopReviewFileList: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(LoopReview.groups(files), id: \.group) { section in
                 HStack(spacing: 6) {
-                    Text(section.group.title).font(LoopLook.font(12, .medium)).foregroundStyle(LoopLook.ink3)
-                    Text("\(section.files.count)").font(LoopLook.font(12)).foregroundStyle(LoopLook.ink3).monospacedDigit()
+                    Text(section.group.title).font(LoopReviewStyle.font(11.5, .medium)).foregroundStyle(LoopLook.ink3)
+                    Text("\(section.files.count)").font(LoopReviewStyle.font(11.5)).foregroundStyle(LoopLook.ink3).monospacedDigit()
                 }
                 .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 4)
                 ForEach(section.files) { file in
                     LoopReviewFileRow(file: file, chosen: file.path == model.chosenFile) {
                         withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { model.chosenFile = file.path }
+                        chose?()
                     }
                     .padding(.horizontal, 10)
                     .transition(.opacity)
@@ -64,7 +67,7 @@ struct LoopReviewProgress: View {
     var body: some View {
         HStack(spacing: 10) {
             (Text("\(review.viewedCount)").foregroundColor(LoopLook.ink) + Text("/\(review.viewable.count) viewed").foregroundColor(LoopLook.ink3))
-                .font(LoopLook.font(13)).monospacedDigit().fixedSize()
+                .font(LoopReviewStyle.font(12.5)).monospacedDigit().fixedSize()
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
                     Capsule().fill(LoopLook.track)
@@ -101,12 +104,12 @@ struct LoopReviewFileRow: View {
                     }
                     .frame(width: 14)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(file.name).font(LoopLook.font(13.5, chosen ? .medium : .regular))
+                        Text(file.name).font(LoopReviewStyle.font(13, chosen ? .medium : .regular))
                             .foregroundStyle(file.change == "removed" ? LoopLook.ink3 : chosen ? LoopLook.ink : LoopLook.ink2)
                             .strikethrough(file.change == "removed", color: LoopLook.ink3)
                             .lineLimit(1).truncationMode(.middle)
                         if !folder.isEmpty {
-                            Text(folder).font(LoopLook.font(11.5)).foregroundStyle(LoopLook.ink3).lineLimit(1).truncationMode(.head)
+                            Text(folder).font(LoopReviewStyle.font(11)).foregroundStyle(LoopLook.ink3).lineLimit(1).truncationMode(.head)
                         }
                     }
                     Spacer(minLength: 4)
@@ -120,7 +123,7 @@ struct LoopReviewFileRow: View {
                     if file.comments > 0 {
                         HStack(spacing: 3) {
                             Image(systemName: "bubble.left").font(.system(size: 10))
-                            Text("\(file.comments)").font(LoopLook.font(12)).monospacedDigit()
+                            Text("\(file.comments)").font(LoopReviewStyle.font(11.5)).monospacedDigit()
                         }
                         .foregroundStyle(LoopLook.ink3)
                     }

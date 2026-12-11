@@ -151,11 +151,12 @@ final class StatusNotificationCounter {
     }
 
     /// Open reviews asked for by name, and folders with edited files waiting
-    /// to be approved: what the bell lists after the sources to review.
+    /// to be approved: what the bell lists after the sources to review. A
+    /// snoozed review waits out of sight, so it is not counted.
     static func waiting(_ body: [String: Any]) -> Int {
-        let requests = (body["requests"] as? [[String: Any]] ?? []).filter { $0["state"] as? String == "open" }
+        let requests = (body["requests"] as? [[String: Any]] ?? []).filter { $0["state"] as? String == "open" && $0["snooze"] == nil }
         let folders = (body["folders"] as? [[String: Any]] ?? []).filter {
-            $0["state"] as? String == "open" && (($0["files"] as? Int) ?? 0) > 0
+            $0["state"] as? String == "open" && (($0["files"] as? Int) ?? 0) > 0 && $0["snooze"] == nil
         }
         return requests.count + folders.count
     }

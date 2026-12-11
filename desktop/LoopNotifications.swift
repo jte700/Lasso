@@ -68,7 +68,7 @@ struct LoopNotification: Identifiable, Equatable {
                 place: LoopActivityPage.reviewKinds[item.kind] ?? "To review",
                 target: .reviewItem(item))
         }
-        let requests = reviews.requests.filter { $0.state == "open" }.map { request in
+        let requests = reviews.requests.filter(\.isWaiting).map { request in
             LoopNotification(
                 id: "request:" + request.id, priority: LoopReviewPriority(request.priority),
                 title: request.title.isEmpty ? "Review #\(request.number)" : request.title,
@@ -76,7 +76,7 @@ struct LoopNotification: Identifiable, Equatable {
                 place: store.directoryName(request.directoryId),
                 target: .reviewRequest(request.id))
         }
-        let folders = reviews.folders.filter { $0.state == "open" && $0.files > 0 }.map { folder in
+        let folders = reviews.folders.filter(\.isWaiting).map { folder in
             LoopNotification(
                 id: "folder:" + folder.id, priority: .low,
                 title: folder.name,

@@ -510,6 +510,84 @@ test('The review routes revert a file and undo it over HTTP', async (t) => {
   assert.equal(read('crew.csv').toString('utf8'), 'Name,Hours\nAda,9\nBo,6\n');
 });
 
+test('A review snoozed until a time is marked in the lists until then, and Unsnooze or approving brings it back', (t) => {
+  // Arrange
+  const { reviews, id, save } = folder(t);
+  save('crew.csv', 'Name,Hours\nAda,9\nBo,6\n');
+  const { review } = reviews.request(id, { title: 'Hours', paths: ['crew.csv'] }, me);
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString();
+
+  // Act
+  const answer = reviews.snooze([{ directoryId: id }, { requestId: review.requestId }], tomorrow, me);
+  const [snoozedFolder] = reviews.folders(me.id);
+  const [snoozedRequest] = reviews.requests();
+  reviews.unsnooze([{ requestId: review.requestId }], me);
+  const [woken] = reviews.requests();
+  const { review: approved } = reviews.approve(id, me);
+  reviews.undo(id, approved.approval.id, me);
+  const [afterApproval] = reviews.folders(me.id);
+
+  // Assert
+  assert.equal(answer.folders[0].snooze.until, tomorrow, 'the answer is the lists as they now stand');
+  assert.equal(snoozedFolder.snooze.until, tomorrow);
+  assert.equal(snoozedRequest.snooze.until, tomorrow);
+  assert.equal(woken.snooze, undefined, 'Unsnooze brings a review back');
+  assert.equal(afterApproval.snooze, undefined, 'an approval ends a snooze, so the next edits are not hidden');
+});
+
+test('A folder\'s review snoozed until the next save wakes when the folder is saved again', (t) => {
+  // Arrange
+  const { reviews, id, save } = folder(t);
+  save('crew.csv', 'Name,Hours\nAda,9\nBo,6\n');
+  reviews.snooze([{ directoryId: id }], null, me);
+  const [asleep] = reviews.folders(me.id);
+
+  // Act
+  save('crew.csv', 'Name,Hours\nAda,9\nBo,7\n');
+  const [awake] = reviews.folders(me.id);
+
+  // Assert
+  assert.deepEqual(asleep.snooze, { until: null, at: asleep.snooze.at }, 'it waits for the next save');
+  assert.equal(awake.snooze, undefined);
+});
+
+test('A snooze needs a time still to come and a review that exists', (t) => {
+  // Arrange
+  const { reviews, id } = folder(t);
+  const past = new Date(Date.now() - 60_000).toISOString();
+
+  // Act
+  const before = () => reviews.snooze([{ directoryId: id }], past, me);
+  const nothing = () => reviews.snooze([], null, me);
+  const gone = () => reviews.snooze([{ requestId: 'nope' }], null, me);
+
+  // Assert
+  assert.throws(before, /time still to come/);
+  assert.throws(nothing, /Choose a review/);
+  assert.throws(gone, /That review is gone/);
+});
+
+test('The review lists say what each row needs: files viewed, when approved, a request\'s note and open conversations', (t) => {
+  // Arrange
+  const { reviews, id, save } = folder(t);
+  save('crew.csv', 'Name,Hours\nAda,9\nBo,6\n');
+  save('backoff.ts', CODE.replace('8;', '9;'));
+  reviews.viewed(id, 'crew.csv', true, me);
+  const { review } = reviews.request(id, { title: 'Hours', note: 'Bo looks high.', paths: ['crew.csv'] }, me);
+  reviews.comment(id, { path: 'crew.csv', anchor: { kind: 'file' }, body: 'Check Bo' }, me);
+
+  // Act
+  const [folderReview] = reviews.folders(me.id);
+  const [asked] = reviews.requests();
+  reviews.approveRequest(review.requestId, me);
+  const [approved] = reviews.requests();
+
+  // Assert
+  assert.deepEqual([folderReview.files, folderReview.viewed], [2, 1]);
+  assert.deepEqual([asked.note, asked.openThreads, asked.approvedAt], ['Bo looks high.', 1, undefined]);
+  assert.ok(Date.parse(approved.approvedAt) > 0, 'an approved review says when');
+});
+
 test('The review routes list folders, start a thread and approve over HTTP', async (t) => {
   // Arrange
   const { app, id, save } = folder(t);
@@ -532,4 +610,28 @@ test('The review routes list folders, start a thread and approve over HTTP', asy
   assert.deepEqual([read.review.title, read.review.reviewers[0].name, requests.length], ['Hours', 'Ada', 1]);
   assert.deepEqual([started.file.threads[0].place, started.file.threads[0].comments[0].body], ['B2', 'Check this']);
   assert.deepEqual([review.state, review.approval.comments, review.approval.by.name], ['approved', 1, app.authorship.identity.settings().name]);
+});
+
+test('The review routes snooze reviews and bring them back over HTTP', async (t) => {
+  // Arrange
+  const { app, id, save } = folder(t);
+  save('crew.csv', 'Name,Hours\nAda,9\nBo,6\n');
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  const post = (route, body) => fetch(`${base}${route}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    .then(async (response) => ({ status: response.status, body: await response.json() }));
+  const later = new Date(Date.now() + 3_600_000).toISOString();
+
+  // Act
+  const snoozed = await post('/api/reviews/snooze', { reviews: [{ directoryId: id }], until: later });
+  const listed = await fetch(`${base}/api/reviews`).then((response) => response.json());
+  const woken = await post('/api/reviews/unsnooze', { reviews: [{ directoryId: id }] });
+  const refused = await post('/api/reviews/snooze', { reviews: [] });
+  await new Promise((resolve) => app.server.close(resolve));
+
+  // Assert
+  assert.equal(snoozed.body.folders[0].snooze.until, later);
+  assert.equal(listed.folders[0].snooze.until, later, 'the list the badge reads says so too');
+  assert.equal(woken.body.folders[0].snooze, undefined);
+  assert.equal(refused.status, 400);
 });

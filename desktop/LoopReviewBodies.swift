@@ -2,13 +2,15 @@
 // a + to comment on any line, cell or passage, and the conversations pinned
 // there:
 //   text and code   numbered lines, added ones tinted lime and removed ones
-//                   terracotta; code in a code face, prose in Figtree
+//                   terracotta; code in a code face, prose in the system face
 //   workbooks, CSV  a small grid of the rows around each change, with the
-//                   sheet's column letters and row numbers; a changed cell
+//                   sheet's column letters and row numbers, each column as
+//                   wide as what it holds; a changed cell
 //                   shows what it was above what it is, a recalculated formula
 //                   cell is marked ƒ, added and removed rows are tinted
 //   Word, PDF, deck the passages and values that changed, before above after
 
+import AppKit
 import SwiftUI
 
 /// The conversations at one place, the composer when it is open there, and
@@ -87,9 +89,11 @@ struct LoopReviewLinesBody: View {
     var body: some View {
         let threadsByLine = Dictionary(grouping: file.threads.filter { $0.position?.line != nil }, by: { $0.position!.line! })
         LazyVStack(spacing: 0) {
-            ForEach(Array(lines.hunks.enumerated()), id: \.offset) { _, hunk in
+            ForEach(Array(lines.hunks.enumerated()), id: \.offset) { hunkIndex, hunk in
                 header(hunk)
-                ForEach(Array(hunk.lines.enumerated()), id: \.offset) { _, line in
+                // Keys unique across the file: offsets alone, repeated in each block, left a block's first line undrawn.
+                ForEach(hunk.lines.indices.map { "\(hunkIndex).\($0)" }, id: \.self) { key in
+                    let line = hunk.lines[Int(key.split(separator: ".")[1])!]
                     let place = self.place(line)
                     let editPlace = place.map { p -> LoopReviewPlace in var copy = p; copy.suggestFirst = true; return copy }
                     LoopReviewLineRow(line: line, code: file.code, writable: file.writable,
@@ -108,8 +112,8 @@ struct LoopReviewLinesBody: View {
                 }
             }
             if lines.truncated {
-                Text("Only the start of these changes is shown.").font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink3)
-                    .padding(.horizontal, 32).frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                Text("Only the start of these changes is shown.").font(LoopReviewStyle.font(12)).foregroundStyle(LoopLook.ink3)
+                    .padding(.horizontal, LoopReviewStyle.inset).frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
             }
         }
     }
@@ -132,10 +136,10 @@ struct LoopReviewLinesBody: View {
             text = "Removed lines"
         }
         return Text(text)
-            .font(file.code ? .system(size: 12, design: .monospaced) : LoopLook.font(12.5))
+            .font(file.code ? .system(size: 11.5, design: .monospaced) : LoopReviewStyle.font(12))
             .foregroundStyle(LoopLook.ink3)
-            .padding(.horizontal, 28).frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
-            .background(LoopLook.raise.opacity(0.55))
+            .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            .background(LoopLook.raise.opacity(0.4))
     }
 }
 
@@ -153,31 +157,31 @@ struct LoopReviewLineRow: View {
             HStack(alignment: .firstTextBaseline, spacing: 0) {
                 HStack(spacing: 4) {
                     Text(line.after.map(String.init) ?? line.before.map(String.init) ?? "")
-                        .font(.system(size: 12, design: .monospaced)).foregroundStyle(LoopLook.ink3)
-                        .frame(width: 44, alignment: .trailing)
+                        .font(.system(size: 11, design: .monospaced)).foregroundStyle(LoopLook.ink3)
+                        .frame(width: 34, alignment: .trailing)
                     ZStack {
-                        if let comment, hovering || composing { LoopReviewPlus(active: composing, action: comment) }
+                        if let comment, hovering || composing { LoopReviewPlus(active: composing, size: 16, action: comment) }
                     }
-                    .frame(width: 22)
+                    .frame(width: 18)
                     .animation(.spring(response: 0.25, dampingFraction: 0.8), value: hovering)
                 }
-                .frame(width: 84, alignment: .trailing)
+                .frame(width: 62, alignment: .trailing)
                 Text(line.kind == "add" ? "+" : line.kind == "remove" ? "\u{2212}" : " ")
-                    .font(.system(size: 12.5, design: .monospaced))
+                    .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(line.kind == "add" ? LoopLook.lime : line.kind == "remove" ? LoopLook.terracottaSoft : LoopLook.ink3)
-                    .frame(width: 20)
+                    .frame(width: 18)
                 Text(line.text.isEmpty ? " " : line.text)
-                    .font(code ? .system(size: 13, design: .monospaced) : LoopLook.font(14))
+                    .font(code ? .system(size: 12, design: .monospaced) : LoopReviewStyle.font(13))
                     .foregroundStyle(line.kind == "remove" ? LoopLook.ink2 : LoopLook.ink)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.trailing, writable && hovering && !composing && suggestEdit != nil ? 8 : 24)
+                    .padding(.trailing, writable && hovering && !composing && suggestEdit != nil ? 8 : 16)
                 if writable, let suggestEdit, hovering, !composing {
                     Button(action: suggestEdit) {
                         HStack(spacing: 4) {
                             Image(systemName: "pencil").font(.system(size: 10, weight: .semibold))
-                            Text("Suggest edit").font(LoopLook.font(11.5, .medium))
+                            Text("Suggest edit").font(LoopReviewStyle.font(11.5, .medium))
                         }
                         .foregroundStyle(LoopLook.onSky)
                         .padding(.horizontal, 8).frame(height: 22)
@@ -189,8 +193,8 @@ struct LoopReviewLineRow: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.92)))
                 }
             }
-            .padding(.vertical, code ? 3 : 4)
-            .frame(minHeight: code ? 25 : 28)
+            .padding(.vertical, 3)
+            .frame(minHeight: code ? 22 : 24)
             .background(background)
             .animation(.easeOut(duration: 0.2), value: composing)
             .contextMenu {
@@ -222,7 +226,7 @@ struct LoopReviewSheetBody: View {
     let send: (LoopReviewPlace, String, String?) -> Void
     @State private var width: CGFloat = 900
 
-    private static let gutter: CGFloat = 52
+    private static let gutter: CGFloat = 40
 
     var body: some View {
         let threadsByRow = Dictionary(grouping: file.threads.filter { $0.position?.row != nil }, by: { thread -> String in
@@ -230,15 +234,16 @@ struct LoopReviewSheetBody: View {
             return grid.csv ? "\(row)" : "\(thread.position?.sheet ?? "")\u{0}\(row)"
         })
         ScrollView(.horizontal, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 0) {
+            // A plain stack: a lazy one inside a sideways scroll left rows undrawn, and the grid is short.
+            VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(grid.sheets.enumerated()), id: \.offset) { _, sheet in
                     if !grid.csv {
                         HStack(spacing: 8) {
                             Image(systemName: "tablecells").font(.system(size: 11.5)).foregroundStyle(LoopLook.ink3)
-                            Text(sheet.name).font(LoopLook.font(12.5, .medium)).foregroundStyle(LoopLook.ink2)
+                            Text(sheet.name).font(LoopReviewStyle.font(12, .medium)).foregroundStyle(LoopLook.ink2)
                         }
-                        .padding(.horizontal, 28).frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
-                        .background(LoopLook.raise.opacity(0.55))
+                        .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                        .background(LoopLook.raise.opacity(0.4))
                     }
                     ForEach(Array(sheet.hunks.enumerated()), id: \.offset) { index, hunk in
                         if index > 0 { gap }
@@ -267,8 +272,8 @@ struct LoopReviewSheetBody: View {
                     }
                 }
                 if grid.truncated {
-                    Text("Only the first of these changes are shown.").font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink3)
-                        .padding(.horizontal, 32).frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                    Text("Only the first of these changes are shown.").font(LoopReviewStyle.font(12)).foregroundStyle(LoopLook.ink3)
+                        .padding(.horizontal, LoopReviewStyle.inset).frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
                 }
             }
             .frame(minWidth: max(320, width), alignment: .leading)
@@ -292,13 +297,25 @@ struct LoopReviewSheetBody: View {
         LoopReviewSheetRow.place(file: file, sheet: sheet, csv: grid.csv, row: row, column: column, value: value)
     }
 
-    /// The label column takes what the others leave, and the others share the rest.
+    /// Each column as wide as the widest thing it shows, with room for the + to comment, within limits, so
+    /// a sheet of short values stays a small grid rather than stretching across the review.
     private func columnWidths(_ hunk: LoopReviewFileView.SheetHunk) -> [CGFloat] {
-        let count = max(1, hunk.columns.count)
-        let room = max(320, width - Self.gutter - 32)
-        let first = count == 1 ? room : max(150, min(260, room * 0.28))
-        let rest = count == 1 ? 0 : max(72, min(160, (room - first) / CGFloat(count - 1)))
-        return hunk.columns.enumerated().map { index, _ in index == 0 ? first : rest }
+        hunk.columns.indices.map { index in
+            var widest = Self.measure(hunk.columns[index].letter, size: 11)
+            if let heading = hunk.heading, index < heading.cells.count {
+                widest = max(widest, Self.measure(heading.cells[index], size: 12, weight: .medium))
+            }
+            for row in hunk.rows where index < row.cells.count {
+                let cell = row.cells[index]
+                widest = max(widest, Self.measure(cell.value.isEmpty && cell.changed == true ? "empty" : cell.value, size: 13))
+                if let before = cell.before { widest = max(widest, Self.measure(before.isEmpty ? "empty" : before, size: 11)) }
+            }
+            return min(index == 0 ? 280 : 220, max(56, ceil(widest) + 18 + 18))
+        }
+    }
+
+    private static func measure(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular) -> CGFloat {
+        (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size, weight: weight)]).width
     }
 
     private func letters(_ hunk: LoopReviewFileView.SheetHunk, _ widths: [CGFloat]) -> some View {
@@ -306,18 +323,18 @@ struct LoopReviewSheetBody: View {
             Color.clear.frame(width: Self.gutter)
             ForEach(Array(hunk.columns.enumerated()), id: \.offset) { index, column in
                 let skipped = index > 0 && column.index != hunk.columns[index - 1].index + 1
-                Text(skipped ? "\u{22EF} \(column.letter)" : column.letter).font(LoopLook.font(11.5, .medium)).foregroundStyle(LoopLook.ink3)
-                    .frame(width: widths[index], height: 26)
+                Text(skipped ? "\u{22EF} \(column.letter)" : column.letter).font(LoopReviewStyle.font(11, .medium)).foregroundStyle(LoopLook.ink3)
+                    .frame(width: widths[index], height: 22)
                     .overlay(Rectangle().strokeBorder(LoopLook.line2, lineWidth: 0.5))
             }
             Spacer(minLength: 0)
         }
-        .background(LoopLook.raise.opacity(0.35))
+        .background(LoopLook.raise.opacity(0.3))
     }
 
     private var gap: some View {
-        Text("\u{22EF}").font(LoopLook.font(13)).foregroundStyle(LoopLook.ink3)
-            .padding(.leading, 20).frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+        Text("\u{22EF}").font(LoopReviewStyle.font(12)).foregroundStyle(LoopLook.ink3)
+            .padding(.leading, 18).frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
     }
 }
 
@@ -363,9 +380,9 @@ struct LoopReviewSheetRow: View {
                     Text(kind == "added" ? "+" : "\u{2212}").font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(kind == "added" ? LoopLook.lime : LoopLook.terracottaSoft)
                 }
-                Text("\(number)").font(LoopLook.font(11.5, .medium)).foregroundStyle(LoopLook.ink3)
+                Text("\(number)").font(LoopReviewStyle.font(11)).foregroundStyle(LoopLook.ink3)
             }
-            .frame(width: 52, alignment: .trailing).padding(.trailing, 0)
+            .frame(width: 32, alignment: .trailing).padding(.trailing, 8)
             ForEach(Array(cells.enumerated()), id: \.offset) { index, cell in
                 let column = columns[index].index
                 let place = Self.place(file: file, sheet: csv ? file.path : sheet, csv: csv, row: number, column: column, value: cell.value)
@@ -403,11 +420,11 @@ struct LoopReviewCellView: View {
                 VStack(alignment: numeric ? .trailing : .leading, spacing: 1) {
                     if changed {
                         Text(cell.before?.isEmpty == false ? cell.before! : "empty")
-                            .font(LoopLook.font(11.5)).foregroundStyle(LoopLook.ink3)
+                            .font(LoopReviewStyle.font(11)).foregroundStyle(LoopLook.ink3)
                             .strikethrough(cell.before?.isEmpty == false, color: LoopLook.terracottaSoft)
                     }
                     Text(cell.value.isEmpty && changed ? "empty" : cell.value)
-                        .font(LoopLook.font(rowKind == "heading" ? 12.5 : 13.5, rowKind == "heading" ? .medium : .regular))
+                        .font(LoopReviewStyle.font(rowKind == "heading" ? 12 : 13, rowKind == "heading" ? .medium : .regular))
                         .foregroundStyle(rowKind == "removed" || rowKind == "heading" ? LoopLook.ink2 : LoopLook.ink)
                         .strikethrough(rowKind == "removed", color: LoopLook.terracottaSoft)
                 }
@@ -416,15 +433,15 @@ struct LoopReviewCellView: View {
                 .frame(width: width, alignment: numeric ? .trailing : .leading)
                 .frame(maxHeight: .infinity)
                 if recalculated {
-                    Text("\u{0192}").font(LoopLook.font(10.5, .medium)).foregroundStyle(LoopLook.sky.opacity(0.8))
+                    Text("\u{0192}").font(LoopReviewStyle.font(10.5, .medium)).foregroundStyle(LoopLook.sky.opacity(0.8))
                         .padding(4).frame(maxWidth: .infinity, alignment: .topLeading)
                         .help("A formula: its value changed because the cells it works from did")
                 }
                 if let comment, hovering || composing {
-                    LoopReviewPlus(active: composing, size: 16, action: comment).padding(4)
+                    LoopReviewPlus(active: composing, size: 15, action: comment).padding(3)
                 }
             }
-            .frame(width: width, height: changed ? 44 : 32)
+            .frame(width: width, height: changed ? 40 : 28)
             .background(background)
             .overlay(Rectangle().strokeBorder(composing ? LoopLook.sky : LoopLook.line2, lineWidth: composing ? 1.5 : 0.5))
             .contentShape(Rectangle())
@@ -469,8 +486,8 @@ struct LoopReviewValuesBody: View {
                 }
             }
             if file.valueCount > values.count {
-                Text("And \((file.valueCount - values.count).formatted()) more.").font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink3)
-                    .padding(.horizontal, 32).frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                Text("And \((file.valueCount - values.count).formatted()) more.").font(LoopReviewStyle.font(12)).foregroundStyle(LoopLook.ink3)
+                    .padding(.horizontal, LoopReviewStyle.inset).frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
             }
         }
     }
@@ -495,26 +512,26 @@ struct LoopReviewValueRow: View {
                 ZStack {
                     if value.after != nil && (hovering || composing) { LoopReviewPlus(active: composing, action: comment) }
                 }
-                .frame(width: 52, alignment: .center).padding(.top, 2)
+                .frame(width: 40, alignment: .center).padding(.top, 1)
                 .animation(.spring(response: 0.25, dampingFraction: 0.8), value: hovering)
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
-                        if let place = value.place { Text(place).font(LoopLook.font(12.5, .medium)).foregroundStyle(LoopLook.ink2) }
+                        if let place = value.place { Text(place).font(LoopReviewStyle.font(12, .medium)).foregroundStyle(LoopLook.ink2) }
                         // A passage is labelled by its own words, which the lines below already show.
                         if let label = value.label, label != value.after, label != value.before {
-                            Text(label).font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink3).lineLimit(1)
+                            Text(label).font(LoopReviewStyle.font(12)).foregroundStyle(LoopLook.ink3).lineLimit(1)
                         }
-                        if value.recalculated == true { Text("Recalculated").font(LoopLook.font(12)).foregroundStyle(LoopLook.sky.opacity(0.8)) }
+                        if value.recalculated == true { Text("Recalculated").font(LoopReviewStyle.font(11.5)).foregroundStyle(LoopLook.sky.opacity(0.8)) }
                     }
                     if let before = value.before { passage(before, mark: "\u{2212}", tint: LoopLook.terracotta.opacity(0.13), sign: LoopLook.terracottaSoft) }
                     if let after = value.after { passage(after, mark: "+", tint: LoopLook.lime.opacity(0.09), sign: LoopLook.lime) }
                 }
-                .padding(.trailing, 28)
+                .padding(.trailing, 16)
             }
-            .padding(.vertical, 12)
+            .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(composing ? LoopLook.sky.opacity(0.08) : .clear)
-            .overlay(alignment: .top) { LoopLook.line2.frame(height: 1) }
+            .overlay(alignment: .top) { LoopReviewStyle.edge.frame(height: 1) }
         }
     }
 
@@ -524,8 +541,8 @@ struct LoopReviewValueRow: View {
             Text(text).foregroundStyle(LoopLook.ink).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .font(LoopLook.font(14))
-        .padding(.horizontal, 12).padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(tint))
+        .font(LoopReviewStyle.font(13))
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(tint))
     }
 }

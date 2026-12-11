@@ -131,6 +131,9 @@ extension GlobalAssistant {
         // Nor does Lasso itself, such as The Loop's search bar: its own windows are never read.
         if let front = NSWorkspace.shared.frontmostApplication,
            !AccessibilityWork.mayRead(pid: front.processIdentifier) { hide(); return }
+        // A lasso shell draws Lasso's suggestions in its own terminal: the card stays out of it.
+        if let front = NSWorkspace.shared.frontmostApplication,
+           TerminalShellFocus.holdsKeyboard(in: front.processIdentifier) { hide(); return }
         // One read at a time: a slow host must not pile up reads behind it.
         guard contextReads.begin() else { return }
         let token = generation

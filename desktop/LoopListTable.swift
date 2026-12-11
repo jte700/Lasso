@@ -568,10 +568,12 @@ struct LoopTitleRow: View {
                         Text(step.title).foregroundStyle(LoopTheme.ink).lineLimit(1).truncationMode(.middle)
                     }
                 }
+                if store.section == .reviews { LoopReviewOpenCount(model: store.reviews) }
             }
             .font(LoopTreeStyle.font(14))
             .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
+            if store.section == .reviews { LoopReviewKeysButton() }
             if let toggleTerminal {
                 Button(action: toggleTerminal) {
                     LoopLucideIcon(icon: .squareTerminal, size: 16, color: terminalOpen ? LoopTheme.ink : LoopTheme.secondaryInk)
