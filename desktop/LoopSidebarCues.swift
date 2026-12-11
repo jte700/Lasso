@@ -200,8 +200,8 @@ struct LoopReviewCue: View {
     }
 
     static func faces(_ model: LoopReviewModel, directoryId: String? = nil) -> [LoopFace] {
-        let folders = model.folders.filter { $0.state == "open" && $0.files > 0 && (directoryId == nil || $0.id == directoryId) }
-        let requests = model.requests.filter { $0.state == "open" && (directoryId == nil || $0.directoryId == directoryId) }
+        let folders = model.folders.filter { $0.isWaiting && (directoryId == nil || $0.id == directoryId) }
+        let requests = model.requests.filter { $0.isWaiting && (directoryId == nil || $0.directoryId == directoryId) }
         var seen = Set<LoopFace>()
         let all = requests.flatMap { $0.reviewers.map { LoopFace.person($0.name) } }
             + folders.flatMap { $0.people.map(LoopFace.init) }

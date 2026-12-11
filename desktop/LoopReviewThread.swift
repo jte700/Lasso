@@ -36,7 +36,7 @@ struct LoopReviewPlace: Equatable {
 
 struct LoopReviewAvatar: View {
     let actor: LoopReviewActor?
-    var size: CGFloat = 26
+    var size: CGFloat = 22
 
     var body: some View {
         if let actor, actor.isAI {
@@ -57,15 +57,18 @@ struct LoopReviewAvatar: View {
 /// Small text buttons beside a primary one: Reply, Resolve, Cancel.
 struct LoopReviewQuietButton: View {
     let title: String
+    /// Review Changes' smaller size, in the system face.
+    var compact = false
     let action: () -> Void
 
     var body: some View {
         LoopHover { hovering in
             Button(action: action) {
-                Text(title).font(LoopLook.font(13.5)).foregroundStyle(hovering ? LoopLook.ink : LoopLook.ink2)
-                    .padding(.horizontal, 12).frame(height: 32)
-                    .background(Capsule().fill(hovering ? LoopLook.raise : .clear))
-                    .contentShape(Capsule())
+                Text(title).font(compact ? LoopReviewStyle.font(12.5) : LoopLook.font(13.5))
+                    .foregroundStyle(hovering ? LoopLook.ink : LoopLook.ink2)
+                    .padding(.horizontal, compact ? 9 : 12).frame(height: compact ? 26 : 32)
+                    .background(RoundedRectangle(cornerRadius: compact ? 7 : 16, style: .continuous).fill(hovering ? LoopLook.raise : .clear))
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
@@ -78,18 +81,21 @@ struct LoopReviewFilledButton: View {
     var systemImage: String? = nil
     var enabled = true
     var done = false
+    /// Review Changes' smaller size: the light primary button, in the system face.
+    var compact = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                if let systemImage { Image(systemName: systemImage).font(.system(size: 11.5, weight: .semibold)) }
-                Text(title).font(LoopLook.font(13.5, .medium))
+            HStack(spacing: compact ? 5 : 6) {
+                if let systemImage { Image(systemName: systemImage).font(.system(size: compact ? 10.5 : 11.5, weight: .semibold)) }
+                Text(title).font(compact ? LoopReviewStyle.font(12.5, .medium) : LoopLook.font(13.5, .medium))
             }
-            .foregroundStyle(done ? LoopLook.sky : LoopLook.onSky)
-            .padding(.horizontal, 14).frame(height: 32)
-            .background(Capsule().fill(done ? LoopLook.sky.opacity(0.16) : LoopLook.sky.opacity(enabled ? 1 : 0.35)))
-            .contentShape(Capsule())
+            .foregroundStyle(done ? LoopLook.sky : compact ? LoopReviewStyle.onPrimary : LoopLook.onSky)
+            .padding(.horizontal, compact ? 11 : 14).frame(height: compact ? 26 : 32)
+            .background(RoundedRectangle(cornerRadius: compact ? 7 : 16, style: .continuous)
+                .fill(done ? LoopLook.sky.opacity(0.16) : (compact ? LoopReviewStyle.primary : LoopLook.sky).opacity(enabled ? 1 : 0.3)))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!enabled || done)
@@ -105,7 +111,7 @@ struct LoopReviewSuggestionBox: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(title).font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink2)
+            Text(title).font(LoopReviewStyle.font(12)).foregroundStyle(LoopLook.ink2)
                 .padding(.horizontal, 14).frame(height: 32, alignment: .leading)
             if let before = suggestion.before, !before.isEmpty {
                 row("\u{2212}", before, tint: LoopLook.terracotta.opacity(0.16), sign: LoopLook.terracottaSoft)
@@ -124,7 +130,7 @@ struct LoopReviewSuggestionBox: View {
             Text(text).foregroundStyle(LoopLook.ink).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         }
-        .font(code ? .system(size: 12.5, design: .monospaced) : LoopLook.font(13.5))
+        .font(code ? .system(size: 12.5, design: .monospaced) : LoopReviewStyle.font(13))
         .padding(.horizontal, 14).padding(.vertical, 6)
         .background(tint)
     }
@@ -139,11 +145,11 @@ struct LoopReviewWorking: View {
             LoopReviewAvatar(actor: LoopReviewActor(id: "agent:chatgpt", name: "ChatGPT", type: "AI_AGENT"))
             TimelineView(.animation) { context in
                 let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
-                Text(words).font(LoopLook.font(13.5)).foregroundStyle(LoopLook.ink2)
+                Text(words).font(LoopReviewStyle.font(13)).foregroundStyle(LoopLook.ink2)
                     .opacity(0.5 + 0.5 * (0.5 + 0.5 * cos(phase * 2 * .pi)))
             }
         }
-        .padding(.horizontal, 32).padding(.vertical, 14)
+        .padding(.horizontal, 16).padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .transition(.opacity)
     }
@@ -176,30 +182,30 @@ struct LoopReviewComposer: View {
     private var ready: Bool { hasWords || suggests }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             if let label = place?.label, !replying {
-                Text(label).font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink2)
+                Text(label).font(LoopReviewStyle.font(12)).foregroundStyle(LoopLook.ink2)
             }
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .top, spacing: 10) {
                 LoopReviewAvatar(actor: LoopReviewActor(id: LoopReviewActor.meID, name: nil, type: "HUMAN_SELF"))
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 8) {
                     field
                     if suggesting && !prompt { suggestionField.transition(.opacity.combined(with: .move(edge: .top))) }
                     HStack(spacing: 8) {
                         if canSuggest && !prompt { suggestToggle }
                         if prompt {
-                            Text("ChatGPT makes this change and says so here").font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink3)
+                            Text("ChatGPT makes this change and says so here").font(LoopReviewStyle.font(12)).foregroundStyle(LoopLook.ink3)
                         }
                         Spacer(minLength: 8)
-                        LoopReviewQuietButton(title: "Cancel", action: cancel)
+                        LoopReviewQuietButton(title: "Cancel", compact: true, action: cancel)
                         LoopReviewFilledButton(title: prompt ? "Ask ChatGPT" : replying ? "Reply" : suggesting && canSuggest ? "Suggest" : "Comment",
-                                                systemImage: prompt ? "sparkles" : nil, enabled: ready, action: submit)
+                                                systemImage: prompt ? "sparkles" : nil, enabled: ready, compact: true, action: submit)
                     }
                 }
-                .frame(maxWidth: 680)
+                .frame(maxWidth: 640)
             }
         }
-        .padding(.horizontal, 32).padding(.vertical, 16)
+        .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: suggesting)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: prompt)
@@ -222,27 +228,27 @@ struct LoopReviewComposer: View {
             }
             TextField(prompt ? "" : suggesting && canSuggest ? "Add a comment (optional), or start with \\ to ask ChatGPT"
                       : "Leave a comment, or start with \\ to ask ChatGPT", text: $text, axis: .vertical)
-                .textFieldStyle(.plain).font(LoopLook.font(14)).foregroundStyle(LoopLook.ink)
+                .textFieldStyle(.plain).font(LoopReviewStyle.font(13)).foregroundStyle(LoopLook.ink)
                 .lineLimit(2...8)
                 .focused($focused)
                 .onSubmit(submit)
         }
-        .padding(.horizontal, 14).padding(.vertical, 12)
-        .frame(minHeight: 64, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(LoopLook.page.opacity(0.55)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .strokeBorder(focused ? LoopLook.sky.opacity(0.7) : LoopLook.line, lineWidth: focused ? 1.5 : 1))
+        .padding(.horizontal, 11).padding(.vertical, 9)
+        .frame(minHeight: 44, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(LoopLook.page.opacity(0.45)))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .strokeBorder(focused ? LoopLook.sky.opacity(0.5) : LoopReviewStyle.edge, lineWidth: 1))
         .animation(.easeOut(duration: 0.15), value: focused)
     }
 
     private var suggestionField: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(place?.whole != nil ? "Change the highlighted words to" : "Should read").font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink3)
+            Text(place?.whole != nil ? "Change the highlighted words to" : "Should read").font(LoopReviewStyle.font(12)).foregroundStyle(LoopLook.ink3)
             TextField("", text: $suggestion, axis: .vertical)
                 .textFieldStyle(.plain)
                 .focused($suggestionFocused)
                 .onSubmit(submit)
-                .font(code ? .system(size: 12.5, design: .monospaced) : LoopLook.font(13.5)).foregroundStyle(LoopLook.ink)
+                .font(code ? .system(size: 12.5, design: .monospaced) : LoopReviewStyle.font(13)).foregroundStyle(LoopLook.ink)
                 .lineLimit(1...8)
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(LoopLook.lime.opacity(0.08)))
@@ -257,7 +263,7 @@ struct LoopReviewComposer: View {
         } label: {
             HStack(spacing: 8) {
                 LoopReviewCheckbox(on: suggesting)
-                Text("Suggest a change").font(LoopLook.font(13)).foregroundStyle(LoopLook.ink2)
+                Text("Suggest a change").font(LoopReviewStyle.font(12.5)).foregroundStyle(LoopLook.ink2)
             }
             .contentShape(Rectangle())
         }
@@ -294,24 +300,24 @@ private struct LoopReviewCommentRow: View {
     let code: Bool
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: 10) {
             LoopReviewAvatar(actor: comment.author)
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(comment.author.shownName).font(LoopLook.font(14, .medium)).foregroundStyle(LoopLook.ink)
+                    Text(comment.author.shownName).font(LoopReviewStyle.font(13, .medium)).foregroundStyle(LoopLook.ink)
                     if let asker = comment.initiatedBy {
-                        Text("asked by \(asker.shownName)").font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink3)
+                        Text("asked by \(asker.shownName)").font(LoopReviewStyle.font(12)).foregroundStyle(LoopLook.ink3)
                     }
-                    Text(LoopReviewWords.ago(comment.at)).font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink3)
+                    Text(LoopReviewWords.ago(comment.at)).font(LoopReviewStyle.font(12)).foregroundStyle(LoopLook.ink3)
                 }
                 if comment.prompt != nil {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Image(systemName: "sparkles").font(.system(size: 11, weight: .medium)).foregroundStyle(LoopLook.sky)
-                        Text("Asked ChatGPT:").font(LoopLook.font(13.5)).foregroundStyle(LoopLook.ink3)
-                        Text(comment.body).font(LoopLook.font(14)).foregroundStyle(LoopLook.ink).textSelection(.enabled)
+                        Text("Asked ChatGPT:").font(LoopReviewStyle.font(13)).foregroundStyle(LoopLook.ink3)
+                        Text(comment.body).font(LoopReviewStyle.font(13)).foregroundStyle(LoopLook.ink).textSelection(.enabled)
                     }
                 } else {
-                    Text(comment.body).font(LoopLook.font(14)).foregroundStyle(LoopLook.ink).textSelection(.enabled)
+                    Text(comment.body).font(LoopReviewStyle.font(13)).foregroundStyle(LoopLook.ink).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let suggestion = comment.suggestion {
@@ -354,9 +360,9 @@ struct LoopReviewThreadView: View {
                 full.transition(.opacity)
             }
         }
-        .background(LoopLook.panel)
-        .overlay(alignment: .top) { LoopLook.line2.frame(height: 1) }
-        .overlay(alignment: .bottom) { LoopLook.line2.frame(height: 1) }
+        .background(LoopLook.raise.opacity(0.35))
+        .overlay(alignment: .top) { LoopReviewStyle.edge.frame(height: 1) }
+        .overlay(alignment: .bottom) { LoopReviewStyle.edge.frame(height: 1) }
         .clipped()
         .animation(.spring(response: 0.5, dampingFraction: 0.9), value: folded)
     }
@@ -368,25 +374,25 @@ struct LoopReviewThreadView: View {
                 Image(systemName: thread.editedByAI ? "sparkles" : "checkmark.circle")
                     .font(.system(size: 13, weight: .medium)).foregroundStyle(LoopLook.sky)
                 (Text(words.lead).foregroundColor(LoopLook.ink2) + Text(words.rest.isEmpty ? "" : " \u{00B7} \(words.rest)").foregroundColor(LoopLook.ink3))
-                    .font(LoopLook.font(14)).lineLimit(1)
+                    .font(LoopReviewStyle.font(13)).lineLimit(1)
                 Spacer(minLength: 8)
                 HStack(spacing: -7) {
                     ForEach(thread.people.prefix(3), id: \.id) { person in
-                        LoopReviewAvatar(actor: person, size: 22).overlay(Circle().strokeBorder(LoopLook.panel, lineWidth: 2))
+                        LoopReviewAvatar(actor: person, size: 18).overlay(Circle().strokeBorder(LoopLook.panel, lineWidth: 2))
                     }
                 }
                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(LoopLook.ink3)
             }
-            .padding(.horizontal, 32).frame(height: 54)
+            .padding(.horizontal, 16).frame(height: 38)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
     private var full: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
-                if let place = thread.place { Text(place).font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink2) }
+                if let place = thread.place { Text(place).font(LoopReviewStyle.font(12)).foregroundStyle(LoopLook.ink2) }
                 if thread.state == "outdated" { chip("Outdated") }
                 if thread.pending { chip("Pending") }
                 Spacer(minLength: 8)
@@ -398,42 +404,42 @@ struct LoopReviewThreadView: View {
                 }
             }
             ForEach(thread.comments) { comment in LoopReviewCommentRow(comment: comment, code: file.code) }
-            actions.padding(.leading, 38)
+            actions.padding(.leading, 23)
             if model.asking.contains(askingKey) { LoopReviewWorking(words: "ChatGPT is making the change\u{2026}") }
             if replying {
                 LoopReviewComposer(place: nil, code: file.code, canSuggest: false, replying: true, send: reply,
                                     cancel: { withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) { replying = false } })
-                    .padding(.horizontal, -32)
+                    .padding(.horizontal, -16)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(.horizontal, 32).padding(.vertical, 18)
+        .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func chip(_ text: String) -> some View {
-        Text(text).font(LoopLook.font(12)).foregroundStyle(LoopLook.ink2)
-            .padding(.horizontal, 8).frame(height: 22)
-            .background(Capsule().fill(LoopLook.raise))
+        Text(text).font(LoopReviewStyle.font(11.5)).foregroundStyle(LoopLook.ink2)
+            .padding(.horizontal, 7).frame(height: 19)
+            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(LoopLook.raise))
     }
 
     @ViewBuilder private var actions: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 2) {
             if let suggestion = thread.suggestion, thread.state == "open" || holdingApplied {
                 if file.writable && thread.anchor.kind != "file" {
                     LoopReviewFilledButton(title: holdingApplied ? "Applied" : "Apply suggestion",
                                             systemImage: holdingApplied ? "checkmark" : nil, enabled: !applying,
-                                            done: holdingApplied, action: apply)
+                                            done: holdingApplied, compact: true, action: apply)
                 } else if let open = opener {
-                    LoopReviewFilledButton(title: "Open in \(open.name)", systemImage: "arrow.up.forward.app", action: open.action)
+                    LoopReviewFilledButton(title: "Open in \(open.name)", systemImage: "arrow.up.forward.app", compact: true, action: open.action)
                         .help("Make the change there: \u{201C}\(suggestion.after.prefix(80))\u{201D}. It shows as applied once the file is saved.")
                 }
             }
             if !thread.isClosed || holdingApplied {
-                LoopReviewQuietButton(title: "Reply") { withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) { replying = true } }
-                LoopReviewQuietButton(title: "Resolve") { model.resolve(thread, true) }
+                LoopReviewQuietButton(title: "Reply", compact: true) { withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) { replying = true } }
+                LoopReviewQuietButton(title: "Resolve", compact: true) { model.resolve(thread, true) }
             } else if thread.state == "resolved" {
-                LoopReviewQuietButton(title: "Reopen") { expanded = false; model.resolve(thread, false) }
+                LoopReviewQuietButton(title: "Reopen", compact: true) { expanded = false; model.resolve(thread, false) }
             }
         }
     }

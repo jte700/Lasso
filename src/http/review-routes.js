@@ -1,6 +1,6 @@
 // Reviews in The Loop: a folder's changes since it was last approved, the
 // comments on them, suggestions applied, changes asked of an AI, files marked
-// as looked at, and approvals. Reads are GETs; everything a person does is a POST.
+// as looked at, approvals, and reviews snoozed out of sight for a while. Reads are GETs; everything a person does is a POST.
 
 import { decodePathSegment, readJson, sendJson } from './responses.js';
 
@@ -16,6 +16,12 @@ export async function reviewRoutes({ request, response, url, pathname, reviews }
   const viewer = url.searchParams.get('actor') || DESKTOP.id;
   if (request.method === 'GET' && pathname === '/api/reviews') {
     sendJson(response, 200, { folders: reviews.folders(viewer), requests: reviews.requests() });
+    return true;
+  }
+  if (request.method === 'POST' && (pathname === '/api/reviews/snooze' || pathname === '/api/reviews/unsnooze')) {
+    const body = await readJson(request, 64 * 1024);
+    sendJson(response, 200, pathname.endsWith('/unsnooze') ? reviews.unsnooze(body.reviews, actorOf(body))
+      : reviews.snooze(body.reviews, body.until ?? null, actorOf(body)));
     return true;
   }
   const asked = parts(pathname, /^\/api\/reviews\/requests\/([^/]+)(?:\/(approve|undo))?$/);

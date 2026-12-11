@@ -6513,6 +6513,12 @@ do {
     let named = try? LoopReview.decode(Data(json.replacingOccurrences(of: #""pendingComments":0"#, with: #""pendingComments":0,"requestId":"r1","number":3,"title":"Check the hours","reviewers":[{"name":"Dana Kim","email":"dana@studio.co"},{"name":"Sam Lee","email":"sam@acme.io"}],"requestedBy":{"id":"human:desktop","name":"Desktop","type":"HUMAN_SELF"}"#).utf8))
     check(named.map { LoopReviewWords.headline($0, now: noon) } == "You asked Dana Kim and Sam Lee to review 2 files in Accounting",
           "a review asked for by name says who was asked to look at what")
+    let editsAction: String? = review.flatMap { LoopReviewWords.action($0, now: noon) }
+    check(editsAction == "edited 2 files since you approved Nov 12", "the open review's name line goes on with what they did, without naming them twice")
+    let askedAction: String? = named.flatMap { LoopReviewWords.action($0, now: noon) }
+    check(askedAction == "asked Dana Kim and Sam Lee to review 2 files", "a review asked for by name goes on with who was asked")
+    let requestsAction: String? = asked.flatMap { LoopReviewWords.action($0, now: noon) }
+    check(requestsAction == nil, "a review of requests alone has no one to lead it")
     check(LoopInvitee(email: " Dana.Kim@Studio.co").name == "Dana Kim" && LoopInvitee(email: "sam@acme.io", name: "Sam Lee").name == "Sam Lee",
           "a reviewer is named from their address unless a name is given")
     check(LoopInvitee.isAddress("nour@acme.io") && !LoopInvitee.isAddress("nour@acme"), "an address needs a domain with a dot")
@@ -6530,6 +6536,99 @@ do {
     check(edited.map { LoopReviewWords.summary($0).lead + " \u{00B7} " + LoopReviewWords.summary($0).rest } == "ChatGPT edited \u{00B7} Line 3 \u{00B7} asked by Dana Walker",
           "an AI's edit folds to the AI, the place and who asked")
     check(edited?.editedByAI == true && applied?.editedByAI == false, "a thread knows when the AI made its change")
+}
+
+// Review Changes as an inbox: rows under Open, Snoozed and Approved, searched and sorted, the next row opened
+// as one leaves, ticks along the list, and snooze times.
+do {
+    let decoder = LoopOverview.decoder()
+    let folders = try? decoder.decode([LoopReviewFolder].self, from: Data("""
+    [{"directoryId":"d1","name":"Webhooks","state":"open","files":3,"openThreads":1,"pendingComments":0,"people":[{"id":"human:dana","name":"Dana Walker","type":"HUMAN_SELF"}],
+      "paths":["crew.csv","backoff.ts","statement.xlsx"],"at":"2026-12-08T10:00:00.000Z","viewed":1},
+     {"directoryId":"d2","name":"Budgets","state":"open","files":1,"openThreads":0,"pendingComments":0,"people":[],"paths":["q3.xlsx"],
+      "at":"2026-12-08T09:00:00.000Z","snooze":{"until":"2026-12-09T09:00:00.000Z","at":"2026-12-08T09:30:00.000Z"}},
+     {"directoryId":"d3","name":"Empty","state":"empty","files":0,"openThreads":0,"pendingComments":0,"people":[]},
+     {"directoryId":"d4","name":"Site","state":"approved","files":2,"openThreads":0,"pendingComments":0,"at":"2026-12-07T09:00:00.000Z",
+      "people":[{"id":"human:ana","name":"Ana Ruiz","type":"HUMAN_COLLABORATOR"},{"id":"human:bo","name":"Bo Chen","type":"HUMAN_COLLABORATOR"},{"id":"ai:chatgpt","name":"ChatGPT","type":"AI_AGENT"}],
+      "approvedAt":"2026-12-08T11:00:00.000Z"}]
+    """.utf8))
+    let requests = try? decoder.decode([LoopReviewRequest].self, from: Data("""
+    [{"id":"r1","directoryId":"d1","number":3,"title":"Check the hours","state":"open","files":2,"reviewers":[{"name":"Sam Lee","email":"sam@acme.io"}],
+      "paths":["crew.csv","backoff.ts"],"at":"2026-12-08T08:00:00.000Z","priority":"high","note":"Bo looks high.\\nSee row 3.","openThreads":2},
+     {"id":"r2","directoryId":"d1","number":4,"title":"","state":"open","files":1,"reviewers":[],"paths":["notes.md"],"at":"2026-12-08T11:30:00.000Z","priority":"low"}]
+    """.utf8))
+    check(folders?.count == 4 && requests?.count == 2, "the review lists read their new fields")
+    let items = LoopInbox.items(folders: folders ?? [], requests: requests ?? [])
+    let byID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+    let tabsOf: [String] = ["folder:d1", "folder:d2", "folder:d3", "folder:d4"].map { (id: String) -> String in byID[id]?.tab?.rawValue ?? "none" }
+    check(tabsOf == ["open", "snoozed", "none", "approved"], "a folder's edits sit under Open, Snoozed or Approved, and one with nothing edited nowhere")
+    let edits: LoopInboxItem? = byID["folder:d1"]
+    check(edits?.title == "3 files edited", "a folder's row says how many files were edited")
+    check(edits?.preview == "crew.csv, backoff.ts and 1 more", "and names the first")
+    let fromOne: String = edits.map(LoopInboxWords.from) ?? ""
+    let fromThree: String = byID["folder:d4"].map(LoopInboxWords.from) ?? ""
+    check(fromOne == "Dana Walker" && fromThree == "Ana Ruiz +2", "a row names who edited, the first and a count past two, leaving room for the folder")
+    let hours: LoopInboxItem? = byID["request:r1"]
+    check(hours?.preview == "Bo looks high.", "a request's row shows the first line of its note")
+    check(hours?.folder == "Webhooks", "and its folder's name")
+    let untitled: LoopInboxItem? = byID["request:r2"]
+    check(untitled?.title == "Review #4", "an untitled request is called by its number")
+    check(untitled?.preview == "notes.md", "and shows its files")
+    let counts: [LoopInboxTab: Int] = LoopInbox.counts(items)
+    let expectedCounts: [LoopInboxTab: Int] = [.open: 3, .snoozed: 1, .approved: 1]
+    check(counts == expectedCounts, "each tab counts its rows")
+
+    let open: [LoopInboxItem] = LoopInbox.list(items, tab: .open, sort: .newest, search: "")
+    let newest: [String] = open.map(\.id)
+    check(newest == ["request:r2", "folder:d1", "request:r1"], "Newest puts the latest save or request first")
+    let oldest: [String] = LoopInbox.list(items, tab: .open, sort: .oldest, search: "").map(\.id)
+    check(oldest == ["request:r1", "folder:d1", "request:r2"], "Oldest the other way")
+    let pressing: [String] = LoopInbox.list(items, tab: .open, sort: .priority, search: "").map(\.id)
+    check(pressing == ["request:r1", "folder:d1", "request:r2"], "Priority puts High first, then a folder's edits with Medium, then Low")
+    let found: [String] = LoopInbox.list(items, tab: .open, sort: .newest, search: "sam BACKOFF").map(\.id)
+    check(found == ["request:r1"], "a search keeps the rows holding every word, reviewers and files included")
+    let kept: [String] = LoopInbox.list(items, tab: .open, sort: .newest, search: "", keeping: "folder:d3").map(\.id)
+    check(kept.contains("folder:d3"), "a folder chosen to ask a change in shows under Open though nothing in it was edited")
+
+    let below: String? = LoopInbox.neighbour(of: "folder:d1", leaving: ["folder:d1"], in: open)
+    check(below == "request:r1", "the row below opens when the open one leaves")
+    let above: String? = LoopInbox.neighbour(of: "request:r1", leaving: ["request:r1", "folder:d1"], in: open)
+    check(above == "request:r2", "and the nearest above when none stays below")
+    let stays: String? = LoopInbox.neighbour(of: "request:r2", leaving: ["folder:d1"], in: [])
+    check(stays == "request:r2", "the open row stays when it is not leaving")
+    let ticked: [String] = LoopInbox.range(open, from: "request:r1", to: "request:r2")
+    check(ticked == newest, "Shift ticks every row between, either way along")
+    let atEnd: String? = LoopInbox.step(open, from: "request:r1", by: 1)
+    let atTop: String? = LoopInbox.step(open, from: nil, by: 1)
+    check(atEnd == "request:r1", "the arrows stop at the ends")
+    check(atTop == "request:r2", "and start at the top")
+
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "America/Toronto")!
+    let locale = Locale(identifier: "en_US_POSIX")
+    let tuesdayMorning = calendar.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 10, minute: 5))!
+    let choices = LoopInbox.snoozeChoices(now: tuesdayMorning, calendar: calendar, locale: locale)
+    check(choices.map(\.id) == ["later", "tomorrow", "nextWeek", "nextSave"], "the menu offers later today, tomorrow, next week and the next save")
+    check(choices.first?.when == "1:15 PM", "later today is three hours on, at the next quarter hour")
+    check(choices[1].when == "Wed 9:00 AM", "tomorrow is at nine")
+    check(choices[2].when == "Mon, Dec 14", "next week is a Monday")
+    check(choices[3].until == nil, "and the next save has no time")
+    let evening = calendar.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 19))!
+    check(LoopInbox.snoozeChoices(now: evening, calendar: calendar, locale: locale).first?.id == "tomorrow", "in the evening there is no later today")
+    let sunday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 10))!
+    let sundayChoices = LoopInbox.snoozeChoices(now: sunday, calendar: calendar, locale: locale)
+    check(sundayChoices.first { $0.id == "nextWeek" }?.when == "Mon, Dec 21", "on a Sunday next week is not tomorrow")
+
+    let snooze = LoopReviewSnooze(until: calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 9)), at: nil)
+    check(LoopInboxWords.until(snooze, now: tuesdayMorning, calendar: calendar, locale: locale) == "Until Wed 9:00 AM", "a snoozed row says until when")
+    check(LoopInboxWords.until(LoopReviewSnooze(until: nil, at: nil)) == "Until the next save", "or until the next save")
+    let minutes: String = LoopInboxWords.age(tuesdayMorning.addingTimeInterval(-240), now: tuesdayMorning)
+    let hoursAgo: String = LoopInboxWords.age(tuesdayMorning.addingTimeInterval(-7200), now: tuesdayMorning)
+    check(minutes == "4m" && hoursAgo == "2h", "a row's age is short")
+    let one: String = LoopInboxWords.snoozed(["Check the hours"])
+    let several: String = LoopInboxWords.approved(["a", "b"])
+    check(one == "Snoozed \u{201C}Check the hours\u{201D}", "the note names one review")
+    check(several == "Approved 2 reviews", "or counts several")
 }
 
 // The review card counts the files that can be looked at, moves on to the next, and asks before approving files not looked at.
@@ -8341,44 +8440,6 @@ do {
           && ShadowText.apply(.insert("a"), to: "Hi", cursor: -1) == nil,
           "a caret outside the text is not guessed at")
     check(ShadowText.apply(.insert("a"), to: "Hi😀", cursor: 3) == nil, "a caret inside a character is not guessed at")
-}
-
-do {
-    // Review Changes' tabs, dragged into an order of the person's own.
-    check(LoopTabOrder.arranged(["a", "b", "c"], saved: []) == ["a", "b", "c"], "with nothing saved, tabs keep the order they come in")
-    check(LoopTabOrder.arranged(["a", "b", "c"], saved: ["c", "a"]) == ["c", "a", "b"],
-          "saved tabs come first in their saved order, a new one after them")
-    check(LoopTabOrder.arranged(["a", "b"], saved: ["gone", "b"]) == ["b", "a"], "a saved tab no longer shown is passed over")
-
-    let widths: [String: CGFloat] = ["a": 100, "b": 80, "c": 120]
-    let still = LoopTabOrder.dragged("a", by: 39, in: ["a", "b", "c"], widths: widths)
-    check(still.order == ["a", "b", "c"] && still.offset == 39, "a tab dragged less than half its neighbour stays put")
-    let past = LoopTabOrder.dragged("a", by: 41, in: ["a", "b", "c"], widths: widths)
-    check(past.order == ["b", "a", "c"] && past.offset == -39, "past the neighbour's middle the tabs swap, and the offset counts from the new place")
-    let far = LoopTabOrder.dragged("a", by: 150, in: ["a", "b", "c"], widths: widths)
-    check(far.order == ["b", "c", "a"] && far.offset == -50, "a long drag passes several tabs at once")
-    let back = LoopTabOrder.dragged("c", by: -50, in: ["a", "b", "c"], widths: widths)
-    check(back.order == ["a", "c", "b"] && back.offset == 30, "a drag to the left swaps with the tab before")
-    let end = LoopTabOrder.dragged("c", by: 500, in: ["a", "b", "c"], widths: widths)
-    check(end.order == ["a", "b", "c"] && end.offset == 500, "the last tab has nothing to pass on its right")
-
-    check(LoopTabOrder.slide("b", from: ["a", "b", "c"], to: ["b", "a", "c"], by: 100) == -100,
-          "a tab the dragged one has passed slides back by the dragged tab's width")
-    check(LoopTabOrder.slide("c", from: ["a", "b", "c"], to: ["b", "a", "c"], by: 100) == 0, "a tab not yet passed stays put")
-    check(LoopTabOrder.slide("b", from: ["a", "b", "c"], to: ["a", "c", "b"], by: 120) == 120,
-          "a tab passed by one dragged leftward slides right")
-    let even: [String: CGFloat] = ["a": 100, "b": 100, "c": 100]
-    check(LoopTabOrder.slotOffset("a", from: ["a", "b", "c"], to: ["b", "a", "c"], widths: even) == 100,
-          "a dragged tab's slot is one tab further once it has passed a neighbour")
-    check(LoopTabOrder.slotOffset("c", from: ["a", "b", "c"], to: ["c", "a", "b"], widths: widths) == -180,
-          "a slot to the left is as far back as the tabs it passed are wide")
-    check(LoopTabOrder.magnetized(30, slot: 0) == 7.5, "a dragged tab leans only a quarter of the way toward the pointer")
-    check(LoopTabOrder.magnetized(41, slot: 100) == 85.25, "past a neighbour's middle it is pulled into the next slot, leaning back")
-    check(LoopTabOrder.width(room: 1000, tabs: 4) == 220 && LoopTabOrder.width(room: 600, tabs: 4) == 150
-          && LoopTabOrder.width(room: 300, tabs: 4) == 128 && LoopTabOrder.width(room: 600, tabs: 0) == 220,
-          "every tab is as wide as the others: the widest a tab gets, shared out when crowded, never narrower than the least")
-    check(LoopTabOrder.saving(["b", "a"], into: ["x", "a", "y", "b"]) == ["x", "y", "b", "a"],
-          "saving one group's order keeps the other group's ids")
 }
 
 // A note on a PDF is pinned where its passage sits on the page, and a click there finds it again.

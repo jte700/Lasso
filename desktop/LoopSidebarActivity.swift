@@ -188,14 +188,14 @@ struct LoopReviewMarks: Equatable {
     /// The folder's own review first, then those asked for by name, by number.
     init(folders: [LoopReviewFolder], requests: [LoopReviewRequest]) {
         var marks: [String: [LoopReviewMark]] = [:]
-        for folder in folders where folder.state == "open" {
+        for folder in folders where folder.state == "open" && folder.snooze == nil {
             let paths = folder.paths ?? []
             guard !paths.isEmpty else { continue }
             marks[folder.directoryId, default: []].append(LoopReviewMark(
                 id: "edits:" + folder.directoryId, kind: .edits, directoryId: folder.directoryId, title: "Edits to approve",
                 paths: paths, fileCount: max(folder.files, paths.count), colorIndex: 0, at: folder.at))
         }
-        for request in requests.filter({ $0.state == "open" }).sorted(by: { $0.number < $1.number }) {
+        for request in requests.filter(\.isWaiting).sorted(by: { $0.number < $1.number }) {
             let paths = request.paths ?? []
             guard !paths.isEmpty else { continue }
             marks[request.directoryId, default: []].append(LoopReviewMark(

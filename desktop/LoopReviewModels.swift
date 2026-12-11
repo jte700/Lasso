@@ -40,7 +40,21 @@ struct LoopReviewFolder: Decodable, Identifiable, Equatable {
     var paths: [String]? = nil
     /// When the folder last changed.
     var at: Date? = nil
+    /// How many of its files this person marked viewed.
+    var viewed: Int? = nil
+    /// When its edits were approved, while they stand approved.
+    var approvedAt: Date? = nil
+    /// Out of sight for a while, while the snooze holds.
+    var snooze: LoopReviewSnooze? = nil
     var id: String { directoryId }
+    /// Edits wait to be approved and are not snoozed: what the sidebar, the bell and the badge count.
+    var isWaiting: Bool { state == "open" && files > 0 && snooze == nil }
+}
+
+/// A review snoozed: until when, or with no time until its folder is next saved, and when it was set.
+struct LoopReviewSnooze: Decodable, Equatable {
+    let until: Date?
+    let at: Date?
 }
 
 /// A folder's review: what changed since it was last approved, and who changed it.
@@ -204,6 +218,16 @@ struct LoopReviewRequest: Decodable, Identifiable, Equatable {
     var priority: String? = nil
     /// Who asked for it.
     var requestedBy: LoopReviewActor? = nil
+    /// What the person who asked wrote with it.
+    var note: String? = nil
+    /// Conversations still open on its files.
+    var openThreads: Int? = nil
+    /// When it was approved, while it stands approved.
+    var approvedAt: Date? = nil
+    /// Out of sight for a while, while the snooze holds.
+    var snooze: LoopReviewSnooze? = nil
+    /// Open and not snoozed: what the sidebar, the bell and the badge count.
+    var isWaiting: Bool { state == "open" && snooze == nil }
 }
 
 /// How pressing a review asked for by name is, chosen when it is asked for.
@@ -546,10 +570,23 @@ enum LoopReviewWords {
     /// The line under a review's title: who asked whom to look at how many files.
     static func requestHeadline(_ review: LoopReview) -> String {
         let asker = review.requestedBy.map { $0.isMe ? "You" : $0.shownName } ?? "Someone"
+        return "\(asker) \(requestAction(review)) in \(review.name)"
+    }
+
+    /// What the asker did: "asked Dana Kim to review 2 files", "asked for a review of 1 file".
+    static func requestAction(_ review: LoopReview) -> String {
         let files = review.files.count == 1 ? "1 file" : "\(review.files.count.formatted()) files"
         let reviewers = review.reviewers ?? []
-        if reviewers.isEmpty { return "\(asker) asked for a review of \(files) in \(review.name)" }
-        return "\(asker) asked \(reviewerNames(reviewers)) to review \(files) in \(review.name)"
+        return reviewers.isEmpty ? "asked for a review of \(files)" : "asked \(reviewerNames(reviewers)) to review \(files)"
+    }
+
+    /// The headline after the names that lead it, to follow a name already shown:
+    /// "edited 2 files since you approved Nov 12", "asked Sam Lee to review 3 files". Nil when no one leads it.
+    static func action(_ review: LoopReview, now: Date = Date()) -> String? {
+        if review.requestId != nil { return requestAction(review) }
+        guard review.editedCount > 0 else { return nil }
+        let line = headline(review, now: now), lead = names(review.people) + " "
+        return line.hasPrefix(lead) ? String(line.dropFirst(lead.count)) : nil
     }
 
     /// The line under the folder's name: who edited how much since when, and the changes asked for.

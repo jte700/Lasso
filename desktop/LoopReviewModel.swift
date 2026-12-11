@@ -34,9 +34,37 @@ final class LoopReviewModel: ObservableObject {
     /// The line or cell a suggestion was just written to, which flashes once.
     @Published private(set) var flashed: String?
 
+    // The inbox: which tab, how it is sorted and searched, the reviews ticked, the note with Undo.
+    @Published var inboxTab: LoopInboxTab = .open
+    @Published var inboxSort: LoopInboxSort = .newest
+    @Published var inboxSearch = ""
+    /// Reviews ticked to act on together, by inbox id.
+    @Published var picked: Set<String> = []
+    /// Where Shift with an arrow or a click ticks along from.
+    var pickAnchor: String?
+    /// The note at the foot of the list after a snooze or an approval, with Undo.
+    @Published var toast: LoopInboxToast?
+    /// The Snooze menu while it is open: which reviews it snoozes and the row lit.
+    @Published var snoozeMenu: LoopSnoozeMenuState?
+    /// Asks the header's Approve to ask its question (E with files not viewed).
+    @Published var approveAsked = 0
+    /// Puts the cursor in the inbox's search field (/).
+    @Published var searchAsked = 0
+    /// A review Undo brought back, opened once the lists show it back under the tab shown.
+    var openAfterRefresh: String?
+
     var serverURL: URL? { didSet { if serverURL != oldValue { refresh() } } }
-    /// Files waiting to be looked at across the folders, for the sidebar.
-    var waiting: Int { folders.filter { $0.state == "open" }.reduce(0) { $0 + $1.files } }
+    /// Every review as an inbox row.
+    var inboxItems: [LoopInboxItem] { LoopInbox.items(folders: folders, requests: requests) }
+    /// The open review's row id.
+    var chosenItemID: String? { chosenRequest.map(LoopInboxItem.requestID) ?? chosenFolder.map(LoopInboxItem.folderID) }
+    /// The rows the inbox shows now; a folder someone chose a file in to ask a change of shows under Open.
+    var inboxList: [LoopInboxItem] {
+        LoopInbox.list(inboxItems, tab: inboxTab, sort: inboxSort, search: inboxSearch,
+                       keeping: requested.map { LoopInboxItem.folderID($0.folder) })
+    }
+    /// Files waiting to be looked at across the folders, for the sidebar; a snoozed folder's are not counted.
+    var waiting: Int { folders.filter(\.isWaiting).reduce(0) { $0 + $1.files } }
 
     private let session: URLSession
     /// The AI writer can take a minute or two to make a change.
@@ -83,11 +111,16 @@ final class LoopReviewModel: ObservableObject {
             if folders != self.folders { self.folders = folders }
             let requests = envelope.requests ?? []
             if requests != self.requests { self.requests = requests }
+            picked.formIntersection(inboxItems.map(\.id))
+            if let back = openAfterRefresh, inboxItems.first(where: { $0.id == back })?.tab == inboxTab {
+                openAfterRefresh = nil
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { self.open(back) }
+            }
             if let asked = chosenRequest, requests.contains(where: { $0.id == asked }) {
                 loadReview()
             } else if chosenFolder == nil || !folders.contains(where: { $0.id == self.chosenFolder }) {
                 chosenRequest = nil
-                chosenFolder = folders.first { $0.state == "open" }?.id ?? folders.first?.id
+                if let first = inboxList.first { open(first.id) } else if chosenFolder != nil { chosenFolder = nil }
             } else {
                 // A review asked for that is gone leaves its folder's own review open.
                 if chosenRequest != nil { chosenRequest = nil }
@@ -108,6 +141,7 @@ final class LoopReviewModel: ObservableObject {
 
     /// Opens a folder's own review: the files edited since it was last approved.
     func choose(folder: String) {
+        reveal(LoopInboxItem.folderID(folder))
         guard chosenRequest != nil || chosenFolder != folder else { return }
         chosenRequest = nil
         reverted = nil
@@ -117,10 +151,32 @@ final class LoopReviewModel: ObservableObject {
 
     /// Opens a review asked for by name.
     func choose(request id: String) {
+        reveal(LoopInboxItem.requestID(id))
         guard let asked = requests.first(where: { $0.id == id }), chosenRequest != id else { return }
         chosenRequest = id
         reverted = nil
         if chosenFolder == asked.directoryId { loadReview() } else { chosenFolder = asked.directoryId }
+    }
+
+    /// Opens an inbox row's review.
+    func open(_ id: String?) {
+        guard let id, let item = inboxItems.first(where: { $0.id == id }) else { return }
+        if let request = item.requestId { choose(request: request) } else { choose(folder: item.directoryId) }
+    }
+
+    /// Shows the tab a review opened from elsewhere (the sidebar, the bell) is under, and leaves a search it misses.
+    private func reveal(_ id: String) {
+        guard let item = inboxItems.first(where: { $0.id == id }), let tab = item.tab else { return }
+        if tab != inboxTab { inboxTab = tab; picked = [] }
+        if !inboxList.contains(where: { $0.id == id }) { inboxSearch = "" }
+    }
+
+    /// Takes the review lists an action answered with.
+    func take(folders: [LoopReviewFolder], requests: [LoopReviewRequest]) {
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
+            if folders != self.folders { self.folders = folders }
+            if requests != self.requests { self.requests = requests }
+        }
     }
 
     /// Starts putting a new review together, in a folder and with a file in it when one was chosen.
@@ -197,6 +253,8 @@ final class LoopReviewModel: ObservableObject {
     func request(folder: String, path: String) {
         requested = (folder, path)
         composeFor = path
+        if inboxTab != .open { inboxTab = .open; picked = [] }
+        inboxSearch = ""
         if chosenFolder != folder { chosenFolder = folder }
         chosenFile = path
         refresh()
@@ -294,17 +352,20 @@ final class LoopReviewModel: ObservableObject {
         }
     }
 
+    /// Approves the open review, then, as an inbox does, opens the next with a note offering Undo. With no
+    /// next one, Approve spins until the server answers and the review stays open, approved.
     func approve() {
-        guard let folder = chosenFolder, !approving else { return }
-        withAnimation(LoopLook.spring) { approving = true; reverted = nil }
-        let path = chosenRequest.map { "api/reviews/requests/\($0)/approve" } ?? "api/reviews/\(folder)/approve"
-        post(path, [:]) { [weak self] _ in
-            withAnimation(LoopLook.spring) { self?.approving = false }
-        }
+        guard let id = chosenItemID, !approving else { return }
+        let staying = LoopInbox.neighbour(of: id, leaving: [id], in: inboxList) == nil
+        withAnimation(LoopLook.spring) { approving = staying; reverted = nil }
+        approve([id]) { [weak self] in withAnimation(LoopLook.spring) { self?.approving = false } }
     }
 
+    /// Takes the open review's approval back (the banner's Undo); it follows the review back under Open.
     func undo() {
         guard let folder = chosenFolder, let approval = review?.approval else { return }
+        openAfterRefresh = chosenItemID
+        if inboxTab == .approved { withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { inboxTab = .open; picked = [] } }
         if let asked = chosenRequest { return post("api/reviews/requests/\(asked)/undo", [:]) { _ in } }
         post("api/reviews/\(folder)/undo", ["approvalId": approval.id]) { _ in }
     }
@@ -350,7 +411,7 @@ final class LoopReviewModel: ObservableObject {
     }
 
     /// Sends what the person did; the answer is the file or review as it now stands.
-    private func post(_ path: String, _ body: [String: Any], session chosen: URLSession? = nil,
+    func post(_ path: String, _ body: [String: Any], session chosen: URLSession? = nil,
                       answer: ((Data) -> Void)? = nil, done: @escaping (Bool) -> Void) {
         guard let serverURL else { return done(false) }
         var request = URLRequest(url: serverURL.appendingPathComponent(path))
@@ -410,32 +471,3 @@ struct LoopReviewDraft: Equatable {
     var paths: [String]
 }
 
-/// J and K move between a review's files, V marks the open one viewed and C opens a comment on it,
-/// on the Review Changes page and never while a field is being typed in.
-final class LoopReviewKeys {
-    private var monitor: Any?
-
-    func attach(_ model: LoopReviewModel) {
-        detach()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak model] event in
-            let plain = event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
-            guard plain, let model, model.draft == nil, event.window?.title == Loop.title,
-                  !LoopSearchShortcut.typing(in: event.window) else { return event }
-            switch event.charactersIgnoringModifiers?.lowercased() {
-            case "j": model.stepFile(by: 1)
-            case "k": model.stepFile(by: -1)
-            case "v" where !event.isARepeat: model.toggleViewed()
-            case "c" where !event.isARepeat: model.composeFor = model.chosenFile
-            default: return event
-            }
-            return nil
-        }
-    }
-
-    func detach() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
-    }
-
-    deinit { detach() }
-}

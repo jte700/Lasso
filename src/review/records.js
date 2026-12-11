@@ -249,6 +249,35 @@ export class ReviewRecords {
       .run(actor ? now() : null, actor?.id ?? null, requestId);
   }
 
+  // MARK: Snoozed
+
+  /** Every snooze recorded, by review key: until when (null until the folder's next save) and when it was set. */
+  snoozes() {
+    return new Map(this.db.prepare('SELECT review_key, until_at, snoozed_at FROM review_snoozes').all()
+      .map((row) => [row.review_key, { until: row.until_at, at: row.snoozed_at }]));
+  }
+
+  /** Snoozes reviews, each { key, projectId }, until `until`, or with null until their folder is next saved. */
+  snooze(reviews, until, actorInput) {
+    const actor = this.actor(actorInput);
+    const at = now();
+    const write = this.db.prepare(`INSERT INTO review_snoozes(review_key, project_id, until_at, snoozed_at, actor_id) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(review_key) DO UPDATE SET until_at = excluded.until_at, snoozed_at = excluded.snoozed_at, actor_id = excluded.actor_id`);
+    transaction(this.db, () => { for (const review of reviews) write.run(review.key, review.projectId, until, at, actor.id); });
+  }
+
+  unsnooze(keys) {
+    const remove = this.db.prepare('DELETE FROM review_snoozes WHERE review_key = ?');
+    transaction(this.db, () => { for (const key of keys) remove.run(key); });
+  }
+
+  /** Open conversations by folder and file: "<project>\u0000<path>" to how many. */
+  openThreadCounts() {
+    return new Map(this.db.prepare(`SELECT project_id, path, COUNT(*) AS open FROM review_threads
+      WHERE resolved_at IS NULL AND applied_at IS NULL GROUP BY project_id, path`).all()
+      .map((row) => [`${row.project_id}\u0000${row.path}`, row.open]));
+  }
+
   // MARK: Looked at
 
   /** The bytes each file had when this person marked it looked at, by path. */

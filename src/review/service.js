@@ -53,14 +53,21 @@ export class ReviewService {
     this.reviews = new FolderReview({ db: this.db, timeline, records: this.records, writers });
   }
 
-  /** The switched-on folders, each with how much is waiting in its review and which files (the first that a review lists). */
+  /**
+   * The switched-on folders, each with how much is waiting in its review and which files (the first that a review lists),
+   * how many of those this person looked at, when it was approved, and its snooze while one holds.
+   */
   folders(viewerId) {
+    const snoozes = this.records.snoozes();
     return this.db.prepare(`SELECT id FROM projects WHERE workspace_active = 1 AND current_snapshot_id IS NOT NULL ORDER BY name COLLATE NOCASE`)
       .all().map(({ id }) => {
         const summary = this.reviews.summary(id, viewerId);
         return { directoryId: id, name: summary.name, state: summary.state, files: summary.files.length + summary.moreFiles,
           openThreads: summary.files.reduce((sum, file) => sum + file.openThreads, 0), pendingComments: summary.pendingComments,
-          people: summary.people, at: summary.current.at, paths: summary.files.map((file) => file.path) };
+          people: summary.people, at: summary.current.at, paths: summary.files.map((file) => file.path),
+          viewed: summary.files.filter((file) => file.viewed && file.change !== 'removed').length,
+          ...(summary.approval ? { approvedAt: summary.approval.at } : {}),
+          ...holding(snoozes.get(`folder:${id}`), summary.current.at) };
       });
   }
 
@@ -318,11 +325,27 @@ export class ReviewService {
     return { review: this.requestSummary(requestId, actor.id) };
   }
 
-  /** The reviews asked for in switched-on folders, each with how much is in it, which files, how pressing it is and who asked. */
+  /**
+   * The reviews asked for in switched-on folders, each with how much is in it, which files, how pressing it is and who asked,
+   * its note, its open conversations, when it was approved, and its snooze while one holds.
+   */
   requests() {
+    const snoozes = this.records.snoozes();
+    const open = this.records.openThreadCounts();
+    const saved = new Map();
+    const lastSave = (projectId) => {
+      if (!saved.has(projectId)) {
+        saved.set(projectId, this.db.prepare(`SELECT s.created_at AS at FROM projects p JOIN snapshots s ON s.id = p.current_snapshot_id
+          WHERE p.id = ?`).get(projectId)?.at ?? null);
+      }
+      return saved.get(projectId);
+    };
     return this.records.requests().map((request) => ({ id: request.id, directoryId: request.projectId, number: request.number,
       title: request.title, state: request.approved ? 'approved' : 'open', files: request.paths.length, reviewers: request.reviewers,
-      at: request.at, paths: [...request.paths], priority: request.priority, requestedBy: request.requestedBy }));
+      at: request.at, paths: [...request.paths], priority: request.priority, requestedBy: request.requestedBy,
+      note: request.note ?? '', openThreads: request.paths.reduce((sum, filePath) => sum + (open.get(`${request.projectId}\u0000${filePath}`) ?? 0), 0),
+      ...(request.approved ? { approvedAt: request.approved.at } : {}),
+      ...holding(snoozes.get(`request:${request.id}`), lastSave(request.projectId)) }));
   }
 
   requestSummary(requestId, viewerId) {
@@ -333,6 +356,7 @@ export class ReviewService {
     const actor = this.records.actor(actorInput);
     this.records.request(requestId);
     this.records.setRequestApproved(requestId, actor);
+    this.records.unsnooze([`request:${requestId}`]);
     return { review: this.requestSummary(requestId, actor.id) };
   }
 
@@ -357,6 +381,7 @@ export class ReviewService {
     const actor = this.records.actor(actorInput);
     const project = this.timeline.getProject(projectId);
     this.records.approve(projectId, project.currentSnapshotId, actor);
+    this.records.unsnooze([`folder:${projectId}`]);
     return { review: this.summary(projectId, actor.id) };
   }
 
@@ -365,4 +390,54 @@ export class ReviewService {
     this.records.undo(projectId, approvalId);
     return { review: this.summary(projectId, actor.id) };
   }
+
+  // MARK: Snoozed
+
+  /**
+   * Puts reviews out of sight, as an inbox snoozes a conversation: until `until`, a time still to come, or with none
+   * until their folder is next saved. Each review is { directoryId } for a folder's own or { requestId }. Answers with
+   * the lists as they now stand.
+   */
+  snooze(reviews, until, actorInput) {
+    const actor = this.records.actor(actorInput);
+    if (until != null && !(Date.parse(until) > Date.now())) throw new HttpError(400, 'Snooze until a time still to come.');
+    this.records.snooze(this.snoozable(reviews), until == null ? null : new Date(until).toISOString(), actor);
+    return { folders: this.folders(actor.id), requests: this.requests() };
+  }
+
+  /** Brings snoozed reviews back now. */
+  unsnooze(reviews, actorInput) {
+    const actor = this.records.actor(actorInput);
+    this.records.unsnooze(this.snoozable(reviews).map((review) => review.key));
+    return { folders: this.folders(actor.id), requests: this.requests() };
+  }
+
+  /** The reviews named, as the snooze record keys them; each must exist. */
+  snoozable(reviews) {
+    const list = Array.isArray(reviews) ? reviews.slice(0, MAX_SNOOZED_AT_ONCE) : [];
+    if (!list.length) throw new HttpError(400, 'Choose a review to snooze.');
+    return list.map((review) => {
+      if (typeof review?.requestId === 'string') {
+        return { key: `request:${review.requestId}`, projectId: this.records.request(review.requestId).projectId };
+      }
+      if (typeof review?.directoryId === 'string') {
+        this.timeline.getProject(review.directoryId);
+        return { key: `folder:${review.directoryId}`, projectId: review.directoryId };
+      }
+      throw new HttpError(400, 'Choose a review to snooze.');
+    });
+  }
+}
+
+/** The most reviews one snooze takes. */
+const MAX_SNOOZED_AT_ONCE = 500;
+
+/**
+ * A snooze while it still holds, as the lists give it: `{ snooze: { until, at } }`, or nothing once its time has
+ * come or, for one held until the next save, once the folder was saved after it was set.
+ */
+function holding(snooze, lastSave, now = Date.now()) {
+  if (!snooze) return {};
+  const holds = snooze.until ? Date.parse(snooze.until) > now : !(Date.parse(lastSave) > Date.parse(snooze.at));
+  return holds ? { snooze: { until: snooze.until, at: snooze.at } } : {};
 }
