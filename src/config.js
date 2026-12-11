@@ -64,6 +64,12 @@ export function createConfig(overrides = {}) {
       || shareOrigin.username || shareOrigin.password || shareOrigin.pathname !== '/' || shareOrigin.search || shareOrigin.hash) {
     throw new Error('SHARE_BASE_URL must be an HTTPS origin (HTTP loopback is allowed for local development).');
   }
+  // Lasso accounts live on the same site as shared links unless ACCOUNT_BASE_URL names another.
+  const accountOrigin = new URL(overrides.accountBaseUrl ?? process.env.ACCOUNT_BASE_URL ?? shareOrigin.origin);
+  if (!['https:', 'http:'].includes(accountOrigin.protocol)
+      || (accountOrigin.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(accountOrigin.hostname))) {
+    throw new Error('ACCOUNT_BASE_URL must be an HTTPS origin (HTTP loopback is allowed for local development).');
+  }
   return {
     dataDir,
     databasePath: overrides.databasePath ?? path.join(dataDir, 'timeline.sqlite'),
@@ -112,6 +118,7 @@ export function createConfig(overrides = {}) {
     port: Number(overrides.port ?? process.env.PORT ?? 4317),
     // Production publication uses HTTPS; loopback origins keep development local.
     shareBaseUrl: shareOrigin.origin,
+    accountBaseUrl: accountOrigin.origin,
     hostedSharing: !localSharing,
     shareFetch: overrides.shareFetch,
     watchDebounceMs: Number(overrides.watchDebounceMs ?? process.env.LASSO_WATCH_DEBOUNCE_MS

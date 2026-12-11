@@ -8418,5 +8418,20 @@ do {
           "replacing words not in the passage returns nil")
 }
 
+do {
+    // The Loop's account row: what the local server says, in the row's words.
+    let out = LoopAccountStatus.decode(Data(#"{"signedIn":false,"signingIn":true,"site":"https://www.mylasso.ca"}"#.utf8))
+    check(out?.signedIn == false && out?.signingIn == true && out?.title == "Sign in to Lasso" && out?.detail == nil,
+          "signed out, the row offers a sign-in")
+    check(out?.accountPage?.absoluteString == "https://www.mylasso.ca/account/", "the account page is the site's /account/")
+    let sam = LoopAccountStatus.decode(Data(#"{"signedIn":true,"signingIn":false,"site":"https://www.mylasso.ca","user":{"id":"u1","email":"sam@example.com","name":"Sam de la Rivera","emailVerified":true}}"#.utf8))
+    check(sam?.title == "Sam de la Rivera" && sam?.detail == "sam@example.com", "signed in, the row shows the name over the address")
+    check(sam?.initials == "SR", "the tag takes a name's first and last initials")
+    let nameless = LoopAccountStatus.decode(Data(#"{"signedIn":true,"site":"http://localhost:8790","user":{"id":"u2","email":"kim@example.com","name":" "}}"#.utf8))
+    check(nameless?.title == "kim@example.com" && nameless?.detail == nil && nameless?.initials == "K",
+          "with no name, the address stands in and gives the tag its letter")
+    check(LoopAccountStatus.decode(Data("not json".utf8)) == nil, "an answer that is not the status is ignored")
+}
+
 print(failures == 0 ? "\(checks) checks passed" : "\(failures) of \(checks) checks FAILED")
 exit(failures == 0 ? 0 : 1)

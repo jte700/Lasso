@@ -1,0 +1,35 @@
+/* /account/: sign-in, sign-up and the account itself, in the site's fields and buttons. */
+.acct { display: grid; justify-items: center; }
+.acct-loading { color: var(--ink-3); }
+.acct-card { display: grid; gap: 18px; width: min(100%, 440px); padding: clamp(22px, 4vw, 32px); border-radius: 22px; background: var(--raise); box-shadow: inset 0 0 0 1px var(--line); }
+.acct-card--wide { width: min(100%, 620px); gap: 26px; }
+.acct-card[hidden], .acct [hidden] { display: none; }
+.acct-card > p, .acct-more p { margin: 0; color: var(--ink-2); }
+.acct-card .h3 { margin: 0; }
+.acct .field input[type="password"], .acct .field input[type="text"], .acct .field input[type="email"] {
+  width: 100%; min-height: 50px; padding: 0 16px; border: 0; border-radius: 14px; background: var(--bg, transparent); color: inherit;
+  box-shadow: inset 0 0 0 1px var(--line); font: inherit; font-size: 16px; transition: box-shadow .15s;
+}
+.acct .field input:focus { outline: none; box-shadow: inset 0 0 0 2px var(--pop); }
+.acct .field input[aria-invalid="true"] { box-shadow: inset 0 0 0 1px var(--pop); }
+.acct-error { margin: 0; color: var(--pop); font-size: 14px; }
+.acct .dls { justify-content: flex-start; }
+.acct-switch { margin: 0; font-size: 14px; color: var(--ink-3); }
+.acct-link { padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--ink-3); cursor: pointer; }
+.acct-link:hover { text-decoration-color: currentColor; }
+.acct-who { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.acct-who p { margin: 4px 0 0; color: var(--ink-2); }
+.acct-row { display: flex; align-items: flex-end; gap: 12px; }
+.acct-row .field { flex: 1; }
+.acct-row .btn { min-height: 50px; }
+.acct-h { margin: 0; font-size: 15px; font-weight: 600; }
+.acct-sessions { display: grid; gap: 10px; }
+.acct-sessions ul { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.acct-sessions li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+.acct-sessions li strong { display: block; font-weight: 500; }
+.acct-sessions li span { color: var(--ink-3); font-size: 13.5px; }
+.acct-more { border-top: 1px solid var(--line); padding-top: 18px; }
+.acct-more summary { cursor: pointer; font-weight: 500; }
+.acct-more form { display: grid; gap: 16px; margin-top: 16px; }
+.acct-danger { color: var(--pop); }
+@media (max-width: 520px) { .acct-row { flex-direction: column; align-items: stretch; } }

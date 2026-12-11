@@ -4,3 +4,5 @@ README.txt
 Open Lasso site.command
 .DS_Store
 *.part.mp4
+# The accounts schema and its runner, run by hand (see db/migrate.mjs).
+db

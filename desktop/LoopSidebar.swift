@@ -8,7 +8,8 @@
 // change; each opens into its folders and files as a tree, and under every
 // file a review holds sits that review's button in the review's colour
 // (LoopReviewPeek.swift, with the card that grows out beside the sidebar);
-// and at the foot a row of icons. The pieces are in LoopSidebarWorkspaces.swift
+// and at the foot the person's Lasso account (LoopAccountRow.swift) over a row
+// of icons. The pieces are in LoopSidebarWorkspaces.swift
 // and LoopSidebarCues.swift, the rows in LoopTreeRow.swift.
 
 import Cocoa
@@ -122,6 +123,8 @@ struct LoopSidebar: View {
                     .frame(height: 28)
                     .allowsHitTesting(false)
             }
+            LoopAccountRow(account: store.account)
+                .padding(.top, 6)
             footer
         }
         .background { LoopSidebarGlass().ignoresSafeArea() }

@@ -245,10 +245,12 @@ final class LoopStore: ObservableObject {
     }
 
     var serverURL: URL? {
-        didSet { if serverURL != oldValue { etag = nil; reload(); reviews.serverURL = serverURL } }
+        didSet { if serverURL != oldValue { etag = nil; reload(); reviews.serverURL = serverURL; account.serverURL = serverURL } }
     }
     /// Review Changes: the folders' changes waiting to be approved, and the open review.
     let reviews = LoopReviewModel()
+    /// This Lasso's Lasso account, shown at the foot of the sidebar.
+    let account = LoopAccountModel()
     /// The overview's tag from the server; a poll with it is answered "not modified".
     private var etag: String?
     private var reloadAgain = false
