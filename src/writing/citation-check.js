@@ -4,10 +4,11 @@
 // all. Every value and passage the writer was shown is numbered
 // (source-tools.js), so the check needs no model:
 //
-// - A cited phrase that holds its source's value, or names its row, keeps it.
-//   One that does not moves to the shown value it holds; a cell it does not
-//   hold and no other does loses its mark. A passage keeps it, since a
-//   passage may be put in other words.
+// - A cited phrase that says its source's value in any common form
+//   (cited-values.js), names its row, or gives a date its column heading
+//   holds, keeps it. One that does not moves to the shown value it holds; a
+//   cell it does not hold and no other does loses its mark. A passage keeps
+//   it, since a passage may be put in other words.
 // - A figure or date the writer wrote without a mark is cited to the one
 //   shown cell that holds it, or to the cell in the row the answer was last
 //   citing when several do.
@@ -15,76 +16,17 @@
 // The answer arrives a few characters at a time, so the words that could still
 // become a figure or date are held until they cannot; the rest go at once.
 
-const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
-const MONTH = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
-const MONTH_FIRST = new RegExp(`\\b${MONTH}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`, 'gi');
-const DAY_FIRST = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+${MONTH}\\.?,?\\s+(\\d{4})\\b`, 'gi');
-const ISO_DATE = /\b(\d{4})-(\d{2})-(\d{2})\b/g;
-// A figure stands alone: not part of a word, a code like BILL-1160, or a date.
-const FIGURE = /(?<![\w.-])\d(?:[\d,]*\d)?(?:\.\d+)?(?![\w-])/g;
-// Figures shorter than this, written without a comma, are too common to cite on sight ("3 bills").
-const SHORTEST_FIGURE = 3;
+import { labelHoldsDates, MONTH, plain, says, SHORTEST_WORDS, valueKey, valuesIn } from './cited-values.js';
+
 // How far back from the end of what has arrived a figure or date may begin ("September 17th, 2026").
 const REACH = 32;
 // Where a figure or date may begin: a digit, or a month's name or the first letters of one at the very end.
 const VALUE_START = /\d|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\b(?:j|ja|f|fe|m|ma|a|ap|au|s|se|o|oc|n|no|d|de)$/i;
 // A month's name or a day's number just before a cut, which a date may go on from.
 const DATE_HEAD = new RegExp(`(?:\\b${MONTH}\\.?|\\b\\d{1,2}(?:st|nd|rd|th)?,?)\\s+$`, 'i');
-// Cited words shorter than this are not looked for inside a value or passage.
-const SHORTEST_WORDS = 3;
-
-const plain = (text) => String(text ?? '').toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
-  .replace(/\s+/g, ' ').trim();
-
-const isoDate = (year, month, day) => {
-  const date = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-  return Number(month) >= 1 && Number(month) <= 12 && Number(day) >= 1 && Number(day) <= 31 ? date : null;
-};
-const monthNumber = (name) => MONTHS.findIndex((month) => month.startsWith(name.toLowerCase().slice(0, 3))) + 1;
-const figureKey = (text) => {
-  const [whole, fraction = ''] = text.replace(/,/g, '').split('.');
-  const trimmed = fraction.replace(/0+$/, '');
-  return `${whole.replace(/^0+(?=\d)/, '')}${trimmed ? `.${trimmed}` : ''}`;
-};
-
-/** The figures and dates in `text`: where each is, and a key the same figure or date written another way shares. */
-export function valuesIn(text) {
-  const found = [];
-  const add = (start, end, key) => {
-    if (key && !found.some((other) => start < other.end && other.start < end)) found.push({ start, end, key });
-  };
-  for (const match of text.matchAll(MONTH_FIRST)) add(match.index, match.index + match[0].length, isoDate(match[3], monthNumber(match[1]), match[2]));
-  for (const match of text.matchAll(DAY_FIRST)) add(match.index, match.index + match[0].length, isoDate(match[3], monthNumber(match[2]), match[1]));
-  for (const match of text.matchAll(ISO_DATE)) add(match.index, match.index + match[0].length, isoDate(match[1], match[2], match[3]));
-  for (const match of text.matchAll(FIGURE)) {
-    const digits = match[0].replace(/\D/g, '').length;
-    if (digits >= SHORTEST_FIGURE || match[0].includes(',')) add(match.index, match.index + match[0].length, figureKey(match[0]));
-  }
-  return found.sort((left, right) => left.start - right.start);
-}
-
-/** The key of a value that is a single figure or date ("22000", "CAD 22,000", "2026-08-18"); null for words. */
-function valueKey(object) {
-  const text = String(object?.valueText ?? '').trim();
-  const values = valuesIn(text);
-  if (values.length !== 1) return null;
-  // Only a currency or percent sign may stand beside it.
-  const rest = `${text.slice(0, values[0].start)}${text.slice(values[0].end)}`.replace(/\b[A-Z]{3}\b|[$€£%\s-]/g, '');
-  return rest ? null : values[0].key;
-}
 
 const isCell = (object) => object?.anchor?.kind === 'table-cell';
 const rowOf = (object) => (isCell(object) ? `${object.path}\n${object.anchor.sheet ?? ''}\n${object.anchor.rowIndex}` : null);
-
-/** Whether `words` say what `object`'s value is. */
-function holdsValue(words, object) {
-  const key = valueKey(object);
-  if (key) return valuesIn(words).some((value) => value.key === key);
-  const said = plain(words);
-  const value = plain(object?.valueText);
-  if (!value || said.length < SHORTEST_WORDS) return false;
-  return said.includes(value) || value.includes(said);
-}
 
 export class CitationCheck {
   /** `sources` is the run's WritingSources: what the writer was shown, by number. */
@@ -132,11 +74,11 @@ export class CitationCheck {
     const given = this.shown(piece.source);
     const words = plain(piece.text);
     const named = given && words.length >= SHORTEST_WORDS && plain(given.label).includes(words);
-    if (given && (holdsValue(piece.text, given) || named)) {
+    if (given && (says(piece.text, given, { loose: true }) || named || labelHoldsDates(piece.text, given))) {
       this.row = rowOf(given) ?? this.row;
       return piece;
     }
-    const number = this.choose((object) => holdsValue(piece.text, object));
+    const number = this.choose((object) => says(piece.text, object));
     if (number) return { text: piece.text, source: number };
     // A cell's value can be checked, and this one is not what the words say.
     return isCell(given) ? { text: piece.text } : piece;

@@ -84,3 +84,57 @@ test('words with no figure or date in reach go to the document at once, and a fi
   assert.deepEqual(rest, [{ text: '22,000', source: numberOf('owed') }, { text: ', due on ' },
     { text: 'August 18, 2026', source: numberOf('issued') }]);
 });
+
+// What the writer was shown from a month-end close, numbered as Lasso numbered it.
+const close = [
+  cell('difference', 'Unreconciled difference', 1, 'Amount', '0'),
+  cell('payments', 'Outstanding supplier payments', 2, 'Amount', '-17300'),
+  cell('maple-status', 'Maple Paper Distribution', 3, 'Status as of 2026-10-11', 'Overdue'),
+  cell('agrees', 'TOTAL', 4, 'Status as of 2026-10-11', 'Agrees with trial balance'),
+  cell('harbour-status', 'Harbour Office Furniture', 5, 'Status as of 2026-10-11', 'Due within seven days'),
+  cell('margin', 'Gross margin', 6, 'Rate', '0.125'),
+  cell('trial-total', 'Trial balance', 7, 'Total CAD', '1159750'),
+  cell('maple-due', 'Maple Paper Distribution', 3, 'Due Date', '2026-09-17'),
+  cell('maple-owed', 'Maple Paper Distribution', 3, 'Outstanding CAD', '22000'),
+];
+/** One cited phrase read through the check against the close: the id it is linked to, or null. */
+function linked(words, id) {
+  const checker = new CitationCheck({ numbered: close });
+  const out = [...checker.push([{ text: words, source: close.findIndex((object) => object.id === id) + 1 }]), ...checker.end()];
+  const cited = out.find((piece) => piece.source !== undefined);
+  return cited ? close[cited.source - 1].id : null;
+}
+
+test('a cited zero or negative figure keeps its cell, however it is written', () => {
+  assert.equal(linked('0', 'difference'), 'difference');
+  assert.equal(linked('no unreconciled difference', 'difference'), 'difference');
+  assert.equal(linked('no change from 22,000', 'difference'), 'maple-owed');
+  assert.equal(linked('-17,300', 'payments'), 'payments');
+  assert.equal(linked('(17,300)', 'payments'), 'payments');
+  assert.equal(linked('CAD 17,300', 'payments'), 'payments');
+});
+
+test('a short value is never found inside a longer figure or date', () => {
+  assert.equal(linked('-17,300', 'maple-owed'), 'payments');
+  assert.equal(linked('October 11, 2026', 'maple-owed'), null);
+});
+
+test('a date its cell\'s column heading holds stays with that cell', () => {
+  assert.equal(linked('October 11, 2026', 'maple-status'), 'maple-status');
+  assert.equal(linked('2026-10-11', 'agrees'), 'agrees');
+});
+
+test('cited words that say the cell\'s words with small words added or put another way keep the cell', () => {
+  assert.equal(linked('agrees with the trial balance', 'agrees'), 'agrees');
+  assert.equal(linked('due within a week', 'harbour-status'), 'harbour-status');
+  assert.equal(linked('not yet due', 'harbour-status'), null);
+});
+
+test('a percent, a rounded figure in millions and a date without its year keep their cell', () => {
+  assert.equal(linked('12.5%', 'margin'), 'margin');
+  assert.equal(linked('CAD 1.16 million', 'trial-total'), 'trial-total');
+  assert.equal(linked('CAD 1.2 million', 'trial-total'), 'trial-total');
+  assert.equal(linked('September 17', 'maple-due'), 'maple-due');
+  assert.equal(linked('CAD 1.3 million', 'trial-total'), null);
+  assert.equal(linked('September 18', 'maple-due'), null);
+});
