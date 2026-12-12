@@ -22,6 +22,8 @@ struct LoopReviewActor: Decodable, Equatable, Hashable {
     /// The person at this Mac, as the Mac app names them to the server.
     static let meID = "human:desktop"
     var isMe: Bool { id == Self.meID }
+    /// Whether this stands for the person at this Mac, whose picture is drawn for them.
+    var isYou: Bool { isMe || type == "HUMAN_SELF" }
     var isAI: Bool { type == "AI_AGENT" }
     /// The name the card shows: this Mac's person by their own name.
     var shownName: String { isMe ? LoopReviewWords.myName : (name?.isEmpty == false ? name! : "Someone") }

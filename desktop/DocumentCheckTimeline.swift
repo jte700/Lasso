@@ -255,6 +255,7 @@ struct DocumentCheckAvatar: View {
             Circle().fill(Color(nsColor: tint.fill))
                 .overlay(Text(actor.initial).font(LoopLook.font(size * 0.52, .semibold)).foregroundStyle(Color(nsColor: tint.letter)))
                 .frame(width: size, height: size)
+                .youFace(actor.isYou, size: size)
         case .ai(let style):
             AIAgentBadge(style: style, tile: size * 27 / 34).frame(width: size, height: size)
         case .lasso:

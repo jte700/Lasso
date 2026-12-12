@@ -33,12 +33,15 @@ struct LoopSidebarAge: View {
 /// Someone the sidebar shows a face for: a person, an AI, or a save seen on disk.
 enum LoopFace: Hashable {
     case person(String)
+    /// The person at this Mac, drawn with their picture when they set one.
+    case you(String)
     case agent(String)
     case disk
 
     init(_ editor: LoopSidebarActivity.Editor) {
         switch editor.id {
         case "disk": self = .disk
+        case "self": self = .you(editor.name)
         default: self = editor.isAI ? .agent(editor.name) : .person(editor.name)
         }
     }
@@ -46,18 +49,20 @@ enum LoopFace: Hashable {
     init(_ entry: LoopHistoryEntry) {
         switch LoopChangeWords.who(entry.actor, source: entry.source) {
         case .agent(let name): self = .agent(name)
-        case .person: self = .person(LoopSidebarActivity.editorName(entry))
+        case .person:
+            let name = LoopSidebarActivity.editorName(entry)
+            self = entry.actor?.type == "HUMAN_SELF" ? .you(name) : .person(name)
         case .disk, .lasso: self = .disk
         }
     }
 
     init(_ actor: LoopReviewActor) {
-        self = actor.isAI ? .agent(actor.shownName) : .person(actor.shownName)
+        self = actor.isAI ? .agent(actor.shownName) : actor.isYou ? .you(actor.shownName) : .person(actor.shownName)
     }
 
     var name: String {
         switch self {
-        case .person(let name), .agent(let name): return name
+        case .person(let name), .you(let name), .agent(let name): return name
         case .disk: return "Saved on this Mac"
         }
     }
@@ -65,7 +70,7 @@ enum LoopFace: Hashable {
     /// The colour a face's dot is drawn in: an AI's own, Lasso's blue for a person.
     var color: Color {
         switch self {
-        case .person: return Color(nsColor: AIAgentStyle.person)
+        case .person, .you: return Color(nsColor: AIAgentStyle.person)
         case .agent(let name): return Color(nsColor: AIAgentStyle.of(agentId: nil, name: name).color)
         case .disk: return LoopTreeStyle.dimInk
         }
@@ -82,11 +87,9 @@ struct LoopFaceView: View {
         Group {
             switch face {
             case .person(let name):
-                let (light, deep) = LoopChangeActor.orb(for: name)
-                Circle()
-                    .fill(LinearGradient(colors: [light, deep], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .overlay(Text(Self.initial(name)).font(LoopTreeStyle.font(size * 0.5, .semibold))
-                        .foregroundStyle(LoopLook.onSky))
+                orb(name)
+            case .you(let name):
+                orb(name).youFace(true, size: size)
             case .agent(let name):
                 let style = AIAgentStyle.of(agentId: nil, name: name)
                 if let logo = AIAgentLogo.image(for: style.key) {
@@ -105,6 +108,14 @@ struct LoopFaceView: View {
         }
         .frame(width: size, height: size)
         .accessibilityLabel(face.name)
+    }
+
+    private func orb(_ name: String) -> some View {
+        let (light, deep) = LoopChangeActor.orb(for: name)
+        return Circle()
+            .fill(LinearGradient(colors: [light, deep], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .overlay(Text(Self.initial(name)).font(LoopTreeStyle.font(size * 0.5, .semibold))
+                .foregroundStyle(LoopLook.onSky))
     }
 
     static func initial(_ name: String) -> String {

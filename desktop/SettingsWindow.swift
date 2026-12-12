@@ -12,12 +12,13 @@ import SwiftUI
 
 /// The pages of Settings. Home lists the sections; the rest open from it.
 enum SettingsPage: Hashable {
-    case home, general, tabInserts, apps, aiRecord, wordDocuments, unrecorded, shortcuts, advanced
+    case home, profile, general, tabInserts, apps, aiRecord, wordDocuments, unrecorded, shortcuts, advanced
     case shortcutSection(String)
 
     var title: String {
         switch self {
         case .home: return "Settings"
+        case .profile: return "Profile"
         case .general: return "General"
         case .tabInserts: return "Tab Inserts"
         case .apps: return "Apps"

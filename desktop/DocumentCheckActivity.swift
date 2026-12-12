@@ -19,6 +19,8 @@ struct DocumentCheckActor: Equatable {
 
     let name: String
     let kind: Kind
+    /// The person at this Mac, drawn with their picture when they set one.
+    var isYou = false
 
     var isAI: Bool {
         if case .ai = kind { return true }
@@ -36,6 +38,7 @@ struct DocumentCheckActor: Equatable {
         case "SYSTEM": kind = .lasso
         default: kind = .person
         }
+        isYou = type == "HUMAN_SELF"
     }
 
     init(name: String, kind: Kind) {
