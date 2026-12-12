@@ -7,7 +7,7 @@ import { fromPglite } from '../website/lib/accounts/db.mjs';
 import { COOKIE, createAccountHandlers } from '../website/lib/accounts/handlers.mjs';
 import { createAccounts } from '../website/lib/accounts/service.mjs';
 import { hashPassword, needsRehash, verifyPassword } from '../website/lib/accounts/secrets.mjs';
-import { letter } from '../website/lib/accounts/mail.mjs';
+import { letter, resendMailer } from '../website/lib/accounts/mail.mjs';
 
 // One real Postgres (PGlite) for the file, emptied before each test.
 const SITE = 'https://www.mylasso.ca';
@@ -309,4 +309,49 @@ test('Each email says what its code is for', () => {
   assert.match(letter({ kind: 'verify', code: '123456' }).subject, /123456/);
   assert.match(letter({ kind: 'reset', code: '654321' }).text, /new password/);
   assert.doesNotMatch(letter({ kind: 'exists', name: 'Sam' }).text, /\d{6}/);
+});
+
+test('Each email has a version in Lasso\'s look, with the logo, the code in its own box and the same words', () => {
+  // Arrange
+  const kinds = [{ kind: 'verify', code: '123456' }, { kind: 'reset', code: '654321' }, { kind: 'exists' }];
+
+  for (const { kind, code } of kinds) {
+    // Act
+    const { html, text } = letter({ kind, name: 'Sam', code });
+
+    // Assert
+    assert.match(html, /^<!DOCTYPE html>/);
+    assert.match(html, /<img class="light-only" src="https:\/\/www\.mylasso\.ca\/assets\/img\/email\/lasso-mascot\.png"/);
+    assert.match(html, /Hi Sam,/);
+    const note = text.split('\n\n').at(-2);
+    assert.ok(html.includes(note.replaceAll('"', '&quot;')), `${kind}: the closing note is in both versions`);
+    if (code) assert.match(html, new RegExp(`class="code"[^>]*>${code}<`));
+    else assert.match(html, /href="https:\/\/www\.mylasso\.ca\/account\/"/);
+  }
+});
+
+test('A name in an email is written as text, never as markup', () => {
+  // Act
+  const { html } = letter({ kind: 'verify', name: '<a href="x">Sam</a> & co', code: '123456' });
+
+  // Assert
+  assert.doesNotMatch(html, /<a href="x">/);
+  assert.match(html, /Hi &lt;a href=&quot;x&quot;&gt;Sam&lt;\/a&gt; &amp; co,/);
+});
+
+test('Resend is sent both versions of an email from support@mylasso.ca', async () => {
+  // Arrange
+  let sent;
+  const fetchImpl = async (url, { body }) => { sent = { url, body: JSON.parse(body) }; return { ok: true }; };
+  const send = resendMailer({ RESEND_API_KEY: 're_test' }, fetchImpl);
+
+  // Act
+  await send({ to: 'sam@example.com', kind: 'verify', name: 'Sam', code: '123456' });
+
+  // Assert
+  assert.equal(sent.url, 'https://api.resend.com/emails');
+  assert.equal(sent.body.from, 'Lasso <support@mylasso.ca>');
+  assert.deepEqual(sent.body.to, ['sam@example.com']);
+  assert.match(sent.body.text, /Enter 123456/);
+  assert.match(sent.body.html, /123456/);
 });
