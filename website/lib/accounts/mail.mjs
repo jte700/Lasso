@@ -1,42 +1,68 @@
 // The emails accounts send, through Resend (RESEND_API_KEY, as the waitlist uses).
 // A mailer is `async ({ to, kind, name, code }) => void`; tests pass their own.
 
-const SUPPORT = 'support@mylasso.ca';
+import { emailHtml } from './mail-design.mjs';
 
-/** Subject and text for each kind of email. */
-export function letter({ kind, name, code }) {
-  const hello = `Hi ${name || 'there'},`;
-  const sign = `\n\nLasso\n${SUPPORT}`;
+const SUPPORT = 'support@mylasso.ca';
+const ACCOUNT_PAGE = 'https://www.mylasso.ca/account/';
+
+/** What each kind of email says: its text version, and the parts its HTML version is laid out from. */
+function parts({ kind, code }) {
   switch (kind) {
     case 'verify':
       return {
         subject: `${code} is your Lasso code`,
-        text: `${hello}\n\nEnter ${code} to confirm this address for your Lasso account. It works for 10 minutes.\n\nIf you did not make a Lasso account, ignore this email: without the code, no account is made with your address.${sign}`,
+        preheader: `Enter ${code} to confirm your email. It works for 10 minutes.`,
+        heading: 'Confirm your email',
+        lead: 'Enter this code to confirm this address for your Lasso account.',
+        textLead: `Enter ${code} to confirm this address for your Lasso account. It works for 10 minutes.`,
+        code,
+        after: 'It works for 10 minutes.',
+        note: 'If you did not make a Lasso account, ignore this email: without the code, no account is made with your address.',
       };
     case 'reset':
       return {
         subject: `${code} resets your Lasso password`,
-        text: `${hello}\n\nEnter ${code} to choose a new password for your Lasso account. It works for 10 minutes. Choosing one signs you out everywhere else.\n\nIf you did not ask, ignore this email: your password stays as it is.${sign}`,
+        preheader: `Enter ${code} to choose a new password. It works for 10 minutes.`,
+        heading: 'Reset your password',
+        lead: 'Enter this code to choose a new password for your Lasso account.',
+        textLead: `Enter ${code} to choose a new password for your Lasso account. It works for 10 minutes. Choosing one signs you out everywhere else.`,
+        code,
+        after: 'It works for 10 minutes. Choosing one signs you out everywhere else.',
+        note: 'If you did not ask, ignore this email: your password stays as it is.',
       };
     case 'exists':
       return {
         subject: 'You already have a Lasso account',
-        text: `${hello}\n\nSomeone, probably you, tried to make a Lasso account with this address, which already has one. Sign in at https://www.mylasso.ca/account/ instead, or choose "Forgot password" there if you need a new one.\n\nIf it was not you, nothing has changed and you can ignore this email.${sign}`,
+        preheader: 'Sign in instead, or choose a new password there.',
+        heading: 'You already have an account',
+        lead: 'Someone, probably you, tried to make a Lasso account with this address, which already has one.',
+        textLead: `Someone, probably you, tried to make a Lasso account with this address, which already has one. Sign in at ${ACCOUNT_PAGE} instead, or choose "Forgot password" there if you need a new one.`,
+        button: { label: 'Sign in', href: ACCOUNT_PAGE },
+        after: 'If you need a new password, choose "Forgot password" there.',
+        note: 'If it was not you, nothing has changed and you can ignore this email.',
       };
     default:
       throw new Error(`No email for ${kind}.`);
   }
 }
 
+/** Subject, text and HTML for each kind of email. */
+export function letter({ kind, name, code }) {
+  const said = parts({ kind, code });
+  const text = `Hi ${name || 'there'},\n\n${said.textLead}\n\n${said.note}\n\nLasso\n${SUPPORT}`;
+  return { subject: said.subject, text, html: emailHtml({ ...said, name }) };
+}
+
 /** Sends with Resend, or null when no key is set (then nothing that needs an email can be done). */
 export function resendMailer(env = process.env, fetchImpl = fetch) {
   if (!env.RESEND_API_KEY) return null;
   return async ({ to, kind, name, code }) => {
-    const { subject, text } = letter({ kind, name, code });
+    const { subject, text, html } = letter({ kind, name, code });
     const response = await fetchImpl('https://api.resend.com/emails', {
       method: 'POST',
       headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ from: env.ACCOUNT_FROM || env.WAITLIST_FROM || `Lasso <${SUPPORT}>`, to: [to], subject, text }),
+      body: JSON.stringify({ from: env.ACCOUNT_FROM || env.WAITLIST_FROM || `Lasso <${SUPPORT}>`, to: [to], subject, text, html }),
       signal: AbortSignal.timeout(10_000),
     });
     if (!response.ok) throw new Error(`resend ${response.status}`);

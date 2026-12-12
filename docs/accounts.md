@@ -12,6 +12,7 @@ People make a Lasso account on mylasso.ca and sign Lasso in on each of their com
 | `website/lib/accounts/handlers.mjs` | The service over HTTP at `/api/account/<route>` (the route list is at the top of the file) |
 | `website/lib/accounts/secrets.mjs` | scrypt passwords, tokens, six-digit codes, PKCE |
 | `website/lib/accounts/mail.mjs` | The three emails (code to confirm, code to reset, "you already have an account"), sent with Resend |
+| `website/lib/accounts/mail-design.mjs` | How they look: black, white and greys only. The mascot in black (`website/assets/img/email/lasso-mascot.png`, a PNG since Gmail shows no SVG, with a hairline white edge for mail apps that darken the page themselves) and Lasso's name over a white card, the code large in a grey box, and the reverse in dark mode with the white mascot (`lasso-mascot-dark.png`); each email also goes as plain text with the same words |
 | `website/lib/accounts/db.mjs` | `pg` in production (loaded only when `DATABASE_URL` is set), PGlite in tests |
 | `website/api/account.mjs` | The one Vercel function; `vercel.json` rewrites `/api/account/*` to it |
 | `website/account/index.html`, `assets/js/account.js`, `assets/css/account.css` | The page: sign in, make an account, confirm, forgot password, the account itself, and approving a desktop app |
@@ -46,7 +47,7 @@ While the browser is open on that page, The Loop asks its own server every secon
 ## Setting it up
 
 1. **A Postgres database.** The simplest is Neon through the Vercel Marketplace (Storage, then Neon, on the lasso-website project), which sets `DATABASE_URL` for every environment. Any Postgres 13 or later works; use a pooled connection string if the provider offers one.
-2. **Email.** `RESEND_API_KEY` is already set for the waitlist; `ACCOUNT_FROM` overrides the sender (`Lasso <support@mylasso.ca>` by default).
+2. **Email.** Make a key in Resend (Sending access, for the domain mylasso.ca, whose records Resend gives are in Namecheap's DNS) and set it as `RESEND_API_KEY`, a secret, for Production and Preview, then redeploy; the waitlist sends with the same key. `ACCOUNT_FROM` overrides the sender (`Lasso <support@mylasso.ca>` by default).
 3. **The schema.** From a checkout: `cd website && npm install && DATABASE_URL=<the database> npm run migrate`. Run it again whenever a new file lands in `website/db/migrations`, before that code deploys.
 4. **Deploy.** `website/package.json` now lists `pg`, so Vercel installs it; there is still no build step.
 
