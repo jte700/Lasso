@@ -1,4 +1,5 @@
-// The emails accounts send, through Resend (RESEND_API_KEY, as the waitlist uses).
+// What Lasso's emails say, and sending the account ones through Resend (RESEND_API_KEY). The waitlist sends its own
+// (api/_waitlist-store.mjs), worded and laid out here.
 // A mailer is `async ({ to, kind, name, code }) => void`; tests pass their own.
 
 import { emailHtml } from './mail-design.mjs';
@@ -7,7 +8,7 @@ const SUPPORT = 'support@mylasso.ca';
 const ACCOUNT_PAGE = 'https://www.mylasso.ca/account/';
 
 /** What each kind of email says: its text version, and the parts its HTML version is laid out from. */
-function parts({ kind, code }) {
+function parts({ kind, code, platform }) {
   switch (kind) {
     case 'verify':
       return {
@@ -42,14 +43,26 @@ function parts({ kind, code }) {
         after: 'If you need a new password, choose "Forgot password" there.',
         note: 'If it was not you, nothing has changed and you can ignore this email.',
       };
+    case 'waitlist': {
+      const thanks = `Thanks for joining the Lasso waitlist. We let people in a few at a time, and will email you a download link for ${platform} when your spot opens.`;
+      return {
+        subject: 'You are on the Lasso waitlist',
+        preheader: 'We will email you a download link when your spot opens.',
+        heading: 'You are on the list',
+        lead: thanks,
+        textLead: thanks,
+        letters: true,
+        note: `If you did not ask to join, write to ${SUPPORT} and we will take you off.`,
+      };
+    }
     default:
       throw new Error(`No email for ${kind}.`);
   }
 }
 
 /** Subject, text and HTML for each kind of email. */
-export function letter({ kind, name, code }) {
-  const said = parts({ kind, code });
+export function letter({ kind, name, code, platform }) {
+  const said = parts({ kind, code, platform });
   const text = `Hi ${name || 'there'},\n\n${said.textLead}\n\n${said.note}\n\nLasso\n${SUPPORT}`;
   return { subject: said.subject, text, html: emailHtml({ ...said, name }) };
 }

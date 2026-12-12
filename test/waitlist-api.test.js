@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { POST, DELETE } from '../website/api/waitlist.mjs';
-import { POST as VERIFY } from '../website/api/waitlist-verify.mjs';
 
 // a tiny in-memory stand-in for Upstash's /pipeline endpoint, and for Resend when a sender is configured
 function fakeServices() {
   const sets = new Map(), hashes = new Map(), zsets = new Map(), strings = new Map(), emails = [];
+  const resend = { status: 200 };
   const hash = (k) => hashes.get(k) ?? hashes.set(k, new Map()).get(k);
   const ops = {
     INCR: (k) => { const n = Number(strings.get(k) ?? 0) + 1; strings.set(k, String(n)); return n; },
@@ -22,12 +23,12 @@ function fakeServices() {
     ZREM: (k, v) => Number(zsets.get(k)?.delete(v) ?? 0),
   };
   const fetch = async (url, init) => {
-    if (url === 'https://api.resend.com/emails') { emails.push(JSON.parse(init.body)); return Response.json({ id: 'sent' }); }
+    if (url === 'https://api.resend.com/emails') { emails.push(JSON.parse(init.body)); return Response.json({ id: 'sent' }, { status: resend.status }); }
     assert.equal(url, 'https://redis.test/pipeline');
     assert.equal(init.headers.authorization, 'Bearer tok');
     return Response.json(JSON.parse(init.body).map(([cmd, ...args]) => ({ result: ops[cmd](...args) })));
   };
-  return { fetch, sets, hashes, zsets, emails };
+  return { fetch, sets, hashes, zsets, strings, emails, resend };
 }
 
 const request = (method, url, body, headers = {}) => new Request(url, {
@@ -35,7 +36,6 @@ const request = (method, url, body, headers = {}) => new Request(url, {
 });
 const join = (body, headers) => POST(request('POST', 'https://www.mylasso.ca/api/waitlist', body, headers));
 const leave = (body, key) => DELETE(request('DELETE', 'https://www.mylasso.ca/api/waitlist', body, key ? { 'idempotency-key': key } : {}));
-const verify = (body) => VERIFY(request('POST', 'https://www.mylasso.ca/api/waitlist-verify', body));
 
 function connect(t, env = {}) {
   const services = fakeServices(), realFetch = globalThis.fetch;
@@ -48,7 +48,7 @@ function connect(t, env = {}) {
   return services;
 }
 
-test('A signup is stored once and counted once, without a code when no email sender is set', async (t) => {
+test('A signup is stored once and counted once, with or without an email sender', async (t) => {
   const db = connect(t);
 
   let res = await join({ email: ' Sam@Example.com ', name: 'Sam', platform: 'windows', source: 'top', page: '/' }, { 'x-vercel-ip-country': 'CA', 'idempotency-key': 'key-sam-0001' });
@@ -58,7 +58,6 @@ test('A signup is stored once and counted once, without a code when no email sen
   assert.equal(row.get('name'), 'Sam');
   assert.equal(row.get('platform'), 'windows');
   assert.equal(row.get('country'), 'CA');
-  assert.equal(row.get('verified'), '0');
   assert.ok(db.zsets.get('waitlist:joined').has('sam@example.com'));
 
   res = await join({ email: 'sam@example.com', platform: 'mac-arm' });
@@ -92,21 +91,57 @@ test('Undo removes a signup only with the key that made it', async (t) => {
   assert.equal(db.hashes.get('waitlist:platforms').get('windows'), '0');
 });
 
-test('With an email sender set, a code is sent and checking it marks the signup verified', async (t) => {
-  const db = connect(t, { RESEND_API_KEY: 'resend-test' });
-  const res = await join({ email: 'kim@example.com', name: 'Kim' });
-  assert.deepEqual(await res.json(), { ok: true, already: false, verify: true });
+test('Joining sends one welcome email, with no code to enter', async (t) => {
+  const db = connect(t, { RESEND_API_KEY: 'resend-test', WAITLIST_FROM: 'Lasso <list@example.com>' });
+  const res = await join({ email: 'kim@example.com', name: '<b>Kim</b>', platform: 'mac-intel' });
+  assert.deepEqual(await res.json(), { ok: true, already: false, verify: false });
+
   assert.equal(db.emails.length, 1);
-  assert.deepEqual(db.emails[0].to, ['kim@example.com']);
-  const code = db.emails[0].subject.match(/^(\d{6}) /)[1];
+  const [{ from, to, subject, text, html }] = db.emails;
+  assert.equal(from, 'Lasso <list@example.com>');
+  assert.deepEqual(to, ['kim@example.com']);
+  assert.equal(subject, 'You are on the Lasso waitlist');
+  for (const version of [text, html]) {
+    assert.match(version, /download link for macOS on Intel when your spot opens/);
+    assert.match(version, /support@mylasso\.ca/);
+    assert.doesNotMatch(version.replace(/<style>[\s\S]*?<\/style>/, ''), /code/i, 'nothing to enter');
+  }
+  assert.ok(html.includes('&lt;b&gt;Kim&lt;/b&gt;') && !html.includes('<b>Kim</b>'), 'a name cannot add markup');
 
-  const wrong = code === '000000' ? '111111' : '000000';
-  assert.equal((await verify({ email: 'kim@example.com', code: wrong })).status, 400);
-  assert.equal(db.hashes.get('waitlist:kim@example.com').get('verified'), '0');
+  await join({ email: 'kim@example.com', name: 'Kim' });
+  assert.equal(db.emails.length, 1, 'joining again sends nothing more');
+});
 
-  assert.equal((await verify({ email: 'kim@example.com', code })).status, 200);
-  assert.equal(db.hashes.get('waitlist:kim@example.com').get('verified'), '1');
-  assert.equal((await verify({ email: 'kim@example.com', code })).status, 410, 'a code works once');
+test('The welcome email opens with the Lasso letters, dark in dark mode and still for less motion', async (t) => {
+  const db = connect(t, { RESEND_API_KEY: 'resend-test' });
+  await join({ email: 'kim@example.com', name: 'Kim' });
+  const { html } = db.emails[0];
+
+  assert.match(html, /<img[^>]+src="https:\/\/www\.mylasso\.ca\/assets\/img\/email\/lasso-letters\.gif"[^>]+alt="Lasso"/);
+  assert.match(html, /<source media="\(prefers-color-scheme: dark\)" srcset="[^"]+lasso-letters-dark\.gif"/);
+  assert.match(html, /<source media="\(prefers-reduced-motion: reduce\)" srcset="[^"]+lasso-letters\.png"/);
+  for (const [, file] of html.matchAll(/https:\/\/www\.mylasso\.ca\/(assets\/[^"]+)/g)) {
+    assert.ok(existsSync(new URL(`../website/${file}`, import.meta.url)), `${file} is on the site`);
+  }
+});
+
+test('A signup stands when its email cannot be sent', async (t) => {
+  const db = connect(t, { RESEND_API_KEY: 'resend-test' });
+  t.mock.method(console, 'error', () => {});
+  db.resend.status = 500;
+  const res = await join({ email: 'kim@example.com', name: 'Kim' });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ok: true, already: false, verify: false });
+  assert.ok(db.sets.get('waitlist:emails').has('kim@example.com'));
+});
+
+test('Joining, undoing and joining again cannot flood an inbox', async (t) => {
+  const db = connect(t, { RESEND_API_KEY: 'resend-test' });
+  for (const key of ['key-kim-0001', 'key-kim-0002', 'key-kim-0003']) {
+    assert.equal((await join({ email: 'kim@example.com' }, { 'idempotency-key': key })).status, 200);
+    assert.equal((await leave({ email: 'kim@example.com' }, key)).status, 200);
+  }
+  assert.equal(db.emails.length, 1);
 });
 
 test('Bad requests, bots and floods are turned away', async (t) => {
@@ -123,5 +158,4 @@ test('Bad requests, bots and floods are turned away', async (t) => {
 test('The waitlist reports when storage is not connected', async () => {
   delete process.env.KV_REST_API_URL; delete process.env.UPSTASH_REDIS_REST_URL;
   assert.equal((await join({ email: 'sam@example.com' })).status, 503);
-  assert.equal((await verify({ email: 'sam@example.com', code: '123456' })).status, 503);
 });

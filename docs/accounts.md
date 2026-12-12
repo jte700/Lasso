@@ -47,7 +47,7 @@ While the browser is open on that page, The Loop asks its own server every secon
 ## Setting it up
 
 1. **A Postgres database.** The simplest is Neon through the Vercel Marketplace (Storage, then Neon, on the lasso-website project), which sets `DATABASE_URL` for every environment. Any Postgres 13 or later works; use a pooled connection string if the provider offers one.
-2. **Email.** Make a key in Resend (Sending access, for the domain mylasso.ca, whose records Resend gives are in Namecheap's DNS) and set it as `RESEND_API_KEY`, a secret, for Production and Preview, then redeploy; the waitlist sends with the same key. `ACCOUNT_FROM` overrides the sender (`Lasso <support@mylasso.ca>` by default).
+2. **Email.** Make a key in Resend (Sending access, for the domain mylasso.ca, whose records Resend gives are in Namecheap's DNS) and set it as `RESEND_API_KEY`, a secret, for Production and Preview, then redeploy; the waitlist sends its welcome email with the same key. `ACCOUNT_FROM` overrides the sender (`Lasso <support@mylasso.ca>` by default).
 3. **The schema.** From a checkout: `cd website && npm install && DATABASE_URL=<the database> npm run migrate`. Run it again whenever a new file lands in `website/db/migrations`, before that code deploys.
 4. **Deploy.** `website/package.json` now lists `pg`, so Vercel installs it; there is still no build step.
 
