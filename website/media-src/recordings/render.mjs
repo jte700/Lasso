@@ -3,6 +3,8 @@
 //   node render.mjs poster <film> [light|dark]             -> only the posters
 //   node render.mjs stills <film> <dir> <ms,ms,...> [light|dark]   -> PNG frames to look at
 //   node render.mjs og                                     -> ../../og/preview.mp4 and preview.png, the link preview (films/og.js)
+//   node render.mjs letters                                -> ../../assets/img/email/lasso-letters.gif and -dark.gif, and their
+//                                                             stills, the waitlist email's logo (films/lasso-letters.js)
 // Serves website/ itself, Outlook's own Aptos from the Outlook app at /outlook-fonts/, ChatGPT's and Claude's logos from
 // their apps at /app-glyphs/ (never copied) and The Loop's Figtree from desktop/Fonts at /figtree.ttf.
 // Needs Google Chrome, ffmpeg, Microsoft Outlook, ChatGPT and Claude.
@@ -113,6 +115,32 @@ async function og(cdp, base) {
   return out;
 }
 
+// An email runs no script and few mail apps play video, so its moving logo is a GIF, nearly twice the size it is shown
+// at and few enough colours that a phone fetches it at once. The stills are its first frame, the finished logo, for
+// anyone who asks for less motion.
+async function letters(cdp, base, theme) {
+  const page = await openFilm(cdp, base, 'lasso-letters', theme);
+  const { info } = page;
+  const name = join(ROOT, 'assets/img/email', `lasso-letters${theme === 'dark' ? '-dark' : ''}`);
+  const size = 'scale=800:-1:flags=lanczos';
+  const encode = (args, out) => {
+    const ffmpeg = spawn('ffmpeg', ['-v', 'error', '-y', '-f', 'image2pipe', '-framerate', String(info.fps), '-c:v', 'png', '-i', '-', ...args, out], { stdio: ['pipe', 'inherit', 'inherit'] });
+    const done = new Promise((resolve, reject) => ffmpeg.on('exit', (code) => (code ? reject(new Error(`ffmpeg ${code}`)) : resolve())));
+    return { stdin: ffmpeg.stdin, done };
+  };
+  const gif = encode(['-filter_complex', `${size},split[a][b];[a]palettegen=max_colors=${process.env.COLORS || 64}:stats_mode=full[p];[b][p]paletteuse=dither=none:diff_mode=rectangle`, '-loop', '0'], `${name}.gif`);
+  for (let i = 0; i < info.frames; i++) {
+    await page.paint((i * 1000) / info.fps);
+    const png = await page.shot('png');
+    if (i === 0) { const still = encode(['-vf', size, '-frames:v', '1'], `${name}.png`); still.stdin.end(png); await still.done; }
+    if (!gif.stdin.write(png)) await new Promise((r) => gif.stdin.once('drain', r));
+  }
+  gif.stdin.end();
+  await gif.done;
+  await page.close();
+  return `${name}.gif`;
+}
+
 async function film(cdp, base, name, theme) {
   const page = await openFilm(cdp, base, name, theme);
   await poster(page, name, theme);
@@ -161,6 +189,11 @@ try {
   } else if (mode === 'og') {
     const started = Date.now();
     console.log(`${await og(cdp, base)} in ${((Date.now() - started) / 1000).toFixed(0)}s`);
+  } else if (mode === 'letters') {
+    for (const theme of ['light', 'dark']) {
+      const out = await letters(cdp, base, theme);
+      console.log(`${out} ${(statSync(out).size / 1024).toFixed(0)} KB`);
+    }
   } else if (mode === 'video' || mode === 'poster') {
     for (const theme of rest.length ? rest : ['light', 'dark']) {
       const started = Date.now();
@@ -168,7 +201,7 @@ try {
       const out = await film(cdp, base, name, theme);
       console.log(`${out} in ${((Date.now() - started) / 1000).toFixed(0)}s`);
     }
-  } else console.log('usage: node render.mjs video|poster <film> [light|dark] | stills <film> <dir> <ms,...> [light|dark] | og');
+  } else console.log('usage: node render.mjs video|poster <film> [light|dark] | stills <film> <dir> <ms,...> [light|dark] | og | letters');
 } finally {
   cdp.close();
   server.close();

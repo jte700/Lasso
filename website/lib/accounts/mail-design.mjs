@@ -1,13 +1,15 @@
-// How account emails look: black, white and greys only. The mascot in black and Lasso's name above a
+// How Lasso's emails look: black, white and greys only. The mascot in black and Lasso's name above a
 // white card, the code large in a grey box, and the same in reverse where the mail app reads in dark
 // mode, the mascot then white. Laid out in tables with the styles on each element, since that is what
-// mail apps keep.
+// mail apps keep. The waitlist's welcome opens instead with "Lasso" built out of tumbling letters and the three
+// mascots in their colours, as The Loop's logo is on its page (media-src/recordings/films/lasso-letters.js).
 
 const SITE = 'https://www.mylasso.ca';
 // The black mascot has a hairline white edge: unseen on white, it keeps the shape where a mail app darkens
 // the page on its own (Gmail). Apps that follow the dark styles below show the white one instead.
 const MASCOT = `${SITE}/assets/img/email/lasso-mascot.png`;
 const MASCOT_DARK = `${SITE}/assets/img/email/lasso-mascot-dark.png`;
+const LETTERS = `${SITE}/assets/img/email/lasso-letters`;
 const SANS = "'Figtree', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
 
 /** Text made safe to place in HTML, quotes included. */
@@ -32,6 +34,7 @@ const DARK = `
   }
   @media (max-width: 520px) {
     .pad { padding: 30px 24px 28px !important; }
+    .under { padding-top: 10px !important; }
     .code { font-size: 32px !important; letter-spacing: 7px !important; }
   }`;
 
@@ -40,10 +43,29 @@ const text = (size, color, extra = '') => `margin:0;font-family:${SANS};font-siz
 /**
  * The HTML version of an email.
  * @param {{ subject: string, preheader: string, heading: string, name?: string, lead: string,
- *   code?: string, button?: { label: string, href: string }, after?: string, note: string }} parts
+ *   letters?: boolean, code?: string, button?: { label: string, href: string }, after?: string, note: string }} parts
  */
-export function emailHtml({ subject, preheader, heading, name, lead, code, button, after, note }) {
+export function emailHtml({ subject, preheader, heading, name, lead, letters, code, button, after, note }) {
   const hello = `Hi ${escapeHtml(name || 'there')},`;
+  const logo = letters ? '' : `
+      <tr><td style="padding:0 6px 20px;">
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+          <td style="vertical-align:middle;">
+            <img class="light-only" src="${MASCOT}" width="40" height="35" alt="" style="display:block;border:0;">
+            <div class="dark-only" style="display:none;max-height:0;overflow:hidden;mso-hide:all;"><img src="${MASCOT_DARK}" width="40" height="35" alt="" style="display:block;border:0;"></div>
+          </td>
+          <td class="ink" style="vertical-align:middle;padding-left:10px;font-family:${SANS};font-size:21px;line-height:1;font-weight:700;letter-spacing:-0.2px;color:#000000;">Lasso</td>
+        </tr></table>
+      </td></tr>`;
+  // The moving letters stand on the card's own colour, so the picture has no edge. A mail app that reads the sources
+  // gets the one for its mode, or the finished logo alone when less motion is asked for; the rest play the light one.
+  const lettersRow = letters ? `
+        <picture>
+          <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="${LETTERS}-dark.png">
+          <source media="(prefers-reduced-motion: reduce)" srcset="${LETTERS}.png">
+          <source media="(prefers-color-scheme: dark)" srcset="${LETTERS}-dark.gif">
+          <img class="ink" src="${LETTERS}.gif" width="478" alt="Lasso" style="display:block;border:0;width:100%;max-width:478px;height:auto;border-radius:19px 19px 0 0;font-family:${SANS};font-size:32px;font-weight:800;line-height:2.4;text-align:center;color:#000000;">
+        </picture>` : '';
   const codeBox = code ? `
           <tr><td style="padding:24px 0 0;">
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
@@ -80,18 +102,9 @@ export function emailHtml({ subject, preheader, heading, name, lead, code, butto
 <div style="display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;mso-hide:all;">${escapeHtml(preheader)}${'&#8203;&nbsp;'.repeat(40)}</div>
 <table role="presentation" class="page" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f4f4f4;">
   <tr><td align="center" style="padding:40px 16px 48px;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:480px;">
-      <tr><td style="padding:0 6px 20px;">
-        <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-          <td style="vertical-align:middle;">
-            <img class="light-only" src="${MASCOT}" width="40" height="35" alt="" style="display:block;border:0;">
-            <div class="dark-only" style="display:none;max-height:0;overflow:hidden;mso-hide:all;"><img src="${MASCOT_DARK}" width="40" height="35" alt="" style="display:block;border:0;"></div>
-          </td>
-          <td class="ink" style="vertical-align:middle;padding-left:10px;font-family:${SANS};font-size:21px;line-height:1;font-weight:700;letter-spacing:-0.2px;color:#000000;">Lasso</td>
-        </tr></table>
-      </td></tr>
-      <tr><td class="card" style="background:#ffffff;border:1px solid #e6e6e6;border-radius:20px;">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="pad" style="padding:36px 36px 32px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:480px;">${logo}
+      <tr><td class="card" style="background:#ffffff;border:1px solid #e6e6e6;border-radius:20px;">${lettersRow}
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="pad${letters ? ' under' : ''}" style="padding:${letters ? 14 : 36}px 36px 32px;">
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
           <tr><td><h1 class="ink" style="${text(23, '#000000', 'font-weight:600;line-height:1.3;letter-spacing:-0.2px;')}">${escapeHtml(heading)}</h1></td></tr>
           <tr><td style="padding:14px 0 0;"><p class="ink2" style="${text(15, '#333333')}">${hello}<br>${escapeHtml(lead)}</p></td></tr>${codeBox}${buttonRow}${afterRow}

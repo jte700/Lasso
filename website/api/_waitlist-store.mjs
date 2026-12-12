@@ -1,29 +1,27 @@
-// Shared by /api/waitlist and /api/waitlist-verify. Vercel does not route files that start with "_".
+// The waitlist's storage, limits and email, used by /api/waitlist. Vercel does not route files that start with "_".
 // Storage is Upstash Redis over its REST API, so the site needs no package.json or install step.
 //
 // Keys:
 //   waitlist:emails          set of every email, so a repeat signup is not counted twice
 //   waitlist:joined          sorted set, email scored by signup time (ms)
-//   waitlist:<email>         hash: name, email, platform, source, page, country, joinedAt, verified
+//   waitlist:<email>         hash: name, email, platform, source, page, country, joinedAt
 //   waitlist:platforms       hash: mac-arm / mac-intel / windows counters
 //   waitlist:idem:<key>      the JSON answer already given for an Idempotency-Key (24 hours)
-//   waitlist:code:<email>    hash: sha256 of the emailed code, attempts left (10 minutes)
+//   waitlist:mailed:<email>  set once the welcome email goes out (1 hour), so joining, undoing and joining again sends one
 //   waitlist:rl:<ip>         requests from one address this hour (rate limit)
 
-import { createHash, randomInt } from 'node:crypto';
+import { letter } from '../lib/accounts/mail.mjs';
 
-export const PLATFORMS = new Set(['mac-arm', 'mac-intel', 'windows']);
+// Each platform, as the form and the email name it.
+export const PLATFORMS = new Map([['mac-arm', 'macOS on Apple silicon'], ['mac-intel', 'macOS on Intel'], ['windows', 'Windows']]);
 export const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 export const IDEMPOTENCY_KEY = /^[A-Za-z0-9._-]{8,80}$/;
-export const CODE_TTL_SECONDS = 600;
-export const CODE_ATTEMPTS = 5;
+const MAILED_TTL_SECONDS = 3600;
 const IDEMPOTENCY_TTL_SECONDS = 86400;
 const REQUESTS_PER_HOUR = 20;
 
 export const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 export const clip = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
-export const hashCode = (email, code) => createHash('sha256').update(`${email}:${code}`).digest('hex');
-export const newCode = () => String(randomInt(0, 1_000_000)).padStart(6, '0');
 
 // The Vercel Upstash integration names these KV_REST_API_*; a database made in Upstash's own console uses UPSTASH_REDIS_REST_*.
 export function redis(env = process.env) {
@@ -88,19 +86,25 @@ export async function idempotent(run, request, work) {
   }
 }
 
-/* Sends the confirmation code with Resend when RESEND_API_KEY is set. Returns false when no sender is configured. */
-export async function sendCode(email, name, code, env = process.env) {
-  if (!env.RESEND_API_KEY) return false;
-  const response = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
-    body: JSON.stringify({
-      from: env.WAITLIST_FROM || 'Lasso <support@mylasso.ca>',
-      to: [email],
-      subject: `${code} is your Lasso waitlist code`,
-      text: `Hi ${name || 'there'},\n\nYour Lasso waitlist code is ${code}. It works for 10 minutes.\n\nIf you did not ask to join the waitlist, ignore this email.\n\nLasso\nsupport@mylasso.ca`,
-    }),
-  });
-  if (!response.ok) throw new Error(`resend ${response.status}`);
-  return true;
+/* Sends the welcome email with Resend when RESEND_API_KEY is set, at most once an hour to an address. The signup is
+   saved by then and stands whether or not the email goes out, so a failure is only logged. */
+export async function sendWelcome(run, { email, name, platform }, env = process.env) {
+  if (!env.RESEND_API_KEY) return;
+  try {
+    const [first] = await run([['SET', `waitlist:mailed:${email}`, '1', 'NX', 'EX', MAILED_TTL_SECONDS]]);
+    if (first !== 'OK') return;
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        from: env.WAITLIST_FROM || 'Lasso <support@mylasso.ca>',
+        to: [email],
+        ...letter({ kind: 'waitlist', name, platform: PLATFORMS.get(platform) }),
+      }),
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!response.ok) throw new Error(`resend ${response.status}`);
+  } catch (err) {
+    console.error('waitlist welcome', err);
+  }
 }

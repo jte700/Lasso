@@ -99,7 +99,6 @@
   /* ---------- waitlist ---------- */
   const ENDPOINT = '/api/waitlist';
   const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-  const CODE_LENGTH = 6;
   const PLATFORMS = { 'mac-arm': 'macOS on Apple silicon', 'mac-intel': 'macOS on Intel', windows: 'Windows' };
   const NO_BACKEND = new Set([404, 405, 501, 503]);
   let waitlist = null;
@@ -137,8 +136,6 @@
     offline: 'No connection. Your details are still here; try again.',
     rate_limited: 'Too many tries from this network. Give it an hour.',
     bad_email: 'That email address does not look right.',
-    bad_code: 'That code did not match. Check the email and try again.',
-    expired: 'That code has expired. Send a new one.',
   };
   const messageFor = (error) => MESSAGES[error] || 'Something went wrong on our side. Try again in a moment.';
 
@@ -172,21 +169,7 @@
             <label class="hp" aria-hidden="true">Company<input type="text" name="company" tabindex="-1" autocomplete="off"></label>
             <p class="err" data-err="form" role="alert"></p>
             <button class="btn btn--pop" type="submit">Join the waitlist</button>
-            <p class="fine">One email when it is ready. No newsletters. See the <a href="privacy.html">privacy policy</a>.</p>
-          </form>
-        </section>
-
-        <section class="step" data-step="code">
-          <div data-drag><p class="eyebrow">Step 2 of 2</p>
-          <h2>Enter the code</h2>
-          <p class="sub">We sent a ${CODE_LENGTH}-digit code to <b data-slot="email"></b>. </p></div>
-          <form class="form" novalidate>
-            <div class="field"><label class="sr" for="wlCode">Code</label>
-              <input class="otp" id="wlCode" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{${CODE_LENGTH}}" maxlength="${CODE_LENGTH}" enterkeyhint="done" aria-describedby="wlCodeErr">
-              <p class="err" id="wlCodeErr" data-err="code" role="alert"></p></div>
-            <p class="preview-note" data-slot="preview" hidden>Preview mode: this page is not connected to the waitlist service yet, so no email was sent. Any ${CODE_LENGTH} digits will do.</p>
-            <button class="btn btn--pop" type="submit">Confirm</button>
-            <p class="fine"><button class="link slop" type="button" data-do="resend">Send a new code</button> &nbsp;or&nbsp; <button class="link slop" type="button" data-do="edit">use a different email</button></p>
+            <p class="fine">One email now, and one when it is ready. No newsletters. See the <a href="/privacy/">privacy policy</a>.</p>
           </form>
         </section>
 
@@ -194,19 +177,21 @@
 <img class="avatar avatar--done" src="/assets/img/mascot/forest-happy.svg" width="96" height="96" alt="" decoding="async" onerror="this.remove()">
           <h2>You are on the list</h2>
           <p class="sub">We will email <b data-slot="email"></b> a download link for <b data-slot="platform"></b> when your spot opens.</p>
+          <p class="preview-note" data-slot="preview" hidden>Preview mode: this page is not connected to the waitlist service, so nothing was saved and no email was sent.</p>
           <button class="btn" type="button" data-close>Back to the site</button>
         </section>
       </div></dialog>`);
     document.body.appendChild(dialog);
 
     const sheet = createSheet(dialog);
-    const [form, codeForm] = $$('form', dialog);
+    const form = $('form', dialog);
+    const submit = $('[type="submit"]', form);
     let entry = null;
     let key = '';
 
     const show = (step) => {
       $$('.step', dialog).forEach((el) => el.toggleAttribute('data-active', el.dataset.step === step));
-      const focusTarget = step === 'form' ? '#wlName' : step === 'code' ? '#wlCode' : '[data-step="done"] button';
+      const focusTarget = step === 'form' ? '#wlName' : '[data-step="done"] button';
       requestAnimationFrame(() => $(focusTarget, dialog)?.focus({ preventScroll: true }));
     };
     const setErrors = (scope, errors) => {
@@ -217,8 +202,10 @@
       $$('[data-slot="email"]', dialog).forEach((el) => { el.textContent = entry.email; });
       $$('[data-slot="platform"]', dialog).forEach((el) => { el.textContent = PLATFORMS[entry.platform]; });
     };
-    const finish = () => {
+    const finish = (preview) => {
+      $('[data-slot="preview"]', dialog).hidden = !preview;
       show('done');
+      if (preview) return;
       const joined = entry, joinedKey = key;
       toast(`${joined.email} is on the waitlist`, {
         undo: async () => {
@@ -240,36 +227,15 @@
       entry = next;
       key = idempotencyKey(entry);
       fill();
-      $('[data-slot="preview"]', dialog).hidden = true;
-      codeForm.reset(); setErrors(codeForm, {});
-      show('code'); // optimistic: the next step appears at once, the request catches up
 
+      // The form waits for the answer: "You are on the list" is only said once it is true.
+      submit.disabled = true;
+      submit.textContent = 'Joining…';
       const result = await send(ENDPOINT, { ...entry, page: location.pathname, source: dialog.dataset.source || 'page' }, key);
-      if (!result.ok) { show('form'); setErrors(form, { form: messageFor(result.error) }); return; }
-      if (result.preview) { $('[data-slot="preview"]', dialog).hidden = false; return; }
-      if (result.verify === false) finish(); // the service is not sending codes: the signup is already saved
-    });
-
-    const confirmCode = async () => {
-      const code = codeForm.code.value.replace(/\D/g, '');
-      if (code.length !== CODE_LENGTH) { setErrors(codeForm, { code: `The code has ${CODE_LENGTH} digits.` }); return; }
-      setErrors(codeForm, {});
-      finish(); // optimistic again; a wrong code brings this step back
-      const result = await send(`${ENDPOINT}-verify`, { email: entry.email, code }, key);
-      if (!result.ok) { show('code'); setErrors(codeForm, { code: messageFor(result.error) }); codeForm.code.select(); }
-    };
-    codeForm.addEventListener('submit', (e) => { e.preventDefault(); confirmCode(); });
-    codeForm.code.addEventListener('input', () => {
-      codeForm.code.value = codeForm.code.value.replace(/\D/g, '').slice(0, CODE_LENGTH);
-      if (codeForm.code.value.length === CODE_LENGTH) confirmCode(); // filled by the keyboard's code suggestion or by hand
-    });
-    dialog.addEventListener('click', async (e) => {
-      const action = e.target.closest('[data-do]')?.dataset.do;
-      if (action === 'edit') show('form');
-      if (action === 'resend') {
-        const result = await send(ENDPOINT, { ...entry, resend: true }, newKey());
-        toast(result.ok ? `New code sent to ${entry.email}` : messageFor(result.error));
-      }
+      submit.disabled = false;
+      submit.textContent = 'Join the waitlist';
+      if (!result.ok) { setErrors(form, { form: messageFor(result.error) }); return; }
+      finish(result.preview);
     });
 
     return {
@@ -278,7 +244,7 @@
         if (platform && form.platform) form.platform.value = platform;
         dialog.dataset.source = source || 'page';
         sheet.open();
-        if (!$('[data-step="code"]', dialog).hasAttribute('data-active')) show('form');
+        show('form');
       },
     };
   }
