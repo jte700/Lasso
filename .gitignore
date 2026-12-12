@@ -14,6 +14,7 @@ connector-apps.json
 
 # Local configuration and editor artifacts
 .claude/
+/Claude outputs/
 .env
 .env.*
 !.env.example
