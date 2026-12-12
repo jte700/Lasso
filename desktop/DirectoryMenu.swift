@@ -999,8 +999,13 @@ final class NativeMenuDisclosureRow: NSView {
     private let chevron = NSImageView()
     private let title = NSTextField(labelWithString: "")
     private let total: NSTextField
+    private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
     private static let height: CGFloat = 28
     private static let chevronBox: CGFloat = 12
+    /// The title starts where the rows' icons do, as a menu's section heading does.
+    private static let inset: CGFloat = 14
+
+    override var isFlipped: Bool { true }
 
     init(item: NSMenuItem, expanded: Bool, count: Int) {
         self.item = item
@@ -1009,15 +1014,15 @@ final class NativeMenuDisclosureRow: NSView {
         autoresizingMask = [.width]
         chevron.imageScaling = .scaleNone
         chevron.imageAlignment = .alignCenter
-        chevron.contentTintColor = .secondaryLabelColor
+        chevron.contentTintColor = .tertiaryLabelColor
         chevron.setAccessibilityElement(false)
         addSubview(chevron)
-        title.font = .systemFont(ofSize: 11, weight: .semibold)
+        title.font = .systemFont(ofSize: 12, weight: .semibold)
         title.textColor = .secondaryLabelColor
         title.lineBreakMode = .byTruncatingTail
         title.setAccessibilityElement(false)
         addSubview(title)
-        total.font = .systemFont(ofSize: 11)
+        total.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         total.textColor = .tertiaryLabelColor
         total.alignment = .right
         total.setAccessibilityElement(false)
@@ -1039,28 +1044,54 @@ final class NativeMenuDisclosureRow: NSView {
         self.item = item
         chevron.image = NSImage(systemSymbolName: expanded ? "chevron.down" : "chevron.right",
                                 accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 9, weight: .bold))
+            .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
         title.stringValue = item.title
         title.textColor = item.isEnabled ? .secondaryLabelColor : .disabledControlTextColor
         total.stringValue = String(count)
         button.isEnabled = item.isEnabled
         button.setAccessibilityLabel("\(expanded ? "Collapse" : "Expand") \(item.title)")
+        if !item.isEnabled { hovering = false }
         needsLayout = true
     }
 
-    /// The chevron, title and count share the row's centre line, whichever chevron shows.
+    /// The title on the left, the count and then the chevron at the trailing
+    /// edge, as the Wi-Fi menu's Other Networks heading is laid out.
     override func layout() {
         super.layout()
         let middle = bounds.height / 2
         let box = Self.chevronBox
-        chevron.frame = NSRect(x: 14, y: (middle - box / 2).rounded(), width: box, height: box)
+        chevron.frame = NSRect(x: bounds.width - Self.inset - box, y: (middle - box / 2).rounded(),
+                               width: box, height: box)
         let countSize = total.fittingSize
-        total.frame = NSRect(x: bounds.width - 14 - countSize.width, y: (middle - countSize.height / 2).rounded(),
+        total.frame = NSRect(x: chevron.frame.minX - 6 - countSize.width, y: (middle - countSize.height / 2).rounded(),
                              width: countSize.width, height: countSize.height)
         let titleHeight = title.fittingSize.height
-        let titleX = chevron.frame.maxX + 6
-        title.frame = NSRect(x: titleX, y: (middle - titleHeight / 2).rounded(),
-                             width: max(0, total.frame.minX - 8 - titleX), height: titleHeight)
+        title.frame = NSRect(x: Self.inset, y: (middle - titleHeight / 2).rounded(),
+                             width: max(0, total.frame.minX - 8 - Self.inset), height: titleHeight)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // A heading reused across openings never hears the pointer leave.
+        guard let window, window.isVisible, item.isEnabled else { hovering = false; return }
+        hovering = bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = item.isEnabled }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+
+    /// The same rounded hover the rows below it draw.
+    override func draw(_ dirtyRect: NSRect) {
+        guard hovering else { return }
+        NSColor.labelColor.withAlphaComponent(0.1).setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 5, yRadius: 5).fill()
     }
 
     override func mouseDown(with event: NSEvent) { activate() }

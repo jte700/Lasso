@@ -115,6 +115,84 @@ private extension NSImage {
     }
 }
 
+/// A rounded, softly filled well with no border, the way macOS draws a search
+/// field in a sidebar or panel, instead of the bezel AppKit gives a bare field.
+private final class StatusSearchWell: NSView {
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.labelColor.withAlphaComponent(0.07).setFill()
+        let radius: CGFloat = 6
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+    }
+}
+
+/// A search field with no bezel of its own. Without one AppKit lays the text
+/// over the magnifier, so the cell keeps the icon, text and clear button apart.
+private final class StatusSearchField: NSSearchField {
+    override class var cellClass: AnyClass? {
+        get { StatusSearchFieldCell.self }
+        set {}
+    }
+}
+
+private final class StatusSearchFieldCell: NSSearchFieldCell {
+    private static let iconSide: CGFloat = 14
+    private static let iconInset: CGFloat = 6
+
+    override func searchButtonRect(forBounds rect: NSRect) -> NSRect {
+        NSRect(x: rect.minX + Self.iconInset, y: rect.midY - Self.iconSide / 2,
+               width: Self.iconSide, height: Self.iconSide)
+    }
+
+    override func cancelButtonRect(forBounds rect: NSRect) -> NSRect {
+        NSRect(x: rect.maxX - Self.iconInset - Self.iconSide, y: rect.midY - Self.iconSide / 2,
+               width: Self.iconSide, height: Self.iconSide)
+    }
+
+    override func searchTextRect(forBounds rect: NSRect) -> NSRect {
+        let leading = Self.iconInset + Self.iconSide + 4
+        let trailing = Self.iconInset + Self.iconSide + 2
+        return NSRect(x: rect.minX + leading, y: rect.minY,
+                      width: max(0, rect.width - leading - trailing), height: rect.height)
+    }
+
+    // An unbezeled cell draws and edits its text across its whole frame, so
+    // both are moved into the text rect.
+    override func drawingRect(forBounds rect: NSRect) -> NSRect {
+        super.drawingRect(forBounds: searchTextRect(forBounds: rect))
+    }
+
+    override func titleRect(forBounds rect: NSRect) -> NSRect {
+        searchTextRect(forBounds: rect)
+    }
+
+    override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
+        searchButtonCell?.draw(withFrame: searchButtonRect(forBounds: cellFrame), in: controlView)
+        if !stringValue.isEmpty {
+            cancelButtonCell?.draw(withFrame: cancelButtonRect(forBounds: cellFrame), in: controlView)
+        }
+        let text = NSTextFieldCell(textCell: stringValue)
+        text.font = font
+        text.textColor = textColor
+        text.placeholderString = placeholderString
+        text.lineBreakMode = .byTruncatingTail
+        text.drawInterior(withFrame: searchTextRect(forBounds: cellFrame), in: controlView)
+    }
+
+    override func edit(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText,
+                       delegate: Any?, event: NSEvent?) {
+        super.edit(withFrame: searchTextRect(forBounds: rect), in: controlView, editor: textObj,
+                   delegate: delegate, event: event)
+    }
+
+    override func select(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText,
+                         delegate: Any?, start selStart: Int, length selLength: Int) {
+        super.select(withFrame: searchTextRect(forBounds: rect), in: controlView, editor: textObj,
+                     delegate: delegate, start: selStart, length: selLength)
+    }
+}
+
 /// Directory rows in their own virtualized scroll area, backed by NSTableView
 /// with an inline search field when a section grows past eight items.
 /// Edges fade only where more rows are hidden, which signals that it scrolls.
@@ -128,7 +206,9 @@ final class StatusDirectoryList: NSView, NSTableViewDataSource, NSTableViewDeleg
     let scroll = NSScrollView()
     private let table = NSTableView()
     private let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("dir"))
-    private let searchField = NSSearchField()
+    private let searchField = StatusSearchField()
+    /// The filled, borderless well the search field sits in, as System Settings draws its search.
+    private let searchWell = StatusSearchWell()
     private let fade = CAGradientLayer()
     private var allRows: [NSView] = []
     private var filteredRows: [NSView] = []
@@ -141,13 +221,17 @@ final class StatusDirectoryList: NSView, NSTableViewDataSource, NSTableViewDeleg
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        searchField.placeholderString = "Filter directories\u{2026}"
+        searchField.placeholderString = "Search"
         searchField.controlSize = .small
         searchField.font = .systemFont(ofSize: 12)
         searchField.focusRingType = .none
+        searchField.isBezeled = false
+        searchField.isBordered = false
+        searchField.drawsBackground = false
         searchField.delegate = self
-        searchField.isHidden = true
-        addSubview(searchField)
+        searchWell.isHidden = true
+        searchWell.addSubview(searchField)
+        addSubview(searchWell)
 
         column.resizingMask = .autoresizingMask
         table.addTableColumn(column)
@@ -224,7 +308,7 @@ final class StatusDirectoryList: NSView, NSTableViewDataSource, NSTableViewDeleg
         allRows = rows
         let showSearch = rows.count > Self.searchThreshold
         if !showSearch && !searchField.stringValue.isEmpty { searchField.stringValue = "" }
-        searchField.isHidden = !showSearch
+        searchWell.isHidden = !showSearch
         applyFilter()
         column.width = max(100, width - Self.scrollerGutter)
         table.reloadData()
@@ -232,10 +316,15 @@ final class StatusDirectoryList: NSView, NSTableViewDataSource, NSTableViewDeleg
     }
 
     private func layoutFrame(width: CGFloat) -> CGFloat {
-        let showSearch = !searchField.isHidden
+        let showSearch = !searchWell.isHidden
         let searchOffset: CGFloat = showSearch ? Self.searchHeight + 4 : 0
         if showSearch {
-            searchField.frame = NSRect(x: 6, y: 2, width: max(80, width - 12), height: Self.searchHeight - 4)
+            // Lined up with the rows' hover highlight, inset as they are.
+            let well = NSRect(x: 4, y: 3, width: max(80, width - 8 - Self.scrollerGutter), height: Self.searchHeight - 6)
+            searchWell.frame = well
+            let fieldHeight = searchField.fittingSize.height
+            searchField.frame = NSRect(x: 2, y: ((well.height - fieldHeight) / 2).rounded(),
+                                       width: well.width - 4, height: fieldHeight)
         }
         let totalHeight = filteredRows.reduce(CGFloat(0)) { $0 + max(Self.rowHeight, $1.frame.height) }
         // Only one open colour palette at a time adds extra height, keeping the panel bounded.
