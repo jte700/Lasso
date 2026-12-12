@@ -1,461 +1,180 @@
-// The General and Apps panes of Settings, drawn as grouped forms so they look
-// like System Settings on each macOS: Liquid Glass on macOS 26, the earlier
-// inset groups before it. General shows the everyday choices; the rest waits
-// under Advanced until someone opens it. Apps holds a switch for every app
-// Lasso has suggested in, folded away once there are more than a handful.
+// The pages of Settings. Home lists the sections; each opens its page, and
+// AI Record and General open smaller pages of their own. Every row is a few
+// words: what a choice does in full is its hover help.
 
 import Cocoa
 import SwiftUI
-import UniformTypeIdentifiers
 
-/// An app with a switch in the Apps pane.
-struct SettingsApp: Identifiable, Equatable {
-    let id: String
-    let name: String
-    let icon: NSImage
-    let allowed: Bool
+/// The page for a place in Settings.
+struct SettingsPageView: View {
+    let page: SettingsPage
+    @ObservedObject var model: SettingsModel
 
-    /// Names and icons come from the installed app; one since removed shows its identifier.
-    static func resolve(_ bundleID: String, allowed: Bool) -> SettingsApp {
-        let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
-        let name = url.map { FileManager.default.displayName(atPath: $0.path) }
-            .map { $0.hasSuffix(".app") ? String($0.dropLast(4)) : $0 } ?? bundleID
-        let icon = url.map { NSWorkspace.shared.icon(forFile: $0.path) }
-            ?? NSImage(systemSymbolName: "app.dashed", accessibilityDescription: nil) ?? NSImage()
-        return SettingsApp(id: bundleID, name: name, icon: icon, allowed: allowed)
+    var body: some View {
+        switch page {
+        case .home: SettingsHomePage(model: model)
+        case .general: SettingsGeneralPage(model: model)
+        case .tabInserts: SettingsTabInsertsPage(model: model)
+        case .apps: SettingsAppsPage(model: model)
+        case .aiRecord: SettingsAIRecordPage(model: model)
+        case .wordDocuments: SettingsWordDocumentsPage(model: model)
+        case .unrecorded: SettingsUnrecordedPage(model: model)
+        case .shortcuts: SettingsShortcutsPage(model: model)
+        case .shortcutSection(let title): SettingsShortcutSectionPage(title: title)
+        case .advanced: SettingsAdvancedPage(model: model)
+        }
     }
 }
 
-/// What both panes show, read again whenever Settings opens or the panel changes something.
-final class SettingsModel: ObservableObject {
-    @Published private(set) var appearance = AppearancePreference.current()
-    @Published private(set) var folderColor = DirectoryColorPreferences.defaultColor()
-    @Published private(set) var insertion = InsertionMode.current
-    @Published private(set) var marksAIText = AIProvenancePreferences.showsMarks
-    @Published private(set) var remembersAICopies = AIProvenancePreferences.remembersCopies
-    @Published private(set) var recordsCodingTools = AIToolHooks.isOn
-    /// The AI record's choices, kept by the server; nil until it answers.
-    @Published private(set) var aiRecord: AIRecordSettings?
-    /// The name as typed, sent once typing pauses.
-    @Published var aiRecordName = ""
-    private var pendingName: DispatchWorkItem?
-    @Published private(set) var startState = LaunchHelper.State.on
-    /// Nil in a build without the command.
-    @Published private(set) var terminalCommand: TerminalCommand.State?
-    @Published private(set) var version = ""
-    @Published private(set) var apps: [SettingsApp] = []
-    @Published var advancedOpen = false { didSet { onResize?() } }
-    @Published var advancedShortcutsOpen = false { didSet { onResize?() } }
-    /// Whether the Apps list was opened or closed by hand; until then it is open while short.
-    @Published private var appsChoice: Bool? { didSet { onResize?() } }
+// MARK: Home
 
-    private let actions: SettingsActions
-    private let suggestionApps: SettingsAppStore
-    /// Asks the window to take the height the pane now needs.
-    var onResize: (() -> Void)?
+struct SettingsHomePage: View {
+    @ObservedObject var model: SettingsModel
 
-    init(actions: SettingsActions, suggestionApps: SettingsAppStore = SuggestionApps.shared) {
-        self.actions = actions
-        self.suggestionApps = suggestionApps
-    }
-
-    func refresh() {
-        appearance = AppearancePreference.current()
-        folderColor = DirectoryColorPreferences.defaultColor()
-        insertion = InsertionMode.current
-        marksAIText = AIProvenancePreferences.showsMarks
-        remembersAICopies = AIProvenancePreferences.remembersCopies
-        recordsCodingTools = AIToolHooks.isOn
-        reloadAIRecord()
-        startState = LaunchHelper.state
-        terminalCommand = TerminalCommand.launcher.map { TerminalCommand.state(launcher: $0) }
-        version = actions.version()
-        reloadApps()
-        onResize?()
-    }
-
-    func reloadAIRecord() {
-        guard let serverURL = AIAuthorshipHighlighter.shared.serverURL else { return }
-        AIRecordSettings.exchange(serverURL: serverURL) { [weak self] settings in
-            guard let self, let settings else { return }
-            let appeared = self.aiRecord == nil
-            self.aiRecord = settings
-            RecordOnlyMode.set(settings.recordOnly)
-            if self.pendingName == nil { self.aiRecordName = settings.name }
-            if appeared { self.onResize?() }
-        }
-    }
-
-    private func changeAIRecord(_ changes: [String: Any]) {
-        guard let serverURL = AIAuthorshipHighlighter.shared.serverURL else { return }
-        AIRecordSettings.exchange(serverURL: serverURL, changes: changes) { [weak self] settings in
-            if let settings { self?.aiRecord = settings }
-        }
-    }
-
-    var carriesAIRecordChoice: Binding<Bool> {
-        Binding(get: { self.aiRecord?.carry ?? true }, set: { value in
-            self.aiRecord?.carry = value
-            self.changeAIRecord(["carry": value])
-        })
-    }
-
-    var includesPromptsChoice: Binding<Bool> {
-        Binding(get: { self.aiRecord?.includePrompts ?? false }, set: { value in
-            self.aiRecord?.includePrompts = value
-            self.changeAIRecord(["includePrompts": value])
-        })
-    }
-
-    var recordOnlyChoice: Binding<Bool> {
-        Binding(get: { self.aiRecord?.recordOnly ?? RecordOnlyMode.isOn }, set: { value in
-            self.aiRecord?.recordOnly = value
-            RecordOnlyMode.set(value)
-            self.changeAIRecord(["recordOnly": value])
-        })
-    }
-
-    /// A switch for one kind of mark for text no AI record explains, kept by the server under `key`.
-    func unrecordedChoice(_ key: WritableKeyPath<AIRecordSettings, Bool>, _ name: String) -> Binding<Bool> {
-        Binding(get: { self.aiRecord?[keyPath: key] ?? true }, set: { value in
-            self.aiRecord?[keyPath: key] = value
-            self.changeAIRecord([name: value])
-        })
-    }
-
-    var aiRecordNameChoice: Binding<String> {
-        Binding(get: { self.aiRecordName }, set: { value in
-            self.aiRecordName = value
-            self.pendingName?.cancel()
-            let send = DispatchWorkItem { [weak self] in
-                self?.pendingName = nil
-                self?.changeAIRecord(["name": value])
+    var body: some View {
+        SettingsPageBody(page: .home) {
+            // A start-up problem needs the person, so it waits at the top until it is fixed.
+            if model.startState != .on {
+                SettingsGroup(footer: LaunchHelper.note(for: model.startState)) {
+                    SettingsInfoRow(title: "Lasso can\u{2019}t start at login") {
+                        Button("Fix\u{2026}", action: model.openLoginItems)
+                            .buttonStyle(LoopPageButtonStyle(height: 28))
+                    }
+                }
             }
-            self.pendingName = send
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: send)
-        })
-    }
-
-    var appsOpen: Bool { appsChoice ?? SuggestionAppsFold.startsOpen(count: apps.count) }
-
-    var appsOpenChoice: Binding<Bool> {
-        Binding(get: { self.appsOpen }, set: { self.appsChoice = $0 })
-    }
-
-    var appsSummary: String {
-        SuggestionAppsFold.summary(count: apps.count, off: apps.filter { !$0.allowed }.map(\.name))
-    }
-
-    func reloadApps() {
-        let listed = suggestionApps.listed.map { app($0, allowed: suggestionApps.allows($0)) }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        if listed != apps { apps = listed }
-    }
-
-    /// Names and icons found once per app, since the panel asks Settings to refresh often.
-    private var resolved: [String: SettingsApp] = [:]
-
-    private func app(_ bundleID: String, allowed: Bool) -> SettingsApp {
-        let found = resolved[bundleID] ?? SettingsApp.resolve(bundleID, allowed: allowed)
-        resolved[bundleID] = found
-        return SettingsApp(id: bundleID, name: found.name, icon: found.icon, allowed: allowed)
-    }
-
-    // MARK: Changes
-
-    var appearanceChoice: Binding<AppearancePreference> {
-        Binding(get: { self.appearance }, set: { value in
-            AppearancePreference.set(value)
-            self.changed()
-        })
-    }
-
-    var folderColorChoice: Binding<DirectoryToggleColor> {
-        Binding(get: { self.folderColor }, set: { value in
-            DirectoryColorPreferences.setDefault(value)
-            self.changed()
-        })
-    }
-
-    var insertionChoice: Binding<InsertionMode> {
-        Binding(get: { self.insertion }, set: { value in
-            InsertionMode.set(value)
-            self.changed()
-        })
-    }
-
-    var marksAITextChoice: Binding<Bool> {
-        Binding(get: { self.marksAIText }, set: { value in
-            AIProvenancePreferences.showsMarks = value
-            self.changed()
-        })
-    }
-
-    var remembersAICopiesChoice: Binding<Bool> {
-        Binding(get: { self.remembersAICopies }, set: { value in
-            AIProvenancePreferences.remembersCopies = value
-            self.changed()
-        })
-    }
-
-    var recordsCodingToolsChoice: Binding<Bool> {
-        Binding(get: { self.recordsCodingTools }, set: { value in
-            AIToolHooks.isOn = value
-            self.changed()
-        })
-    }
-
-    func allowsSuggestions(in app: SettingsApp) -> Binding<Bool> {
-        Binding(get: { self.apps.first { $0.id == app.id }?.allowed ?? true }, set: { allowed in
-            self.suggestionApps.setAllowed(allowed, for: app.id)
-            if allowed { HostAccessibilityMode.shared.forget(bundleIdentifier: app.id) }
-            self.reloadApps()
-        })
-    }
-
-    /// An app added by hand is added to be switched off: that is why people add one.
-    func addSwitchedOff(_ bundleID: String) {
-        suggestionApps.setAllowed(false, for: bundleID)
-        reloadApps()
-        // The list opens so the app just added shows with its switch off.
-        appsChoice = true
-        onResize?()
-    }
-
-    /// Running apps people could switch off, leaving out those already listed.
-    var runningApps: [SettingsApp] {
-        let listed = Set(apps.map(\.id))
-        let own = Bundle.main.bundleIdentifier
-        let candidates = NSWorkspace.shared.runningApplications.filter { app in
-            app.activationPolicy == .regular && app.bundleIdentifier.map { !listed.contains($0) && $0 != own } == true
-        }
-        return candidates.compactMap { $0.bundleIdentifier }
-            .map { app($0, allowed: true) }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-    }
-
-    func chooseApp() {
-        let panel = NSOpenPanel()
-        panel.title = "Choose an App"
-        panel.prompt = "Add"
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.allowedContentTypes = [.application]
-        panel.allowsMultipleSelection = true
-        guard panel.runModal() == .OK else { return }
-        for url in panel.urls {
-            if let id = Bundle(url: url)?.bundleIdentifier { addSwitchedOff(id) }
+            SettingsGroup {
+                link(.general, tile: SettingsTile(icon: .settings, fill: LoopLook.lift, ink: LoopLook.ink))
+                SettingsDivider.afterTile
+                link(.apps, value: model.appsSummary,
+                     tile: SettingsTile(icon: .layoutGrid, fill: LoopLook.skySoft, ink: LoopLook.onSky))
+                SettingsDivider.afterTile
+                link(.aiRecord, value: aiRecordValue,
+                     tile: SettingsTile(icon: .sparkles, fill: LoopLook.ropeSoft, ink: LoopLook.onInk))
+                SettingsDivider.afterTile
+                link(.shortcuts, tile: SettingsTile(icon: .command, fill: LoopLook.sageSoft, ink: LoopLook.forest))
+            }
+            SettingsGroup {
+                link(.advanced, tile: SettingsTile(icon: .slidersHorizontal, fill: LoopLook.lift, ink: LoopLook.ink))
+            }
         }
     }
 
-    func openLoginItems() { LaunchHelper.openSettings() }
-
-    func installTerminalCommand() {
-        _ = TerminalCommand.install()
-        refresh()
+    private func link(_ page: SettingsPage, value: String = "", tile: SettingsTile) -> some View {
+        SettingsLink(title: page.title, value: value, action: { model.open(page) }) { tile }
     }
 
-    func removeTerminalCommand() {
-        TerminalCommand.remove()
-        refresh()
-    }
-
-    private func changed() {
-        actions.didChange()
-        refresh()
+    private var aiRecordValue: String {
+        if model.aiRecord?.recordOnly == true { return "Record Only" }
+        return model.marksAIText ? "On" : "Off"
     }
 }
-
-/// The part of `SuggestionApps` the Apps pane uses, so it can be checked on its own.
-protocol SettingsAppStore {
-    var listed: [String] { get }
-    func allows(_ bundleID: String) -> Bool
-    func setAllowed(_ allowed: Bool, for bundleID: String)
-}
-
-extension SuggestionApps: SettingsAppStore {}
 
 // MARK: General
 
-struct SettingsGeneralView: View {
+struct SettingsGeneralPage: View {
     @ObservedObject var model: SettingsModel
-    static let swatchSize: CGFloat = 12
 
     var body: some View {
-        Form {
-            Section {
-                Picker("Appearance", selection: model.appearanceChoice) {
-                    ForEach(AppearancePreference.allCases, id: \.self) { Text($0.title).tag($0) }
+        SettingsPageBody(page: .general) {
+            SettingsGroup {
+                SettingsInfoRow(title: "Appearance") {
+                    LoopSegments(selection: model.appearanceChoice, options: AppearancePreference.allCases.map {
+                        LoopSegments<AppearancePreference>.Option(value: $0, title: $0.shortTitle)
+                    })
                 }
+                SettingsDivider()
+                SettingsLink("Tab Inserts", value: model.insertion.title) { model.open(.tabInserts) }
+                    .help(model.insertion.explanation)
             }
-            Section {
-                Picker(selection: model.insertionChoice) {
-                    ForEach(InsertionMode.allCases, id: \.self) { Text($0.title).tag($0) }
-                } label: {
-                    SettingsLabel("Tab inserts", note: model.insertion.explanation)
-                }
+            SettingsGroup(footer: "For folders without a colour of their own.") {
+                SettingsInfoRow(title: "Folder Colour") { SettingsSwatches(model: model) }
             }
-            Section {
-                Toggle(isOn: model.marksAITextChoice) {
-                    SettingsLabel("Mark AI-written text",
-                                  note: "Brackets in each AI\u{2019}s colour around what ChatGPT, Claude and others wrote, from Lasso\u{2019}s records. Hover one to see who wrote it and why.")
-                }
-                Toggle(isOn: model.remembersAICopiesChoice) {
-                    SettingsLabel("Remember text copied from AI apps",
-                                  note: "Text copied in an AI\u{2019}s app or website (ChatGPT, Claude, Gemini, Copilot, Grok, DeepSeek, Meta AI and others) is marked where you paste it. Copies from other apps are never read.")
-                }
-                Toggle(isOn: model.recordsCodingToolsChoice) {
-                    SettingsLabel("Record AI coding tools",
-                                  note: "Lasso adds its hook to Claude Code, Codex, Gemini CLI, Antigravity, Cursor and Copilot CLI wherever they are on this Mac, so what they write into your folders is recorded. Codex runs it once you trust it with /hooks. Switching this off takes the hooks out.")
-                }
-            }
-            if model.aiRecord != nil {
-                Section {
-                    Toggle(isOn: model.carriesAIRecordChoice) {
-                        SettingsLabel("Carry the AI record in Word documents",
-                                      note: "Once you close a Word document with AI-written parts, Lasso writes which parts an AI wrote into the file, signed by your Lasso. Anyone with Lasso you send it to sees the same brackets.")
-                    }
-                    Toggle(isOn: model.includesPromptsChoice) {
-                        SettingsLabel("Include prompts",
-                                      note: "Off, the record says which AI wrote each part but not what it was asked.")
-                    }
-                    .disabled(!(model.aiRecord?.carry ?? true))
-                    TextField(text: model.aiRecordNameChoice, prompt: Text("Your name")) {
-                        SettingsLabel("Your name on records", note: "Shown to the people you send documents to.")
-                    }
-                    .disabled(!(model.aiRecord?.carry ?? true))
-                }
-                Section {
-                    Toggle(isOn: model.unrecordedChoice(\.unverified, "unverified")) {
-                        SettingsLabel("Mark text added without Lasso",
-                                      note: "Grey brackets around words added to a Word document on a computer with no Lasso running. Nothing recorded whether a person or an AI wrote them. Off, Lasso also stops noting what it saw in Word documents with no AI-written parts.")
-                    }
-                    Toggle(isOn: model.unrecordedChoice(\.pastedAtOnce, "pastedAtOnce")) {
-                        SettingsLabel("Mark text pasted all at once",
-                                      note: "Amber brackets around a block of words that appeared between two saves faster than anyone types, in Word documents and text files.")
-                    }
-                    Toggle(isOn: model.unrecordedChoice(\.chatgptLinks, "chatgptLinks")) {
-                        SettingsLabel("Mark links ChatGPT cited",
-                                      note: "ChatGPT adds utm_source=chatgpt.com to the links in its answers. A link that still carries it is bracketed in ChatGPT\u{2019}s colour.")
-                    }
-                } header: {
-                    Text("Text with no AI record")
-                }
-                Section {
-                    Toggle(isOn: model.recordOnlyChoice) {
-                        SettingsLabel("Record only",
-                                      note: "For someone who wants AI writing recorded but no suggestions: Lasso keeps recording what ChatGPT, Claude and others write and signs your Word documents, so the people you send them to see which words an AI wrote and which you did. It suggests nothing and indexes nothing for suggestions.")
-                    }
-                }
-            }
-            // A start-up problem needs the user, so it never hides under Advanced.
-            if model.startState != .on {
-                Section { startRow }
-            }
-            advanced
         }
-        .formStyle(.grouped)
     }
+}
 
-    /// Collapsed until someone opens it: the default colour, starting at login, the terminal command and the version.
-    private var advanced: some View {
-        SettingsDisclosureSection("Advanced", isExpanded: $model.advancedOpen) { advancedRows }
-    }
+private extension AppearancePreference {
+    var shortTitle: String { self == .system ? "Auto" : title }
+}
 
-    @ViewBuilder private var advancedRows: some View {
-        Picker(selection: model.folderColorChoice) {
+/// Lasso's folder colours as dots, the chosen one ringed.
+private struct SettingsSwatches: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        HStack(spacing: 8) {
             ForEach(DirectoryToggleColor.choices(including: model.folderColor, DirectoryColorPreferences.lastCustom()),
                     id: \.self) { option in
-                Label { Text(option.title) } icon: { Image(nsImage: option.swatch(size: Self.swatchSize)) }
-                    .tag(option)
+                let chosen = option == model.folderColor
+                Button { model.folderColorChoice.wrappedValue = option } label: {
+                    Circle().fill(Color(nsColor: option.color))
+                        .frame(width: SettingsStyle.swatchSize, height: SettingsStyle.swatchSize)
+                        .padding(3)
+                        .overlay(Circle().strokeBorder(chosen ? LoopLook.ink : .clear, lineWidth: 1.5))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(option.title)
+                .accessibilityLabel(option.title)
+                .accessibilityAddTraits(chosen ? .isSelected : [])
             }
-        } label: {
-            SettingsLabel("Folder colour",
-                          note: "For folders you haven\u{2019}t given their own colour, and the text you accept from them.")
-        }
-        if model.startState == .on { startRow }
-        if let state = model.terminalCommand { terminalRow(state) }
-        LabeledContent("Version") {
-            Text(model.version).textSelection(.enabled).multilineTextAlignment(.trailing)
-        }
-    }
-
-    private var startRow: some View {
-        LabeledContent {
-            if model.startState != .on {
-                Button("Open Login Items\u{2026}", action: model.openLoginItems)
-            }
-        } label: {
-            SettingsLabel("Start at login", note: LaunchHelper.note(for: model.startState))
         }
     }
+}
 
-    private func terminalRow(_ state: TerminalCommand.State) -> some View {
-        LabeledContent {
-            switch state {
-            case .installed: Button("Remove", action: model.removeTerminalCommand)
-            case .absent(let needsPassword): Button(needsPassword ? "Install\u{2026}" : "Install", action: model.installTerminalCommand)
-            case .other: EmptyView()
+struct SettingsTabInsertsPage: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        SettingsPageBody(page: .tabInserts) {
+            SettingsGroup(footer: model.insertion.explanation) {
+                ForEach(Array(InsertionMode.allCases.enumerated()), id: \.element) { index, mode in
+                    if index > 0 { SettingsDivider() }
+                    SettingsCheckRow(title: mode.title, checked: model.insertion == mode) {
+                        model.insertionChoice.wrappedValue = mode
+                    }
+                }
             }
-        } label: {
-            SettingsLabel("Terminal command", note: TerminalCommand.note(for: state))
         }
     }
 }
 
 // MARK: Apps
 
-struct SettingsAppsView: View {
+struct SettingsAppsPage: View {
     @ObservedObject var model: SettingsModel
-    private static let iconSize: CGFloat = 20
-    /// Past this many apps an open list scrolls inside a fixed height.
-    private static let scrollingAfter = 9
-    private static let scrollingHeight: CGFloat = 520
 
     var body: some View {
-        let scrolls = model.appsOpen && model.apps.count > Self.scrollingAfter
-        Form {
-            SettingsDisclosureSection(isExpanded: model.appsOpenChoice) {
+        SettingsPageBody(page: .apps) {
+            SettingsGroup(header: "Suggest while typing in",
+                          footer: "Switched off, Lasso stays quiet there and reads nothing.") {
                 if model.apps.isEmpty {
-                    Text("Apps you type in will appear here.")
-                        .foregroundStyle(.secondary)
+                    Text("Apps you type in show up here.")
+                        .font(SettingsStyle.valueFont)
+                        .foregroundStyle(LoopLook.ink3)
+                        .padding(.horizontal, SettingsStyle.rowPadding)
+                        .frame(maxWidth: .infinity, minHeight: SettingsStyle.rowHeight, alignment: .leading)
                 }
-                ForEach(model.apps) { app in
-                    Toggle(isOn: model.allowsSuggestions(in: app)) {
-                        HStack(spacing: 8) {
-                            Image(nsImage: app.icon).resizable().interpolation(.high)
-                                .frame(width: Self.iconSize, height: Self.iconSize)
-                            Text(app.name).lineLimit(1).truncationMode(.middle)
-                        }
-                    }
-                    .toggleStyle(.switch)
-                    .help(app.id)
-                }
-            } label: {
-                HStack {
-                    Text("Suggest While Typing In")
-                    Spacer()
-                    if !model.apps.isEmpty {
-                        Text(model.appsSummary).font(.callout).fontWeight(.regular)
-                            .foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                ForEach(Array(model.apps.enumerated()), id: \.element.id) { index, app in
+                    if index > 0 { SettingsDivider.afterIcon }
+                    SettingsSwitchRow(title: app.name, isOn: model.allowsSuggestions(in: app), help: app.id) {
+                        Image(nsImage: app.icon).resizable().interpolation(.high)
+                            .frame(width: SettingsStyle.appIconSize, height: SettingsStyle.appIconSize)
                     }
                 }
             }
-            Section {
-                LabeledContent {
-                    addMenu
-                } label: {
-                    SettingsLabel("Add an app",
-                                  note: "Lasso adds each app you type in. Switch one off and Lasso stays quiet there and does not read its text.")
-                }
-            }
+            SettingsGroup { SettingsAddApp(model: model) }
         }
-        .formStyle(.grouped)
-        .scrollDisabled(!scrolls)
-        .frame(height: scrolls ? Self.scrollingHeight : nil)
+        .onAppear(perform: model.reloadApps)
     }
+}
 
-    private var addMenu: some View {
-        Menu("Add App\u{2026}") {
+/// Switches suggestions off in an app not typed in yet: one that is open, or one chosen from Applications.
+private struct SettingsAddApp: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        Menu {
             let running = model.runningApps
             if !running.isEmpty {
                 Section("Open Apps") {
@@ -468,10 +187,15 @@ struct SettingsAppsView: View {
                 Divider()
             }
             Button("Choose\u{2026}") { model.chooseApp() }
+        } label: {
+            SettingsRowLayout(title: "Add App\u{2026}") {
+                Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(LoopLook.sky)
+                    .frame(width: SettingsStyle.appIconSize)
+            } trailing: { EmptyView() }
         }
-        .modifier(SettingsPullDown())
-        .fixedSize()
-        .help("Switch off suggestions in an app you haven\u{2019}t typed in yet.")
+        .modifier(SettingsMenuRowStyle())
+        .menuIndicator(.hidden)
+        .help("Switch suggestions off in an app you haven\u{2019}t typed in yet.")
     }
 
     /// Menus draw images at their own size; a full app icon would be huge.
@@ -484,72 +208,166 @@ struct SettingsAppsView: View {
     }
 }
 
-/// A section that folds away under its header, as System Settings' do.
-/// Before macOS 14 sections cannot fold, so the rows sit in a disclosure group instead.
-struct SettingsDisclosureSection<Content: View, Header: View>: View {
-    let isExpanded: Binding<Bool>
-    @ViewBuilder let content: () -> Content
-    @ViewBuilder let label: () -> Header
-
-    init(isExpanded: Binding<Bool>, @ViewBuilder content: @escaping () -> Content,
-         @ViewBuilder label: @escaping () -> Header) {
-        self.isExpanded = isExpanded
-        self.content = content
-        self.label = label
-    }
-
-    var body: some View {
-        if #available(macOS 14.0, *) {
-            Section(isExpanded: isExpanded, content: content, header: label)
-        } else {
-            Section { DisclosureGroup(isExpanded: isExpanded, content: content, label: label) }
-        }
-    }
-}
-
-extension SettingsDisclosureSection where Header == Text {
-    init(_ title: String, isExpanded: Binding<Bool>, @ViewBuilder content: @escaping () -> Content) {
-        self.init(isExpanded: isExpanded, content: content) { Text(title) }
-    }
-}
-
-/// A pull-down button, as System Settings puts beside its rows.
-private struct SettingsPullDown: ViewModifier {
+/// A menu drawn as a row, lit like the others. macOS 13 keeps the borderless pop-up.
+private struct SettingsMenuRowStyle: ViewModifier {
     func body(content: Content) -> some View {
-        if #available(macOS 14.0, *) {
-            content.menuStyle(.button).buttonStyle(.bordered).controlSize(.small)
+        if #available(macOS 14, *) {
+            content.menuStyle(.button).buttonStyle(SettingsRowButtonStyle())
         } else {
-            content.menuStyle(.borderlessButton).controlSize(.small)
+            content.menuStyle(.borderlessButton)
         }
     }
 }
 
-/// A row's name with a line under it saying what the choice does.
-struct SettingsLabel: View {
-    let title: String
-    let note: String
-    init(_ title: String, note: String) {
-        self.title = title
-        self.note = note
-    }
+// MARK: AI Record
+
+struct SettingsAIRecordPage: View {
+    @ObservedObject var model: SettingsModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-            SettingsFootnote(note)
+        SettingsPageBody(page: .aiRecord) {
+            SettingsGroup(header: "Mark in other apps") {
+                SettingsSwitchRow("AI-Written Text", isOn: model.marksAITextChoice,
+                                  help: "Brackets in each AI\u{2019}s colour around what ChatGPT, Claude and others wrote, from Lasso\u{2019}s records. Hover one to see who wrote it and why.")
+                SettingsDivider()
+                SettingsSwitchRow("Copies From AI Apps", isOn: model.remembersAICopiesChoice,
+                                  help: "Text copied in an AI\u{2019}s app or website is marked where you paste it. Copies from other apps are never read.")
+                SettingsDivider()
+                SettingsSwitchRow("AI Coding Tools", isOn: model.recordsCodingToolsChoice,
+                                  help: "Lasso adds its hook to Claude Code, Codex, Gemini CLI, Antigravity, Cursor and Copilot CLI, so what they write into your folders is recorded. Codex runs it once you trust it with /hooks. Off takes the hooks out.")
+            }
+            if let record = model.aiRecord {
+                SettingsGroup {
+                    SettingsLink("Word Documents", value: record.carry ? "On" : "Off") { model.open(.wordDocuments) }
+                    SettingsDivider()
+                    SettingsLink("Text With No Record", value: unrecordedValue(record)) { model.open(.unrecorded) }
+                }
+                SettingsGroup(footer: "Record AI writing, with no suggestions.") {
+                    SettingsSwitchRow("Record Only", isOn: model.recordOnlyChoice,
+                                      help: "Lasso keeps recording what ChatGPT, Claude and others write and signs your Word documents, but suggests nothing and indexes nothing for suggestions.")
+                }
+            }
+        }
+    }
+
+    private func unrecordedValue(_ record: AIRecordSettings) -> String {
+        let on = [record.unverified, record.pastedAtOnce, record.chatgptLinks].filter { $0 }.count
+        switch on {
+        case 0: return "Off"
+        case 3: return "All On"
+        default: return "\(on) On"
         }
     }
 }
 
-/// The small grey line under a choice that says what it does.
-struct SettingsFootnote: View {
-    let text: String
-    init(_ text: String) { self.text = text }
+struct SettingsWordDocumentsPage: View {
+    @ObservedObject var model: SettingsModel
 
     var body: some View {
-        Text(text)
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
+        let carries = model.aiRecord?.carry ?? true
+        SettingsPageBody(page: .wordDocuments) {
+            SettingsGroup(footer: "Signed into each Word file you close, so anyone with Lasso sees who wrote what.") {
+                SettingsSwitchRow("Carry the AI Record", isOn: model.carriesAIRecordChoice,
+                                  help: "Once you close a Word document with AI-written parts, Lasso writes which parts an AI wrote into the file, signed by your Lasso.")
+                SettingsDivider()
+                SettingsSwitchRow("Include Prompts", isOn: model.includesPromptsChoice,
+                                  help: "Off, the record says which AI wrote each part but not what it was asked.")
+                    .disabled(!carries)
+            }
+            SettingsGroup(footer: "Shown to the people you send documents to.") {
+                SettingsInfoRow(title: "Signed As") {
+                    TextField("Signed As", text: model.aiRecordNameChoice,
+                              prompt: Text("Your name").foregroundColor(LoopLook.ink3))
+                        .labelsHidden()
+                        .textFieldStyle(.plain)
+                        .font(SettingsStyle.valueFont)
+                        .foregroundStyle(LoopLook.ink)
+                        .multilineTextAlignment(.trailing)
+                        .frame(maxWidth: 220)
+                }
+                .disabled(!carries)
+            }
+        }
+    }
+}
+
+struct SettingsUnrecordedPage: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        SettingsPageBody(page: .unrecorded) {
+            SettingsGroup(footer: "Brackets for text no AI record explains.") {
+                SettingsSwitchRow(title: "Added Without Lasso",
+                                  isOn: model.unrecordedChoice(\.unverified, "unverified"),
+                                  help: "Grey brackets around words added to a Word document on a computer with no Lasso running. Nothing recorded whether a person or an AI wrote them.") {
+                    SettingsDot(color: Self.color(AIUnrecorded.unverifiedId))
+                }
+                SettingsDivider()
+                SettingsSwitchRow(title: "Pasted All at Once",
+                                  isOn: model.unrecordedChoice(\.pastedAtOnce, "pastedAtOnce"),
+                                  help: "Amber brackets around a block of words that appeared between two saves faster than anyone types.") {
+                    SettingsDot(color: Self.color(AIUnrecorded.pastedId))
+                }
+                SettingsDivider()
+                SettingsSwitchRow(title: "Links ChatGPT Cited",
+                                  isOn: model.unrecordedChoice(\.chatgptLinks, "chatgptLinks"),
+                                  help: "ChatGPT adds utm_source=chatgpt.com to the links in its answers. A link that still carries it is bracketed in ChatGPT\u{2019}s colour.") {
+                    SettingsDot(color: Self.color("chatgpt"))
+                }
+            }
+        }
+    }
+
+    private static func color(_ key: String) -> Color {
+        Color(nsColor: AIAgentStyle.known[key] ?? AIAgentStyle.other)
+    }
+}
+
+// MARK: Advanced
+
+struct SettingsAdvancedPage: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        SettingsPageBody(page: .advanced) {
+            SettingsGroup {
+                SettingsInfoRow(title: "Start at Login", help: LaunchHelper.note(for: model.startState)) {
+                    if model.startState == .on {
+                        Text("On").font(SettingsStyle.valueFont).foregroundStyle(LoopLook.ink3)
+                    } else {
+                        Button("Open Login Items\u{2026}", action: model.openLoginItems)
+                            .buttonStyle(LoopPageButtonStyle(height: 28))
+                    }
+                }
+                if let state = model.terminalCommand {
+                    SettingsDivider()
+                    SettingsInfoRow(title: "Terminal Command", help: TerminalCommand.note(for: state)) {
+                        terminalControl(state)
+                    }
+                }
+            }
+            SettingsGroup {
+                SettingsInfoRow(title: "Version") {
+                    Text(model.version)
+                        .font(SettingsStyle.valueFont)
+                        .foregroundStyle(LoopLook.ink3)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func terminalControl(_ state: TerminalCommand.State) -> some View {
+        switch state {
+        case .installed:
+            Button("Remove", action: model.removeTerminalCommand).buttonStyle(LoopPageButtonStyle(height: 28))
+        case .absent(let needsPassword):
+            Button(needsPassword ? "Install\u{2026}" : "Install", action: model.installTerminalCommand)
+                .buttonStyle(LoopPageButtonStyle(height: 28))
+        case .other:
+            Text("In Use").font(SettingsStyle.valueFont).foregroundStyle(LoopLook.ink3)
+        }
     }
 }

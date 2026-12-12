@@ -12,6 +12,7 @@ enum LoopLucide: String {
     case users, pin, listFilter, folderPlus, server, refreshCw, plug, circleCheck
     case arrowLeft, arrowRight, slidersHorizontal, circleHelp, bell, progress, squareTerminal
     case gitPullRequest, circleAlert, circleUser
+    case layoutGrid, sparkles, command
 
     /// The icon's shapes as SVG path data on Lucide's 24 by 24 grid.
     var paths: [String] {
@@ -108,6 +109,13 @@ enum LoopLucide: String {
         case .progress:
             // A clock at twelve, as Orca marks its In progress group.
             return [Self.circle(12, 12, 10), "M12 7v5"]
+        case .layoutGrid:
+            return [Self.rect(3, 3, 7, 7, 1), Self.rect(14, 3, 7, 7, 1), Self.rect(14, 14, 7, 7, 1), Self.rect(3, 14, 7, 7, 1)]
+        case .sparkles:
+            return ["M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z",
+                    "M20 3v4", "M22 5h-4", "M4 17v2", "M5 18H3"]
+        case .command:
+            return ["M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"]
         case .pin:
             return ["M12 17v5",
                     "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"]

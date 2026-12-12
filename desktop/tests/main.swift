@@ -6416,16 +6416,11 @@ do {
     check(!apps.listed.contains(""), "an app with no bundle identifier is not listed")
 }
 
-// Settings > Apps folds its list away once it holds more than a handful of apps.
+// Settings names beside Apps whether suggestions are on everywhere, or how many apps are switched off.
 do {
-    check(SuggestionAppsFold.startsOpen(count: 0) && SuggestionAppsFold.startsOpen(count: SuggestionAppsFold.shownOpen),
-          "a short list of apps starts open")
-    check(!SuggestionAppsFold.startsOpen(count: SuggestionAppsFold.shownOpen + 1), "a longer list starts folded")
-    check(SuggestionAppsFold.summary(count: 1, off: []) == "1 app", "the folded header counts the apps")
-    check(SuggestionAppsFold.summary(count: 12, off: ["Google Chrome", "Messages"])
-          == "12 apps, off in Google Chrome and Messages", "the folded header names up to two apps switched off")
-    check(SuggestionAppsFold.summary(count: 12, off: ["Google Chrome", "Messages", "Slack"]) == "12 apps, 3 off",
-          "past two apps switched off the header counts them")
+    check(SuggestionAppsSummary.value(count: 0, off: 0) == "", "with no apps yet the row says nothing")
+    check(SuggestionAppsSummary.value(count: 12, off: 0) == "All on", "every app on reads as all on")
+    check(SuggestionAppsSummary.value(count: 12, off: 3) == "3 off", "apps switched off are counted")
 }
 
 // A suggested value's recent change is named in the row's dim detail slot.

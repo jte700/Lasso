@@ -27,14 +27,15 @@ If the server cannot be recovered, **Restart Server** appears directly under the
 
 Lasso is always on: it starts when you log in and keeps running until you quit it. After quitting, press `⌘L` to start it again. A small helper inside the app, **Lasso Launcher**, does both; it holds `⌘L` only while Lasso is not running, so the rest of the time `⌘L` reaches your other apps as usual (while Lasso is quit, `⌘L` in a browser starts Lasso instead of selecting the address bar). macOS lists the helper under System Settings → General → Login Items; switching it off there stops both.
 
-Settings holds what the menu does not:
+Settings holds what the menu does not. It opens on a list of sections; each opens a page, and the back button, `⌘[` or `Esc` returns. Hover a row to see what it does in full.
 
-- **Appearance**: Match System, Light or Dark, for Lasso's menu, suggestions and windows.
-- **Folder colour**: the colour of folders you haven't given their own, and of the text you accept from them.
-- **Tab inserts**: what `Tab` does: **Plain Text** (default), **Ask Each Time**, or **Share Link**.
-- **Start**: whether Lasso starts at login and with `⌘L`, with **Open Login Items…** when macOS has the helper switched off. The version of Lasso and the Node.js its server runs on are listed below it.
+- **General**: **Appearance** (Auto, Light or Dark, for Lasso's menu, suggestions and windows), **Tab Inserts** (**Plain Text**, the default, **Ask Each Time** or **Share Link**) and **Folder Colour**, for folders you haven't given their own colour and the text you accept from them.
+- **Apps**: a switch for every app Lasso has suggested in, and **Add App…** to switch one off before you type in it.
+- **AI Record**: the brackets Lasso draws around AI-written text, what goes into Word documents, the marks for text no AI record explains, and **Record Only**.
+- **Shortcuts**: Lasso's own keys and the suggestion card's everyday ones, with the rest (the card's other views, the pickers, the switcher, AI writers, sharing and The Loop) a page each under **More**.
+- **Advanced**: whether Lasso starts at login and with `⌘L`, with **Open Login Items…** when macOS has the helper switched off, the `lasso` terminal command, and the version of Lasso and the Node.js its server runs on.
 
-These sit in Settings' **General** pane. Its **Shortcuts** pane lists the keyboard shortcuts, grouped by where they work: Lasso's own keys and the suggestion card's everyday ones first, the rest (the card's other views, the pickers, the switcher, AI writers, sharing and The Loop) under **Advanced**. Its **Apps** pane folds its list of apps once it holds more than six, with how many there are and which are switched off beside its title. On Windows the workspace's **Settings** lists the same shortcuts with their Windows keys; both read [`public/shortcuts.json`](../public/shortcuts.json), so a new shortcut is added there once.
+On Windows the workspace's **Settings** lists the same shortcuts with their Windows keys; both read [`public/shortcuts.json`](../public/shortcuts.json), so a new shortcut is added there once.
 
 Interacting with the directory controls keeps the popover open. Clicking outside dismisses it; closing it with `Esc` or the menu bar icon returns focus to the app you were using. A folder that is switched on but could not be read shows **(needs attention)**; clicking it tries again. A folder on a drive that was not mounted when Lasso started is picked up automatically when the drive returns. You can move the app to `/Applications`; keep one canonical copy when granting permissions.
 

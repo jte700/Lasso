@@ -3,7 +3,7 @@
 // The list is public/shortcuts.json, which the Windows workspace's Settings
 // shows too, so both platforms describe the same actions. Each entry names
 // its Mac keys and its Windows keys; the Mac shows only entries with Mac keys.
-// A section marked "advanced" waits under Advanced in the Mac's Settings, and
+// A section marked "advanced" gets a page of its own under More in the Mac's Settings, and
 // one marked "macApp": false (the browser workspace's keys) is left out there.
 
 import Foundation
