@@ -50,6 +50,7 @@ struct LoopReviewAvatar: View {
                 .overlay(Circle().fill(RadialGradient(colors: [Color.white.opacity(0.45), .clear],
                                                       center: .init(x: 0.32, y: 0.28), startRadius: 0, endRadius: size * 0.4)))
                 .frame(width: size, height: size)
+                .youFace(actor?.isYou == true, size: size)
         }
     }
 }

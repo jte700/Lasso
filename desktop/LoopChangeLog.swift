@@ -187,7 +187,8 @@ private struct LoopChangeRow: View {
                 .help(LoopFormat.ago(entry.at).capitalizedFirst)
                 .frame(width: LoopChangeColumns.time, alignment: .leading)
             if fits.by {
-                LoopChangeActor(who: LoopChangeWords.who(entry.actor, source: entry.source), compact: compact)
+                LoopChangeActor(who: LoopChangeWords.who(entry.actor, source: entry.source), compact: compact,
+                                isYou: entry.actor?.type == "HUMAN_SELF")
                     .padding(.trailing, 10)
                     .frame(width: LoopChangeColumns.by, alignment: .leading)
             }
@@ -246,6 +247,8 @@ private struct LoopChangeRow: View {
 struct LoopChangeActor: View {
     let who: LoopChangeWords.Who
     var compact = false
+    /// The person at this Mac, drawn with their picture when they set one.
+    var isYou = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -262,6 +265,7 @@ struct LoopChangeActor: View {
                 .fill(LinearGradient(colors: [light, deep], startPoint: .topLeading, endPoint: .bottomTrailing))
                 .overlay(Circle().fill(RadialGradient(colors: [Color.white.opacity(0.45), .clear],
                                                       center: .init(x: 0.32, y: 0.28), startRadius: 0, endRadius: 9)))
+                .youFace(isYou, size: compact ? 20 : 24)
         case .agent(let name):
             // The AI's own logo, taken from its app; Gemini's star; otherwise its initial on its colour.
             AIAgentBadge(style: .of(agentId: nil, name: name), tile: compact ? 20 : 24)

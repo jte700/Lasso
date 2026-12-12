@@ -13,6 +13,7 @@ import path from 'node:path';
 import { HttpError } from '../history/errors.js';
 import { pkcePair } from '../connections/oauth.js';
 import { openSecretJson, sealSecretJson } from '../secrets.js';
+import { ProfilePicture } from './profile-picture.js';
 
 export const CALLBACK_PATH = '/account/callback';
 // A sign-in left open in the browser expires after this long.
@@ -37,6 +38,8 @@ export class AccountLink {
     this.fetch = fetchImpl;
     this.now = now;
     this.pending = new Map();
+    // The person's picture, kept whether or not they are signed in.
+    this.picture = new ProfilePicture({ dataDir });
   }
 
   get file() { return path.join(this.dataDir, FILE); }

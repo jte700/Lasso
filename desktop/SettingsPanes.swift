@@ -13,6 +13,7 @@ struct SettingsPageView: View {
     var body: some View {
         switch page {
         case .home: SettingsHomePage(model: model)
+        case .profile: SettingsProfilePage()
         case .general: SettingsGeneralPage(model: model)
         case .tabInserts: SettingsTabInsertsPage(model: model)
         case .apps: SettingsAppsPage(model: model)
@@ -41,6 +42,12 @@ struct SettingsHomePage: View {
                             .buttonStyle(LoopPageButtonStyle(height: 28))
                     }
                 }
+            }
+            SettingsGroup {
+                SettingsLink(title: LoopReviewWords.myName, action: { model.open(.profile) }) {
+                    LoopFaceView(face: .you(LoopReviewWords.myName), size: SettingsStyle.tileSize)
+                }
+                .help("Your picture, shown wherever Lasso shows you")
             }
             SettingsGroup {
                 link(.general, tile: SettingsTile(icon: .settings, fill: LoopLook.lift, ink: LoopLook.ink))

@@ -1074,6 +1074,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             GlobalAssistant.shared.serverURL = server.url
             DependencyHighlighter.shared.serverURL = server.url
             AIAuthorshipHighlighter.shared.serverURL = server.url
+            ProfilePictureStore.shared.serverURL = server.url
             if loopLoaded { loop.store.serverURL = server.url } else { prepareLoop() }
             if documentCheckLoaded { documentCheck.store.serverURL = server.url }
             if let url = server.url { driveMonitor.start(serverURL: url, token: server.driveToken) }

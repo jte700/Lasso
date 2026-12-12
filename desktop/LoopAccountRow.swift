@@ -190,6 +190,7 @@ struct LoopAccountRow: View {
                 .frame(width: 26, height: 26)
                 .background(Circle().fill(LoopLook.sky))
                 .accessibilityHidden(true)
+                .youFace(true, size: 26)
         } else if account.waiting {
             ProgressView().controlSize(.small).frame(width: 26, height: 26)
         } else {
