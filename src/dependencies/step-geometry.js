@@ -52,17 +52,37 @@ function sceneFor(bytes, sourceHash) {
 const placeCylinder = (cylinder, matrix) => ({ ...cylinder, center: transformPoint(matrix, cylinder.center),
   axis: rotate(matrix, cylinder.axis), xdir: rotate(matrix, cylinder.xdir), ydir: rotate(matrix, cylinder.ydir) });
 
-/** One component instance in assembly space, split into its context and its
- * cited geometry (a chosen part, narrowed to the cited feature if any). */
-function placeWires(source, matrix, chosen, featureEdges, featureCylinders) {
-  const context = { edges: [], cylinders: [] }, cited = { edges: [], cylinders: [] };
+// An edge on the boundary of two independent features cannot identify one.
+// Keep it visible without making it a pick target.
+function featureMembership(part) {
+  const edges = new Map(), cylinders = new Map();
+  for (const feature of part.features) {
+    if (!feature.featureId.startsWith('feature:')) continue;
+    for (const key of feature.edgeKeys ?? []) edges.set(key, edges.has(key) ? null : feature.featureId);
+    for (const index of feature.cylinders ?? []) cylinders.set(index, cylinders.has(index) ? null : feature.featureId);
+  }
+  return { edges, cylinders };
+}
+
+/** Split the cited geometry from context. In the local inspector, additionally
+ * split each group by feature so picking follows the SVG paths as they turn.
+ * Each edge is still sent once regardless of how many features are present. */
+function placeWires(source, matrix, chosen, featureEdges, featureCylinders, membership) {
+  const context = new Map(), cited = new Map();
+  const group = (selected, featureId = null) => {
+    const map = selected ? cited : context;
+    if (!map.has(featureId)) map.set(featureId, { edges: [], cylinders: [], selected, featureId });
+    return map.get(featureId);
+  };
   for (const [key, line] of Object.entries(source.edges)) {
-    (chosen && (!featureEdges || featureEdges.has(key)) ? cited : context).edges.push(line.map(point => transformPoint(matrix, point)));
+    const wire = group(chosen && (!featureEdges || featureEdges.has(key)), membership?.edges.get(key));
+    wire.edges.push(line.map(point => transformPoint(matrix, point)));
   }
   source.cylinders.forEach((cylinder, index) => {
-    (chosen && (!featureCylinders || featureCylinders.has(index)) ? cited : context).cylinders.push(placeCylinder(cylinder, matrix));
+    const wire = group(chosen && (!featureCylinders || featureCylinders.has(index)), membership?.cylinders.get(index));
+    wire.cylinders.push(placeCylinder(cylinder, matrix));
   });
-  return [{ ...context, selected: false }, { ...cited, selected: true }];
+  return [...context.values(), ...cited.values()];
 }
 
 // Coordinates keep a fixed number of decimals; directions keep nine.
@@ -104,7 +124,7 @@ function padded(bounds, fraction = 0.12) {
  * error rather than a fallback to another part. Coordinates are model units.
  * Each element also carries its edges and cylinders in 3D, so a client can
  * turn the view around `orbit.pivot`. */
-export async function buildStepView(buffer, { elementId = null, featureId = null } = {}) {
+export async function buildStepView(buffer, { elementId = null, featureId = null, pickFeatures = false } = {}) {
   const bytes = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
   if (!bytes.length || bytes.length > MAX_BYTES) throw new Error('STEP visual preview requires a nonempty file under 64 MB.');
   const sourceHash = createHash('sha256').update(bytes).digest('hex');
@@ -128,6 +148,7 @@ export async function buildStepView(buffer, { elementId = null, featureId = null
   const decimals = Math.min(9, Math.max(0, 6 - Math.floor(Math.log10(span))));
   const tidy = rounding(decimals);
   const elements = [], warnings = [...scene.warnings], wires = [];
+  const membership = pickFeatures ? scene.parts.map(featureMembership) : null;
   let points = 0, skipped = 0;
   for (const { occurrence, index } of order) {
     const source = scene.parts[occurrence.part];
@@ -136,11 +157,12 @@ export async function buildStepView(buffer, { elementId = null, featureId = null
     if (!chosen && points + size > MAX_PREVIEW_POINTS) { skipped++; continue; }
     points += size;
     const identity = { id: index, guid: source.key, label: occurrence.label, entityType: 'PART', role: 'context', polygons: [] };
-    for (const wire of placeWires(source, occurrence.matrix, chosen, featureEdges, featureCylinders)) {
+    for (const wire of placeWires(source, occurrence.matrix, chosen, featureEdges, featureCylinders, membership?.[occurrence.part])) {
       const lines = projectWireframe(wire, ISOMETRIC);
       if (!lines.length) continue;
       wires.push(wire);
-      elements.push({ ...identity, selected: wire.selected, lines: tidy.lines(lines), edges: tidy.lines(wire.edges),
+      elements.push({ ...identity, ...(wire.featureId ? { featureId: wire.featureId } : {}),
+        selected: wire.selected, lines: tidy.lines(lines), edges: tidy.lines(wire.edges),
         cylinders: wire.cylinders.map(tidy.cylinder) });
     }
   }

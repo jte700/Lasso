@@ -434,6 +434,8 @@ const isPlanDrawingPath = (filePath) => /\.(?:ifc|dxf)$/i.test(filePath ?? '');
  * @returns {string[]}
  */
 export function offeredShareScopes(filePath, anchor = null) {
+  // A time fragment does not limit which bytes a recipient could download.
+  if (detectFileType(filePath) === 'audio') return [];
   // A video is sent whole: a sentence of it is a moment to start at, not a part to cut out.
   if (detectFileType(filePath) === 'video') return ['DOCUMENT'];
   const marked = isMarkablePath(filePath) ? ['MARKED'] : [];
@@ -444,6 +446,7 @@ export function offeredShareScopes(filePath, anchor = null) {
 }
 
 function scopeRefusal(filePath, scope) {
+  if (detectFileType(filePath) === 'audio') return 'Audio recordings and transcripts are available only in the local inspector.';
   if (detectFileType(filePath) === 'video') return 'A video is shared whole, from the moment it is cited.';
   if (scope === 'MARKED') return 'Only PDFs, Word documents and presentations can be shared with markings.';
   if (scope === 'REDACTED') return 'Presentations are shared whole or one slide at a time; there is nothing to redact.';

@@ -108,7 +108,8 @@ export function renderModelPlan(preview, { interactive = true } = {}) {
   const geometry = hasGeometry ? `<svg class="model-plan-svg${drawing.length ? ' model-plan-drawing' : ''}" xmlns="http://www.w3.org/2000/svg" viewBox="${focusViewBox.join(' ')}" ${interactive ? 'tabindex="0" data-interactive="true"' : ''} role="img" aria-label="${escapeHtml(`${hasSelection ? 'Selected element: ' : 'Model plan: '}${title}`)}">
     <title>${escapeHtml(title)} · ${escapeHtml(view.toLowerCase())}</title><g transform="scale(1,-1)">${elements.map(element => {
       const classes = `${element.role === 'space' ? 'space' : 'context'}${element.selected ? ' selected' : ''}`;
-      const attributes = `data-model-element="${escapeHtml(element.guid || element.id)}"`;
+      const pick = interactive && element.featureId ? ` data-model-feature="${escapeHtml(element.featureId)}"` : '';
+      const attributes = `data-model-element="${escapeHtml(element.guid || element.id)}"${pick}`;
       const tooltip = `<title>${escapeHtml([element.label, element.entityType, element.guid || element.id].filter(Boolean).join(' · '))}</title>`;
       const wire = wireIndex.has(element) ? ` data-model-wire="${wireIndex.get(element)}"` : '';
       return `${element.path ? `<path class="model-plan-element ${classes}" ${attributes} d="${element.path}" fill-rule="evenodd">${tooltip}</path>` : ''}${element.wire ? `<path class="model-plan-element line ${classes}" ${attributes}${wire} d="${element.wire}">${tooltip}</path>` : ''}`;

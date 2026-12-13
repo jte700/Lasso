@@ -23,6 +23,10 @@ const IMAGE = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.tif', '.tiff'
 const PDF = new Set(['.pdf']);
 // Containers macOS reads a sound track from; their speech is transcribed on the Mac.
 const VIDEO = new Set(['.mp4', '.mov', '.m4v']);
+export const AUDIO_MIME = Object.freeze({
+  '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac',
+  '.flac': 'audio/flac', '.ogg': 'audio/ogg',
+});
 const DRAWING = new Set(['.ifc', '.dxf', '.dwg', '.rvt', '.dgn', '.landxml', '.step', '.stp',
   // Native CAD formats are retained with export guidance rather than parsed.
   '.sldprt', '.sldasm', '.ipt', '.iam', '.f3d', '.catpart', '.catproduct', '.x_t', '.x_b', '.igs', '.iges', '.3dm']);
@@ -43,6 +47,7 @@ export function detectFileType(filePath) {
   if (IMAGE.has(extension)) return 'image';
   if (PDF.has(extension)) return 'pdf';
   if (VIDEO.has(extension)) return 'video';
+  if (Object.hasOwn(AUDIO_MIME, extension)) return 'audio';
   if (DRAWING.has(extension)) return 'drawing';
   if (extension === '.xml') return 'xml';
   return 'binary';

@@ -10,6 +10,7 @@ import { isPresentationPath } from '../dependencies/presentation-extraction.js';
 import { RECIPIENT_STYLE } from './share-page-style.js';
 import { LOGO_FAVICON, logoImage } from './lasso-logo.js';
 import { RECIPIENT_FONT_FACE } from './share-font.js';
+import { renderThreadPanel, renderThreadRecording } from './thread-inspector.js';
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (character) => (
@@ -86,7 +87,7 @@ const STYLE = `
 function page(title, body, bodyClass = '', { recipientStyle = bodyClass === 'shared-recipient' } = {}) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">${bodyClass === 'shared-recipient' ? `<link rel="icon" href="${LOGO_FAVICON}">` : ''}
+<meta name="viewport" content="width=device-width, initial-scale=1">${bodyClass === 'shared-recipient' || bodyClass.startsWith('inspector ') ? `<link rel="icon" href="${LOGO_FAVICON}">` : ''}
 <title>${escapeHtml(title)}</title><style>${STYLE}${MARKDOWN_STYLE}${CODE_SYNTAX_STYLE}${recipientStyle ? RECIPIENT_FONT_FACE + RECIPIENT_STYLE : ''}</style></head>
 <body class="${escapeHtml(bodyClass)}"><main>${body}</main></body></html>`;
 }
@@ -434,7 +435,11 @@ function sharedInspectorPreview(shared) {
 }
 
 /** The private source inspector uses original file content and local provenance. */
-export function renderInspectorPanel(resolved, reference, preview, { shareable = true, shared = null } = {}) {
+export function renderInspectorPanel(resolved, reference, preview, { shareable = true, shared = null, thread = null, related = false } = {}) {
+  // The native panel keeps the original citation while following other
+  // objects. Its open/unlink/share actions must only target that citation.
+  if (related) shareable = false;
+  if (shared) thread = null;
   const { source } = resolved;
   const position = preview?.location || source.location;
   let content = '<div class="preview-unavailable">This file cannot be displayed inline. Open the source to view it in its original application.</div>';
@@ -452,6 +457,12 @@ export function renderInspectorPanel(resolved, reference, preview, { shareable =
     const onPath = wayIntoCitedCell(preview.rows);
     content = `<div class="preview-scroll"><table aria-label="Source worksheet"><thead><tr><th class="row-number" aria-label="Row number"></th>${preview.columns.map((column, index) => `<th scope="col"${citedColumn(index) ? ' class="cited"' : ''}>${escapeHtml(preview.headers?.[index] || column)}</th>`).join('')}</tr></thead>
       <tbody>${preview.rows.map((row, rowIndex) => `<tr><th class="row-number${row.cells.some((cell) => cell.cited) ? ' cited' : ''}" scope="row">${row.rowNumber}</th>${row.cells.map((cell, column) => ({ cell, column })).filter(({ cell }) => !cell.covered).map(({ cell, column }) => `<td class="${cellClass(cell, onPath(rowIndex, column))}" rowspan="${cell.rowSpan ?? 1}" colspan="${cell.colSpan ?? 1}">${escapeHtml(cell.value)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  } else if (thread && preview?.kind === 'audio') {
+    previewLabel = 'Original recording';
+    content = renderThreadRecording(preview.audio);
+  } else if (!shared && preview?.kind === 'recording') {
+    previewLabel = 'Original recording';
+    content = `<audio controls preload="metadata" src="${escapeHtml(preview.fileUrl)}"></audio>`;
   } else if (preview?.kind === 'video') {
     previewLabel = 'Video';
     // The player starts at the cited moment (#t=), and its transcript lines carry their times.
@@ -486,22 +497,25 @@ export function renderInspectorPanel(resolved, reference, preview, { shareable =
   const localPayload = JSON.stringify({ referenceId: reference ?? null, absolutePath: source.absolutePath ?? null,
     openAt: preview?.openAt ?? null }).replace(/</g, '\\u003c');
 
-  return page(`${source.label} · source`, `
+  const title = thread?.node.audio ? source.filename : source.label;
+  return page(`${title} · source`, `
     <section class="inspector-shell" aria-label="Source inspector">
       <div class="inspector-body">
-        <div class="source-summary"><strong>${escapeHtml(source.label)}</strong><button class="close-inspector" data-action="close" aria-label="Close source inspector">${icon('xmark')}</button></div>
+        <div class="source-summary"><strong>${escapeHtml(title)}</strong><button class="close-inspector" data-action="close" aria-label="Close source inspector">${icon('xmark')}</button></div>
         <dl class="inspector-details">
           <div><dt>Source</dt><dd>${escapeHtml(source.filename)}</dd></div>
           <div><dt>Location</dt><dd class="file-location">${escapeHtml(source.absolutePath || resolved.internal?.filePath || 'Unavailable')}</dd></div>
           ${position && position !== '—' ? `<div><dt>Selection</dt><dd>${escapeHtml(position)}</dd></div>` : ''}
           ${link.detail ? `<div><dt>Shared</dt><dd>${link.detail}</dd></div>` : ''}
         </dl>
-        <div class="inspector-preview"><div class="preview-heading"><span>${previewLabel}</span>${previewNote ? `<small>${previewNote}</small>` : ''}</div>${content}</div>
+        <div class="inspector-preview">${thread ? renderThreadPanel(thread, previewLabel, content)
+          : `<div class="preview-heading"><span>${previewLabel}</span>${previewNote ? `<small>${previewNote}</small>` : ''}</div>${content}`}</div>
       </div>
       <footer class="inspector-toolbar">
+        ${related ? '<button type="button" data-thread-back>‹ Back to previous source</button>' : `
         <button data-action="open" class="primary">${icon('open')}Open Source</button>
         ${shareable ? '<button data-action="share">Share Link <kbd>Tab</kbd></button>' : ''}
-        <button data-action="unlink" class="destructive">${icon('unlink')}Unlink</button>
+        <button data-action="unlink" class="destructive">${icon('unlink')}Unlink</button>`}
       </footer>
     </section>
     <script>
@@ -511,6 +525,7 @@ export function renderInspectorPanel(resolved, reference, preview, { shareable =
         document.documentElement.style.setProperty('--cited', sourceHighlight);
       }
       const sendAction = (action) => window.webkit?.messageHandlers?.inspector?.postMessage({ action, ...${localPayload} });
+      document.querySelector('[data-thread-back]')?.addEventListener('click', () => history.back());
       document.addEventListener('click', (event) => {
         const button = event.target.closest('[data-action]');
         if (!button) return;
@@ -550,5 +565,6 @@ export function renderInspectorPanel(resolved, reference, preview, { shareable =
       });
     </script>
     ${preview?.kind === 'model-plan' ? `<script type="module">import { bindModelPlans } from '/model-preview.js?v=3'; bindModelPlans(document);</script>` : ''}
+    ${thread ? '<script type="module">import { bindThreadInspector } from "/thread-inspector.js"; bindThreadInspector(document);</script>' : ''}
   `, 'inspector inspector-spatial', { recipientStyle: Boolean(link.view) });
 }

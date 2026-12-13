@@ -82,7 +82,9 @@ export const workspaceSuggestionsMethods = {
       const begun = beingTyped && object.retrievalTokens.find((token) => token.startsWith(beingTyped) && !sharedWords.includes(token));
       if (!sharedWordsEarnCard(begun ? [...sharedWords, begun] : sharedWords, ownWordKeys({ label: object.label }))) return null;
       if (input.documentPath && object.path === input.documentPath) return null;
-      if (!permitted(object)) return null;
+      // A STEP location identifies one feature. Only its grouped measurements
+      // supply numeric completions, avoiding duplicates for repeated holes.
+      if (object.metadata.threadFeature || !permitted(object)) return null;
       const retrieved = retrievalScore({
         coverage: sharedCount / typedWords.length, endsOnMatch,
         intended: (resultIntent && resultType) || (methodIntent && methodType),

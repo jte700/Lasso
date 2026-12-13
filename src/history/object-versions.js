@@ -182,34 +182,16 @@ export class ObjectVersionStore {
 
   /** Resolved object version rows for one file path at a snapshot, without hydrating every object in the folder. */
   forPath(snapshotId, filePath) {
-    const cached = this.sets.get(snapshotId);
-    if (cached) return cached.rows.filter((row) => row.path === filePath);
     const version = this.snapshotVersion(snapshotId);
-    const rows = this.db.prepare(`
-      ${INDEX_CHAIN},
-      versions AS (
-        SELECT v.object_id, v.id AS version_id, c.depth
-        FROM scientific_object_versions v JOIN chain c ON c.id = v.snapshot_id
-        WHERE v.path = ?
-      ),
-      removals AS (
-        SELECT r.object_id, c.depth
-        FROM snapshot_object_removals r JOIN chain c ON c.id = r.snapshot_id
-      ),
-      latest_version AS (
-        SELECT object_id, MIN(depth) AS depth FROM versions GROUP BY object_id
-      ),
-      latest_removal AS (
-        SELECT object_id, MIN(depth) AS depth FROM removals GROUP BY object_id
-      )
-      SELECT o.project_id, o.object_type, o.object_key, v.*
-      FROM latest_version lv
-      JOIN versions vmatch ON vmatch.object_id = lv.object_id AND vmatch.depth = lv.depth
-      JOIN scientific_object_versions v ON v.id = vmatch.version_id
-      JOIN scientific_objects o ON o.id = v.object_id
-      LEFT JOIN latest_removal lr ON lr.object_id = lv.object_id
-      WHERE lr.depth IS NULL OR lv.depth < lr.depth
-    `).all(snapshotId, filePath);
+    // Resolve moves and removals before filtering by path. As in at(), return
+    // the requested snapshot and its file hash even on a warm cache hit.
+    const cached = this.sets.get(snapshotId);
+    const rows = cached ? cached.rows.filter((row) => row.path === filePath)
+      : this.db.prepare(`${RESOLVE_ENTRIES}
+        SELECT ${VERSION_COLUMNS} FROM nearest
+        JOIN scientific_object_versions v ON v.rowid = nearest.version_rowid
+        JOIN scientific_objects o ON o.id = v.object_id WHERE v.path = ?
+        ORDER BY o.object_type, v.label, o.rowid`).all(snapshotId, filePath);
     return rows.map((row) => this.rowAtSnapshot(row, snapshotId, version));
   }
 

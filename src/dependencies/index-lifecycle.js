@@ -1,6 +1,7 @@
 // Building, carrying forward and re-reading a snapshot's object index.
 
 import path from 'node:path';
+import { recordAudioImport } from './thread-audio.js';
 import { transaction } from '../db.js';
 import { HttpError, VersionConflictError } from '../history/errors.js';
 import { isDesignFile } from './drawing-objects.js';
@@ -153,7 +154,7 @@ export const indexLifecycleMethods = {
 
   /** Every object the current reader reads out of a snapshot's files, recording nothing. */
   extractDescriptors(snapshot) {
-    return this.indexDescriptors(this.indexableFiles(snapshot, { indexed: null })).descriptors;
+    return this.indexDescriptors(this.indexableFiles(snapshot, { indexed: null }), { base: snapshot.id }).descriptors;
   },
 
   /**
@@ -238,20 +239,24 @@ export const indexLifecycleMethods = {
     const changedReaders = indexedWith === EXTRACTOR_VERSION ? readersChangedSince(this.readerVersionsAt(previous.id)) : null;
     const readers = changedReaders?.size ? changedReaders : null;
     const kinds = readers ? null : kindsChangedSince(indexedWith);
-    const rereads = readers ? (file) => readers.has(readerFor(file).id) : kinds ? (file) => kinds.has(file.fileType) : null;
+    const { audioImport } = options;
+    const upgrades = readers ? (file) => readers.has(readerFor(file).id) : kinds ? (file) => kinds.has(file.fileType) : null;
+    const rereads = audioImport ? (file) => file.projectFileId === audioImport.file.projectFileId || upgrades?.(file) : upgrades;
     const partial = Boolean(rereads) && versions.canBuildOn(previous.id)
       && !this.objectsAt(projectId, previous.id, ['VARIABLE']).some((object) => object.metadata.dictionary);
     const files = partial ? indexable.filter(rereads) : indexable;
     const reread = new Set(files.map((file) => file.path));
     const carriedPaths = partial ? new Set(previous.files.map((file) => file.path).filter((filePath) => !reread.has(filePath))) : null;
-    const index = yield* this.indexDescriptorSteps(files, { projectId, base: previous.id });
+    const index = yield* this.indexDescriptorSteps(files, { projectId, base: previous.id, audioImport });
     // A file saved while a sliced re-read ran makes a newer version, which
     // this reading does not describe. Read that version instead.
     if (this.timeline.getProject(projectId).currentSnapshotId !== previous.id) {
+      if (audioImport) throw new VersionConflictError(previous.id, this.timeline.getProject(projectId).currentSnapshotId);
       return yield* this.reindexSteps(projectId, actorInput, { ...options, expectedSnapshotId: null });
     }
     yield { phase: 'saving' };
     if (this.timeline.getProject(projectId).currentSnapshotId !== previous.id) {
+      if (audioImport) throw new VersionConflictError(previous.id, this.timeline.getProject(projectId).currentSnapshotId);
       return yield* this.reindexSteps(projectId, actorInput, { ...options, expectedSnapshotId: null });
     }
     const carriedVersions = carriedPaths
@@ -312,6 +317,7 @@ export const indexLifecycleMethods = {
         newSnapshotId = resultingSnapshotId;
         objectCount = this.writeObjectIndex(projectId, resultingSnapshotId, index.descriptors, { carriedPaths });
         // Readers whose files were all read again are current; one with carried files keeps its version.
+        if (audioImport) recordAudioImport(this, resultingSnapshotId, audioImport);
         this.recordReaderVersions(resultingSnapshotId, carriedVersions);
         if (!partial) this.saveIndexSummary(resultingSnapshotId, index.summary);
       });
@@ -384,10 +390,10 @@ export const indexLifecycleMethods = {
       // Tables of any size are read a batch of rows at a time (table-index.js).
       // A deck's size is mostly its pictures; only its slides' text is read.
       // A video's sound is heard from the file; its bytes are not read here.
-      const packaged = ['image', 'pdf', 'document', 'presentation', 'table', 'spreadsheet', 'video'].includes(file.fileType);
+      const packaged = ['image', 'pdf', 'document', 'presentation', 'table', 'spreadsheet', 'video', 'audio'].includes(file.fileType);
       if (file.size > 5_000_000 && !design && !packaged) return false;
       if (!design && !['table', 'spreadsheet', 'code', 'yaml', 'notebook', 'image', 'json', 'text', 'markdown', 'pdf',
-        'document', 'presentation', 'video'].includes(file.fileType)) return false;
+        'document', 'presentation', 'video', 'audio'].includes(file.fileType)) return false;
       return !(file.fileType === 'text' && !['.txt', '.bib', '.ris', '.enw', '.nbib'].includes(path.extname(file.path).toLowerCase()));
     });
   },
@@ -405,7 +411,7 @@ export const indexLifecycleMethods = {
    * after each file. With `base`, an index of `projectId`, the rows without
    * names of each table keep the identities they had there.
    */
-  *indexDescriptorSteps(files, { projectId = null, base = null } = {}) {
+  *indexDescriptorSteps(files, { projectId = null, base = null, audioImport = null } = {}) {
     const descriptors = [];
     const problems = [];
     const counts = new Map();
@@ -413,7 +419,7 @@ export const indexLifecycleMethods = {
     let done = 0;
     for (const file of files) {
       const units = workUnits(file.size);
-      const extracted = yield* withinFile(this.extractedObjectSteps(file),
+      const extracted = yield* withinFile(this.extractedObjectSteps(file, base, audioImport),
         (share) => ({ phase: 'indexing', done: done + share * units, total }));
       const objects = this.withStableRowIdentities(projectId, base, file,
         [...extracted.objects, ...this.recordedDescriptors(file, extracted.objects, extracted)]);
@@ -457,7 +463,7 @@ export const indexLifecycleMethods = {
     let done = 0;
     for (const file of changed) {
       const units = workUnits(file.size);
-      const extracted = yield* withinFile(this.extractedObjectSteps(file),
+      const extracted = yield* withinFile(this.extractedObjectSteps(file, base),
         (share) => ({ phase: 'indexing', done: done + share * units, total }));
       if (extracted.objects.some(isDictionaryVariable)) return null;
       done += units;
@@ -477,7 +483,7 @@ export const indexLifecycleMethods = {
         problems.push(...(known.problems.get(file.path) ?? []));
         continue;
       }
-      const extracted = this.extractedObjects(file);
+      const extracted = this.extractedObjects(file, base);
       const objects = this.withStableRowIdentities(projectId, base, file,
         [...extracted.objects, ...this.recordedDescriptors(file, extracted.objects, extracted)]);
       counts.set(file.path, objects.length);

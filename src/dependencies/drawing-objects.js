@@ -57,7 +57,9 @@ export function drawingDescriptors(file, buffer) {
       anchor: { kind: pdf ? 'drawing-sheet' : 'cad-model', pageNumber: pdf ? page.pageNumber : null, sheetNumber: page.sheetNumber },
       metadata: { ...common, textExcerpt: String(page.text ?? '').slice(0, 20_000), annotationCount: page.annotations.length },
     });
-    for (const annotation of page.annotations) {
+    // Locations identify nominal features individually. Grouped measurement
+    // facts retain their existing keys and remain the source of numeric answers.
+    for (const annotation of page.features ? page.annotations.concat(page.features) : page.annotations) {
       // A LandXML label already says its property in words ("rim elevation"); its attribute name (elevRim) is not added.
       const propertyWords = drawing.format === 'LandXML' ? '' : String(annotation.propertyName ?? '').replace(/([a-z])([A-Z])/g, '$1 $2');
       const label = propertyWords && !annotation.label.toLowerCase().replace(/\s/g, '').includes(propertyWords.toLowerCase().replace(/\s/g, ''))
@@ -70,7 +72,7 @@ export function drawingDescriptors(file, buffer) {
           sheetNumber: page.sheetNumber, identifier: annotation.id, label, bbox: annotation.bbox,
           elementId: annotation.elementId, propertyName: annotation.propertyName, propertySet: annotation.propertySet,
           layer: annotation.layer, stepId: annotation.stepId, propertyStepId: annotation.propertyStepId, featureId: annotation.featureId },
-        metadata: { ...common, ...annotation, variable: label,
+        metadata: { ...common, ...annotation, variable: annotation.threadFeature ? null : label,
           pageNumber: pdf ? page.pageNumber : null,
           measurementBasis: annotation.measurementBasis ?? 'explicit', textExcerpt: annotation.rawText,
           description: `${label}. ${annotation.measurementBasis ?? 'explicit'}; ${/area/.test(annotation.kind) ? 'area square footage square feet square metres' : annotation.kind.replaceAll('_', ' ')}${annotation.searchTerms ? ` ${annotation.searchTerms}` : ''}.` },

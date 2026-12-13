@@ -28,6 +28,8 @@ The first agent run applies migration 026 (two small tables, `agent_evidence` an
 
 ### MCP (Claude Desktop, Claude Code, other MCP hosts)
 
+For STEP feature history, linked requirements, manufacturing records and timed audio, add `--tools lasso,thread`. The [digital thread guide](../digital-thread.md) covers the seven additional read tools and the local demo. Folder scope applies to every linked source.
+
 From a checkout:
 
 ```json

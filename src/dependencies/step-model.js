@@ -473,6 +473,18 @@ function readModel(bytes) {
     return text.length > 320 ? `${text.slice(0, 317)}…` : text;
   };
 
+  // Keep explicit identifiers separate from file-local record numbers. Some
+  // exporters fill ID_ATTRIBUTE with descriptions containing those numbers.
+  // Such values and conflicting assignments cannot identify a revision.
+  const explicitIds = new Map();
+  for (const recordId of ids('ID_ATTRIBUTE')) {
+    const [value, target] = leaf(records.get(recordId), 'ID_ATTRIBUTE');
+    const id = refOf(target);
+    if (!id || typeof value !== 'string' || !value.trim() || value.length > 256 || /#\s*\d/.test(value)) continue;
+    if (explicitIds.has(id) && explicitIds.get(id) !== value.trim()) explicitIds.set(id, null);
+    else explicitIds.set(id, value.trim());
+  }
+
   // Units are resolved per representation context; geometry is normalised to
   // the model unit with the exact declared factor.
   const unitCache = new Map();
@@ -1042,7 +1054,7 @@ function readModel(bytes) {
   const rootName = roots.length === 1 ? definitions.get(roots[0])?.name || null : null;
   const assembly = occurrences.length > 1 ? assemblyExtents(parts, occurrences, rootName) : null;
   return { schema, protocol, originatingSystem, unit, parts, occurrences, rootName, assembly, recordCount: records.size,
-    warnings: [...warnings], recordText };
+    warnings: [...warnings], recordText, explicitIds };
 }
 
 // ── per-part measurement analysis ───────────────────────────────────────────
@@ -1277,6 +1289,30 @@ function radiusClusters(tolerance) {
   };
 }
 
+// Two bores can share a radius and axis without touching. Partition their
+// axial intervals before measuring depth or assigning a feature identity.
+// Split half-faces and adjacent sections of a continuous bore stay together.
+function continuousCylinders(cylinder, part, tolerance) {
+  if (cylinder.faces.length === 1) return [cylinder];
+  const intervals = cylinder.faces.map(face => {
+    let min = Infinity, max = -Infinity;
+    for (const key of face.edgeKeys) {
+      const [low, high] = edgeRange(part.edges.get(key), cylinder.axis);
+      min = Math.min(min, low);
+      max = Math.max(max, high);
+    }
+    return { face, min, max };
+  }).sort((a, b) => a.min - b.min);
+  const sections = [];
+  let end = -Infinity;
+  for (const { face, min, max } of intervals) {
+    if (!sections.length || min > end + tolerance) sections.push({ ...face.surface, faces: [] });
+    sections.at(-1).faces.push(face);
+    end = Math.max(end, max);
+  }
+  return sections;
+}
+
 function analysePart(part, unit) {
   const size = (() => {
     let span = 0;
@@ -1302,7 +1338,7 @@ function analysePart(part, unit) {
     if (match) match.faces.push(face);
     else cylinderIndex.add({ ...surface, faces: [face] });
   }
-  const cylinders = cylinderIndex.clusters;
+  const cylinders = cylinderIndex.clusters.flatMap(cylinder => continuousCylinders(cylinder, part, tolerance));
   part.cylinders = [];
   for (const cylinder of cylinders) {
     const edgeKeys = [...new Set(cylinder.faces.flatMap((face) => face.edgeKeys))];

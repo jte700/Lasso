@@ -20,6 +20,8 @@ const TEXT_EXTENSIONS = new Set(['.txt', '.bib', '.ris', '.enw', '.nbib']);
 
 /** In the order they are asked: the first that accepts a file reads it. */
 export const READERS = Object.freeze([
+  // The audio reader references the original bytes and any transcript imported for this exact recording.
+  { id: 'audio', version: 1, extract: 'audio', accepts: (file) => file.fileType === 'audio' },
   { id: 'video', version: 1, extract: 'video', accepts: (file) => file.fileType === 'video' },
   // Excel 97-2003 workbooks (.xls), read from their binary records.
   // 1: read by the table reader, before they had a reader of their own.
@@ -40,7 +42,8 @@ export const READERS = Object.freeze([
   // 2: labels say a property once, without its attribute name ("rim elevation", not "rim elevation elev Rim").
   { id: 'landxml', version: 3, extract: 'file',
     accepts: (file) => file.fileType === 'xml' || path.extname(file.path).toLowerCase() === '.landxml' },
-  { id: 'design', version: 3, extract: 'file', accepts: (file) => isDesignFile(file) },
+  // 4: STEP nominal features are addressable separately from grouped dimensions.
+  { id: 'design', version: 4, extract: 'file', accepts: (file) => isDesignFile(file) },
   { id: 'document', version: 1, extract: 'file', accepts: (file) => file.fileType === 'document' },
   { id: 'presentation', version: 1, extract: 'file', accepts: (file) => file.fileType === 'presentation' },
   { id: 'code', version: 1, extract: 'file', accepts: (file) => isCodeType(file.fileType) },

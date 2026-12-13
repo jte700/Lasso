@@ -7,6 +7,7 @@ import { csvDelimiter, parseDelimited } from '../history/diff.js';
 import { MAX_IN_MEMORY_PART_BYTES, MAX_WORKBOOK_SHEETS, extractSpreadsheetTables, isLargeSpreadsheet } from './document-extraction.js';
 import { sheetSignatures } from './workbook-parts.js';
 import { deckSlideCache } from './deck-parts.js';
+import { audioDescriptors } from './thread-audio.js';
 import { readerFor } from './readers.js';
 import { runSync } from '../history/work.js';
 import { BlobReleasedError } from '../history/errors.js';
@@ -29,8 +30,8 @@ export const objectExtractionMethods = {
     return extractSpreadsheetTables(buffer, only);
   },
 
-  extractedObjects(file) {
-    return runSync(this.extractedObjectSteps(file));
+  extractedObjects(file, base = null) {
+    return runSync(this.extractedObjectSteps(file, base));
   },
 
   /**
@@ -38,8 +39,11 @@ export const objectExtractionMethods = {
    * file whose bytes were released reads as no objects and says so
    * (`bytesReleased`); an index that already recorded it keeps what it has.
    */
-  *extractedObjectSteps(file) {
+  *extractedObjectSteps(file, base = null, audioImport = null) {
     const reader = readerFor(file);
+    // Two readings of identical bytes can carry different transcript corrections.
+    // Resolve these against their own snapshot before the file extraction cache.
+    if (reader.extract === 'audio') return { objects: audioDescriptors(this.db, file, base, audioImport) };
     const key = JSON.stringify([file.projectFileId, file.path, file.fileType, file.contentHash, reader.id, reader.version]);
     let extracted = this.extractionCache.get(key);
     if (!extracted) {

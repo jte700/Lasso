@@ -224,7 +224,14 @@ final class SourceInspectorPanel: NSObject, WKScriptMessageHandler, WKNavigation
 
     /// A loaded source is shown and no share options cover it, so Tab can share it.
     var canShareFromKeyboard: Bool {
-        isVisible && reference != nil && resolvedSuccessfully && sourceShareable && pendingNavigation == nil
+        // A digital thread link navigates this same panel. Tab must never
+        // share the original citation while a related source is on screen.
+        guard let reference, let url = webView?.url,
+              let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              query.first(where: { $0.name == "reference" })?.value == reference.id,
+              query.first(where: { $0.name == "object" })?.value == reference.objectId,
+              query.first(where: { $0.name == "version" })?.value == reference.versionId else { return false }
+        return isVisible && resolvedSuccessfully && sourceShareable && pendingNavigation == nil
             && !ShareComposerController.shared.isPresented(in: panel)
     }
 

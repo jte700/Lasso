@@ -45,9 +45,9 @@ Civil 3D documents its [supported LandXML exchange objects](https://help.autodes
 ## STEP CAD measurements
 
 Each part (a product definition with B-rep geometry) is measured in its own
-coordinates; parts placed several times are indexed once and record their
-instance count. Every value is exact B-rep geometry with `measurementBasis`
-`geometry`:
+coordinates. A part placed several times is indexed once with its instance
+count. Lasso records dimensions measured from the B-rep with
+`measurementBasis` set to `geometry`.
 
 - **Overall X/Y/Z extent** of each part and of the root assembly. Lines,
   circles, ellipses and B-spline edges are bounded analytically (B-splines are
@@ -57,26 +57,49 @@ instance count. Every value is exact B-rep geometry with `measurementBasis`
   pointed cone whose full extent could exceed the edges makes that axis
   unanswerable; it is omitted with a warning rather than estimated (for example,
   a domed or pointed pin's length).
-- **Holes and cylinders.** Cylindrical faces sharing an axis and radius form one
-  feature, including halves that a writer split. A complete concave cylinder is a
-  hole (diameter and depth); a complete convex one is a cylinder (diameter and
-  length). Concavity comes from the face orientation in a closed solid; surface
-  models are not classified. Partial cylinders (rounds) are reported as arcs.
+- **Holes and cylinders.** Faces sharing an axis and radius form one feature
+  when their axial intervals overlap or touch within the model tolerance.
+  A gap along that axis separates two features. Face orientation in a closed
+  solid distinguishes a complete concave hole (diameter and depth) from a
+  complete convex cylinder (diameter and length). Surface models lack this
+  classification. Partial cylinders (rounds) are reported as arcs.
 - **Arcs.** Circular edges on one circle merge into maximal arcs, so a hole rim
   split into semicircles is not reported as two arcs. Arcs are grouped by radius
   and sweep and indexed with their radius and arc length.
 - **Straight edges.** Distinct straight-edge lengths, excluding seam edges that
   only close a periodic face or join halves of one cylinder.
 
-STEP carries no persistent face or edge names, so a feature's key is its part
-name and geometry (for example `hole:8:10`). Re-exports that renumber records
-keep every key. Overall extents keep their identity when values change; a
-resized hole is a different feature, so a link to the old size reports its
-source as missing instead of silently following another hole. Groups of the same
-kind on one part are capped (16 hole, cylinder and arc sizes; 12 edge lengths)
-and each file indexes at most 4,000 values, keeping extents and holes first.
-AP242 semantic PMI (authored dimensions and tolerances), volume, surface area
-and mass are not indexed.
+**Grouped measurements** keep their existing keys. On a plate with four
+Ø8 mm holes 10 mm deep, `hole:8:10` still selects the four holes together.
+If all four diameters change, a citation to the old size reports a missing
+source. Writing suggestions use these groups. Each file indexes up to 4,000
+values, keeping extents and holes first. AP242 semantic PMI, volume, surface
+area and mass remain outside the measurement index.
+
+## Individual STEP features
+
+The [digital thread](digital-thread.md) adds up to 2,000 individual full
+holes and cylinders per file. Each has its own searchable drawing annotation,
+`feature:` anchor and `metadata.threadFeature`. In the private Source Inspector,
+choose a feature from the list or select its wireframe to highlight it on
+each placement of its part. Each annotation describes the nominal design
+feature. Manufacturing and inspection records describe physical occurrences.
+
+The feature key uses the product ID or part key, the feature kind and a
+directly assigned `ID_ATTRIBUTE` on the surface or face when available.
+Otherwise Lasso uses the bounded cylinder's midpoint and unsigned axis in
+part coordinates, rounded to six decimal places in millimeters and nine
+decimal places for the unit direction. This keeps the anchor stable across
+diameter changes, record renumbering, equivalent units and reversed axes.
+Moving a hole without a persistent identifier leaves it unmatched. Duplicate
+identities get version-specific anchors and are flagged as ambiguous.
+
+Revision comparisons report dimensions in millimeters alongside the source
+values and units. They retain the contributing face numbers for each version,
+including changes from one face to several or vice versa. Geometry signatures
+include the size and neighboring surface types. The confidence scores for
+inferred matches are heuristic. A geometric match supplies no evidence of
+the designer's intent or the machining operation used.
 
 ## Index and retrieval
 

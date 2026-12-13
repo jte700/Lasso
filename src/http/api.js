@@ -7,6 +7,8 @@ import { DEFAULT_EVENT_PAGE } from '../history/service.js';
 import { renderSharePage, renderUnavailable, renderInspectorPanel, renderMenuBarHome } from '../sharing/share-page.js';
 import { buildFullShareDocument, buildInspectorPreview, buildSharedExcerpt, buildSharePreview, isTextPreviewPath } from '../sharing/share-preview.js';
 import { buildModelPreview } from '../dependencies/model-preview.js';
+import { inspectThread } from '../dependencies/digital-thread.js';
+import { threadAudioUrl } from '../dependencies/thread-audio.js';
 import { citedPartModel } from '../sharing/cited-part.js';
 import { buildShareDownload, downloadDisposition } from '../sharing/share-download.js';
 import { conversionFormat, convertedShareDownload, shareConversions } from '../sharing/share-conversion.js';
@@ -28,6 +30,8 @@ import { reviewRoutes } from './review-routes.js';
 import { workspaceRoutes } from './workspace-routes.js';
 import { writingRoutes } from './writing-routes.js';
 import { provenanceRoutes } from './provenance-routes.js';
+import { serveThreadAudio } from './thread-audio.js';
+import { threadRoutes } from './thread-routes.js';
 import { sharedContentReader } from '../sharing/shared-content.js';
 import { navigateTableSource } from '../dependencies/table-navigation.js';
 import { mapObjectRow } from '../dependencies/object-descriptors.js';
@@ -199,12 +203,24 @@ export function createRequestHandler(timeline, rfi, dependencies, config, object
         if (resolved.status !== 'OK') {
           return sendHtml(response, 404, renderUnavailable('NOT_FOUND'));
         }
+        // A shared excerpt never gains access to other source objects. Use
+        // the exact snapshot even if this object version spans multiple files.
+        const related = url.searchParams.get('related') === '1';
+        const local = !url.searchParams.has('share') && request.headers['sec-fetch-site'] !== 'cross-site'
+          && hasValidApiToken(request, config.apiToken);
+        if ((!local && ['AUDIO', 'AUDIO_SEGMENT'].includes(resolved.source.metadata?.componentType))
+          || (related && (versionId !== resolved.internal.versionId || askedSnapshotId !== resolved.internal.snapshotId))) {
+          return sendHtml(response, 404, renderUnavailable('NOT_FOUND'));
+        }
+        const row = local && timeline.objectVersions.at(resolved.internal.snapshotId, objectId);
+        const source = row && mapObjectRow(row);
+        const thread = source ? inspectThread(dependencies, source) : null;
         let preview = null;
         try {
           const found = timeline.snapshotFile(resolved.internal.snapshotId, resolved.internal.filePath);
           // A video plays from its stored file, at the moment the link cites; its bytes are not read here.
           const video = found?.fileType === 'video' ? found : null;
-          const file = video ? null : found;
+          const file = video || found?.fileType === 'audio' ? null : found;
           const content = file ? timeline.blobs.get(file.contentHash) : null;
           preview = video ? dependencies.videoInspectorPreview(video, resolved.source, url.searchParams.get('time'),
             `/api/dependency-objects/${encodeURIComponent(objectId)}/video${pinnedQuery(versionId, resolved, askedSnapshotId)}`)
@@ -223,13 +239,21 @@ export function createRequestHandler(timeline, rfi, dependencies, config, object
             preview.slidesQuery = pinnedQuery(versionId, resolved, askedSnapshotId);
           }
         } catch { preview = null; }
-        preview = await resolvedModelPreview(resolved) ?? preview;
+        if (thread?.node.audio) {
+          preview = { kind: 'audio', audio: thread.node.audio };
+        } else if (source?.metadata?.componentType === 'AUDIO') {
+          preview = { kind: 'recording', fileUrl: threadAudioUrl(source) };
+        } else if (thread?.features.length) {
+          preview = await dependencies.sourceModelPreview({ ...source, pickFeatures: true }) ?? preview;
+        } else {
+          preview = await resolvedModelPreview(resolved) ?? preview;
+        }
         const shared = await inspectedShare(url.searchParams.get('share'), objectId);
         // A word inserted with ⇧⌘⏎ already is its link, so it offers no other.
-        const shareable = !shared && offeredShareScopes(resolved.internal.filePath, resolved.source.anchor).length > 0;
+        const shareable = !related && !shared && offeredShareScopes(resolved.internal.filePath, resolved.source.anchor).length > 0;
         // The Mac app reads this before the page loads, so Tab never offers a link the page does not.
-        return sendHtml(response, 200, renderInspectorPanel(resolved, referenceId, preview, { shareable, shared }),
-          { 'x-lasso-shareable': shareable ? '1' : '0' });
+        return sendHtml(response, 200, renderInspectorPanel(resolved, referenceId, preview, { shareable, shared, thread, related }),
+          { ...(thread ? WORKSPACE_PAGE_HEADERS : {}), 'x-lasso-shareable': shareable ? '1' : '0' });
       }
 
       if (request.method === 'GET' && pathname === '/api/health') {
@@ -240,6 +264,8 @@ export function createRequestHandler(timeline, rfi, dependencies, config, object
       if (writing && await writingRoutes({ request, response, pathname, writing })) return;
       if (reviews && await reviewRoutes({ request, response, url, pathname, reviews })) return;
       if (authorship && await provenanceRoutes({ request, response, url, pathname, authorship })) return;
+      if (await serveThreadAudio({ request, response, pathname, url, objectShares, timeline, dependencies })) return;
+      if (terminal && await threadRoutes({ request, response, pathname, terminal, dependencies })) return;
       if (await passageRoutes({ request, response, url, pathname, timeline, dependencies, objectShares })) return;
       if (await sheetRoutes({ request, response, url, pathname, timeline, dependencies, objectShares })) return;
       if (connections && await connectionRoutes({ request, response, url, pathname, connections, workspace })) return;

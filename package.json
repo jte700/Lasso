@@ -13,6 +13,7 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning src/server.js",
     "cli": "node --disable-warning=ExperimentalWarning src/cli/main.js",
+    "demo:thread": "node --disable-warning=ExperimentalWarning scripts/demo-digital-thread.mjs",
     "test": "node --disable-warning=ExperimentalWarning --test",
     "test:watch": "node --disable-warning=ExperimentalWarning --test --watch",
     "bench": "node --disable-warning=ExperimentalWarning scripts/benchmark.mjs && node scripts/render-benchmark-charts.mjs",

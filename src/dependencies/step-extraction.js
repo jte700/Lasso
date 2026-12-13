@@ -2,6 +2,7 @@
 // B-rep measurement in the file's declared length unit, scoped to a named part.
 import { createHash } from 'node:crypto';
 import { readStepModel, stepFeatures, formatLength, formatDegrees } from './step-model.js';
+import { individualStepFeatures, stepFeatureAnnotation } from './step-correspondence.js';
 
 const MAX_FACTS = 4_000;
 const MAX_CACHE_ENTRIES = 8;
@@ -143,6 +144,10 @@ export function extractStepDocument(buffer) {
   ranked.sort((a, b) => a.tier - b.tier);
   if (ranked.length > MAX_FACTS) warnings.push(`STEP measurement index limited to ${MAX_FACTS.toLocaleString('en-US')} values; smaller features were omitted.`);
   const annotations = ranked.slice(0, MAX_FACTS).map((entry) => entry.annotation);
+  const individual = individualStepFeatures(model, key);
+  if (individual.omitted) warnings.push(`${individual.omitted} individual features exceeded the STEP feature index limit.`);
+  const features = individual.byPart.flatMap((items, index) =>
+    items.map(item => stepFeatureAnnotation(item, model, instances.get(index) ?? 0)));
   if (!annotations.length && unitLabel) warnings.push('No measurable solid geometry was found. Export solid bodies with their B-rep faces and edges.');
   const partLines = model.parts.slice(0, 200).map((part, index) => {
     const size = part.extents.length === 3 && part.extents.every((extent) => extent.exact)
@@ -156,7 +161,7 @@ export function extractStepDocument(buffer) {
     pages: [{ pageNumber: null, sheetNumber: null, title,
       text: [`${model.protocol ?? 'STEP'} CAD model · ${model.schema} · ${plural(model.parts.length, 'part')} · ${plural(model.occurrences.length, 'instance')} · ${plural(annotations.length, 'measurement')}`,
         ...partLines].join('\n'),
-      annotations }] };
+      annotations, features }] };
   cache.set(key, result);
   while (cache.size > MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value);
   return structuredClone(result);

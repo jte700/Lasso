@@ -1,4 +1,5 @@
 import { buildSharePreview } from '../sharing/share-preview.js';
+import { ThreadView } from '../dependencies/digital-thread.js';
 // The read layer every terminal command shares.
 //
 // It owns no data. Every answer here is assembled from the same tables the
@@ -139,6 +140,8 @@ export class DependencyGraph {
   project(projectId) { return this.timeline.getProject(projectId); }
 
   currentSnapshotId(projectId) { return this.project(projectId).currentSnapshotId; }
+
+  digitalThread(projectId, options) { return new ThreadView(this.dependencies, projectId, options); }
 
   // ── the addressable index ────────────────────────────────────────────────
 

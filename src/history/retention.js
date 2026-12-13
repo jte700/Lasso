@@ -72,6 +72,7 @@ const PINNED_SNAPSHOTS = `SELECT s.id, s.project_id AS projectId, s.version FROM
 // Bytes named directly by their hash.
 const PINNED_HASHES = `SELECT content_hash AS hash FROM agent_evidence
   UNION SELECT content_hash FROM agent_bindings
+  UNION SELECT content_hash FROM thread_audio_imports
   UNION SELECT source_content_hash FROM document_edit_layer_versions
   UNION SELECT v.content_hash FROM object_share_grants g JOIN scientific_object_versions v ON v.id = g.object_version_id`;
 
