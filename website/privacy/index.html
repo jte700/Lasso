@@ -14,12 +14,8 @@
 <meta name="twitter:card" content="summary">
 <meta name="twitter:site" content="@typelasso">
 <link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml">
-<script>/* light or dark follows the system setting, and keeps in step if it changes */
-(function(){var d=document.documentElement,m=matchMedia('(prefers-color-scheme: light)');try{localStorage.removeItem('lasso.theme')}catch(e){}var apply=function(){var t=m.matches?'light':'dark';d.dataset.theme=t;var c=document.querySelector('meta[name=theme-color]');if(c)c.content=t==='light'?'#ffffff':'#0b0b0a'};apply();m.addEventListener('change',function(){apply();document.dispatchEvent(new CustomEvent('lasso:theme'))})})();
-['pagereveal','pageswap'].forEach(function(n){addEventListener(n,function(e){var v=e.viewTransition;if(v){v.ready.catch(function(){});v.finished.catch(function(){})}})})</script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap">
+<script src="/assets/js/theme.js"></script>
+<link rel="stylesheet" href="/assets/css/fonts.css">
 <link rel="stylesheet" href="/assets/css/site.css">
 <link rel="stylesheet" href="/assets/css/trial.css">
 <link rel="stylesheet" href="/assets/css/pages.css">
@@ -49,43 +45,47 @@
 <main id="main">
 
 
-<section class="page-hero"><div class="wrap"><nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="/">Home</a></li><li aria-current="page">Privacy</li></ol></nav><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://www.mylasso.ca/"},{"@type":"ListItem","position":2,"name":"Privacy","item":"https://www.mylasso.ca/privacy/"}]}</script><p class="eyebrow">Privacy</p><h1 class="h1 split-words"><span class="w"><span style="--wi:0">Privacy</span></span> <span class="w"><span style="--wi:1">policy</span></span></h1><p class="lead">Last updated 17 November 2026. The short version: Lasso the app works on your machine. It sends nothing unless you create a share link or hand a prompt to an AI writer you chose. This website collects only what you type into the waitlist.</p></div></section>
+<section class="page-hero"><div class="wrap"><nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="/">Home</a></li><li aria-current="page">Privacy</li></ol></nav><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://www.mylasso.ca/"},{"@type":"ListItem","position":2,"name":"Privacy","item":"https://www.mylasso.ca/privacy/"}]}</script><p class="eyebrow">Privacy</p><h1 class="h1 split-words"><span class="w"><span style="--wi:0">Privacy</span></span> <span class="w"><span style="--wi:1">policy</span></span></h1><p class="lead">Last updated 14 December 2026. The short version: Lasso indexes and suggests locally on your computer. Your files stay on your machine unless you publish a share link, send a prompt to an AI writer you chose, or expose folders to a local MCP agent. This website handles the waitlist, optional Lasso accounts, and temporary share links.</p></div></section>
 <section class="section section--tight" style="padding-top:0"><div class="wrap prose">
   <h2 id="who">Who we are</h2>
-  <p>Lasso is operated from Ontario, Canada. For anything about this policy or your information, write to <a href="mailto:support@mylasso.ca">support@mylasso.ca</a>.</p>
+  <p>Lasso is operated from Ontario, Canada. For anything about this policy, your account, or your information, write to <a href="mailto:support@mylasso.ca">support@mylasso.ca</a>. <em>(Note: replace with your registered legal entity name and mailing address prior to public launch.)</em></p>
 
   <h2 id="app">The Lasso app</h2>
   <ul>
-    <li><b>Your files stay on your machine.</b> Lasso reads the folders you choose and keeps its index, version history and settings in a local library on your computer. Indexing, ranking and suggestions run locally, and no language model is involved in them.</li>
-    <li><b>No account, no telemetry.</b> The app does not require an account and does not send us your files, your typing, usage analytics or crash reports.</li>
-    <li><b>Accessibility access.</b> On a Mac, Lasso asks for Accessibility permission so it can read the text before your caret and insert what you accept. That text is used on your machine to find suggestions and is not sent to us.</li>
-    <li><b>Share links.</b> A share link is created only when you ask for one, for the scope you pick: the cited part, the whole document, or a redacted copy. A snapshot of only that part is stored privately on mylasso.ca and deleted when the link expires, at most 48 hours after it is made. You can stop sharing a link sooner in The Loop.</li>
-    <li><b>AI writers.</b> The AI writer is off until you choose one. If you choose ChatGPT and hand it a prompt, Lasso sends that prompt, and the values and passages the writer looks up in the folders suggestions come from, to ChatGPT through the ChatGPT app on your Mac and your own account. OpenAI handles that data under its own terms.</li>
-    <li><b>Connected apps.</b> If you connect Outlook, Google Calendar, Notion or the Calendar app, Lasso signs in on the provider's own page and reads the items you allow, onto your machine. Those providers handle your data under their own policies. You can disconnect at any time.</li>
-    <li><b>Lasso MCP.</b> When you connect an AI agent, it can ask for evidence from the folders you name with <code>--scope</code>. What Lasso returns goes to that agent and its provider, under their terms. Credential files and anything you excluded stay out.</li>
+    <li><b>Your files stay on your machine.</b> Lasso reads the folders you choose and keeps its index, version history and settings in a local library on your computer (protected by your operating system's disk encryption such as FileVault or BitLocker). Indexing, ranking and suggestions run locally, and no language model is involved in them. Credential files (such as <code>.env</code>, private keys and <code>credentials.*</code>) are excluded.</li>
+    <li><b>Optional edits only when you ask.</b> Indexing never modifies your files. Lasso writes to a file only when you explicitly apply a change in Review Changes or explicitly enable Word (<code>.docx</code>) AI provenance records in Settings.</li>
+    <li><b>No analytics or crash telemetry.</b> The app does not send us your files, your typing, usage analytics or crash reports. If you sign in to a Lasso account, the app checks your session status with <code>mylasso.ca</code> at launch and when you manage your account.</li>
+    <li><b>System permissions (macOS &amp; Windows).</b> Depending on the features you enable, Lasso may ask for Accessibility and Input Monitoring (to read text before your caret and insert accepted suggestions), Screen Recording (to locate the caret inside browser editors like Google Docs), Microphone (to animate the dictation level meter; audio is never recorded or sent), Calendar access (if you connect Apple Calendar), Automation/Apple Events (to jump to a cited cell, page or timestamp when you open a source), and Removable Volumes (if you add an external drive). Lasso also watches the clipboard locally to recognize pasted AI text and link sources. All of these run locally on your machine.</li>
+    <li><b>Share links.</b> Publishing a hosted share link requires a signed-in Lasso account and happens only when you ask, for the scope you pick (the cited part, the whole document, a redacted copy, or a marked copy). A snapshot of only that part is stored on <code>mylasso.ca</code> and deleted when the link expires, at most 48 hours after it is made. You can revoke any link sooner in The Loop.</li>
+    <li><b>AI writers.</b> AI writing is off until you choose a writer (ChatGPT via Codex, Claude via Claude Code, or GitHub Copilot CLI). When you submit a prompt, Lasso sends that prompt — along with the values and passages the writer looks up in your active folders (excluding credential files and excluded paths) — through your own installed CLI and account with OpenAI, Anthropic, or GitHub/Microsoft, under their respective terms.</li>
+    <li><b>Connected apps &amp; cloud drives.</b> If you connect Outlook, Google Calendar, Google Drive, OneDrive/SharePoint, Dropbox, Notion, iCloud Drive, or the Calendar app, Lasso signs in on the provider's own page and downloads read-only local copies onto your machine for indexing. Those providers handle your data under their own policies, and you can disconnect at any time.</li>
+    <li><b>AI coding-tool hooks &amp; Lasso MCP.</b> Installing AI tool hooks (Claude Code, Codex, Gemini CLI, Antigravity, Cursor, Copilot CLI) is opt-in in Settings; when enabled, hooks record AI edits only within folders you follow in Lasso. When you connect an AI agent via Lasso MCP, only evidence from the folders you name with <code>--scope</code> is returned to that agent, excluding credential files and excluded paths.</li>
   </ul>
 
   <h2 id="site">This website</h2>
+  <h3>Lasso accounts</h3>
+  <p>If you create a Lasso account on <code>mylasso.ca/account/</code>, we store your <b>email address</b>, <b>display name</b>, a salted <code>scrypt</code> hash of your password, active <b>sessions</b> (including your computer's device name when you sign in from the desktop app, approximate country, and last-seen timestamp), and a security audit log of sign-ins and session changes. Web sign-ins set a strictly necessary, HttpOnly session cookie (<code>__Host-lasso_account</code>, valid for 30 days); desktop app sign-ins issue a revocable token stored encrypted on your computer (valid for 365 days). You can revoke sessions or permanently delete your account at any time from <code>/account/</code>.</p>
   <h3>The waitlist</h3>
-  <p>If you join the waitlist we collect your <b>name</b>, <b>email address</b> and the <b>platform</b> you chose. With the signup we also store the page you signed up from, the time, and the country your connection appears to come from. We use this to email you once when you join and, later, with a download link, and to plan which builds to release first. We do not send newsletters and we do not sell or rent this information.</p>
-  <p>Your IP address is used for an hour to limit repeated signups, then discarded.</p>
+  <p>If you join the waitlist we collect your <b>name</b>, <b>email address</b> and the <b>platform</b> you chose, along with the page you signed up from, the time, and approximate country. We use this to email you once when you join and later with a download link, and to plan builds. We do not send newsletters and we do not sell or rent this information.</p>
+  <h3>IP addresses &amp; rate limiting</h3>
+  <p>Your IP address is used temporarily for abuse prevention and rate limiting (up to 1 hour for waitlist and share links; up to 24 hours in our account rate-limit store) and then discarded.</p>
   <h3>Storage in your browser</h3>
-  <p>The site keeps a few items in your browser's own storage: your light or dark theme, the positions of the calculator sliders, a copy of the benchmark figures, and a one-visit key that prevents duplicate signups. These never leave your device, and clearing your browser data removes them. There are no advertising or tracking cookies and no third-party analytics.</p>
-  <p>Where the browser supports it, a service worker keeps a copy of the site's own pages so they load quickly and work offline.</p>
+  <p>The site uses your browser's local storage for non-tracking UI state (calculator slider positions, cached benchmark figures, and a one-visit key that prevents duplicate waitlist signups). Fonts and scripts are self-hosted on <code>mylasso.ca</code> — there are no third-party font CDNs, no advertising or tracking cookies, and no third-party analytics. A service worker caches public marketing pages (never <code>/api/</code>, <code>/d/</code>, or <code>/account/</code>) for faster loading.</p>
 
   <h2 id="processors">Who processes it for us</h2>
   <ul>
-    <li><b>Vercel</b> hosts this website and, like any host, handles request logs.</li>
-    <li><b>Upstash</b> stores waitlist entries and share-link snapshots.</li>
-    <li><b>Our email provider</b> delivers the waitlist emails and the codes that confirm an account's address.</li>
+    <li><b>Vercel</b> hosts this website and serverless API routes and processes standard edge/request logs.</li>
+    <li><b>Neon (Postgres)</b> stores Lasso account records, active sessions, verification codes, and account rate-limit counters.</li>
+    <li><b>Upstash (Redis)</b> stores waitlist entries, rate-limit counters, and temporary hosted share-link snapshots.</li>
+    <li><b>Resend</b> delivers waitlist emails and account verification / password-reset codes.</li>
   </ul>
   <p>These providers may process information in Canada, the United States or other countries.</p>
 
   <h2 id="keep">How long we keep it</h2>
-  <p>Waitlist entries are kept until you receive your download link and for up to twelve months after, unless you ask us to delete them sooner. Codes we email for an account expire after ten minutes. Share-link snapshots are deleted when the link expires, within 48 hours.</p>
+  <p>Account data is kept while your account is active and deleted immediately when you delete your account at <code>/account/</code>. Waitlist entries are kept until you receive your download link and for up to twelve months after, unless you delete them sooner. Emailed verification and reset codes expire after ten minutes. Share-link snapshots expire automatically within 48 hours (or immediately upon revocation).</p>
 
   <h2 id="rights">Your choices</h2>
-  <p>You can ask to see, correct or delete your waitlist entry by writing to <a href="mailto:support@mylasso.ca">support@mylasso.ca</a>; we answer within 30 days. Right after signing up, the Undo button removes your entry at once. Depending on where you live, you may have further rights under laws such as PIPEDA, the GDPR or the CCPA, including the right to complain to your privacy regulator.</p>
+  <p>You can manage or delete your account directly at <a href="/account/">mylasso.ca/account/</a>, or ask to see, correct or delete your waitlist or account data by writing to <a href="mailto:support@mylasso.ca">support@mylasso.ca</a>; we answer within 30 days. Right after joining the waitlist, the Undo button removes your entry at once. Depending on where you live, you may have further rights under laws such as PIPEDA, the GDPR or the CCPA, including the right to complain to your privacy regulator.</p>
 
   <h2 id="children">Children</h2>
   <p>Lasso is not directed at children under 13 and we do not knowingly collect their information.</p>

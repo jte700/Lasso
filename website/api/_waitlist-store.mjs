@@ -10,7 +10,7 @@
 //   waitlist:mailed:<email>  set once the welcome email goes out (1 hour), so joining, undoing and joining again sends one
 //   waitlist:rl:<ip>         requests from one address this hour (rate limit)
 
-import { letter } from '../lib/accounts/mail.mjs';
+import { letter } from './_lib/accounts/mail.mjs';
 
 // Each platform, as the form and the email name it.
 export const PLATFORMS = new Map([['mac-arm', 'macOS on Apple silicon'], ['mac-intel', 'macOS on Intel'], ['windows', 'Windows']]);

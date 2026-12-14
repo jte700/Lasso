@@ -1,0 +1,69 @@
+THIRD-PARTY SOFTWARE NOTICES AND INFORMATION
+
+Lasso incorporates or bundles components from the following third-party
+open-source projects. Each component remains subject to its own license terms.
+
+-------------------------------------------------------------------------------
+1. web-ifc (Mozilla Public License 2.0)
+-------------------------------------------------------------------------------
+Package: web-ifc (0.0.78)
+License: Mozilla Public License, v. 2.0 (MPL-2.0)
+Source Code Availability (MPL-2.0 Section 3.2(a) & 3.6):
+  Upstream source code for web-ifc is publicly available at:
+  https://github.com/ThatOpen/engine_web-ifc
+  Full license text: https://mozilla.org/MPL/2.0/
+  The unmodified MPL-2.0 files are bundled under node_modules/web-ifc.
+
+-------------------------------------------------------------------------------
+2. Node.js Runtime (MIT License)
+-------------------------------------------------------------------------------
+Copyright Node.js contributors. All rights reserved.
+License: MIT (see bundled node/LICENSE or runtime/NODE-LICENSE.txt).
+Source: https://nodejs.org/
+
+-------------------------------------------------------------------------------
+3. JavaScript Dependencies
+-------------------------------------------------------------------------------
+- polygon-clipping (0.15.7) — MIT License
+  https://github.com/mfogel/polygon-clipping
+- splaytree — MIT License
+  https://github.com/w8r/splay-tree
+- robust-predicates — Unlicense / Public Domain
+  https://github.com/mourner/robust-predicates
+- pdfjs-dist (6.4.299) — Apache License 2.0
+  https://github.com/mozilla/pdf.js
+- @napi-rs/canvas (1.0.11) — MIT License
+  https://github.com/Brooooooklyn/canvas
+- pg (8.23.1, website) — MIT License
+  https://github.com/brianc/node-postgres
+- Three.js (0.170.0, website) — MIT License
+  Copyright 2010-2024 Three.js Authors
+  https://github.com/mrdoob/three.js
+
+-------------------------------------------------------------------------------
+4. Fonts, Icons & UI Assets
+-------------------------------------------------------------------------------
+- Figtree Typeface — SIL Open Font License 1.1 (OFL-1.1)
+  Copyright 2022 The Figtree Project Authors
+  https://github.com/erikdkennedy/figtree
+- open-bot-avatar — MIT License
+  See bundled Mascot/LICENSE.open-bot-avatar.
+- Lucide Icons — ISC License
+  Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as
+  part of Feather (MIT License). All other copyright (c) for Lucide are held
+  by Lucide Contributors 2022.
+  Permission to use, copy, modify, and/or distribute this software for any
+  purpose with or without fee is hereby granted, provided that the above
+  copyright notice and this permission notice appear in all copies.
+  https://lucide.dev/
+- GitHub Primer Octicons — MIT License
+  Copyright (c) GitHub, Inc.
+  https://github.com/primer/octicons
+- Kokonut UI (AI Text Loading animation inspiration) — MIT License
+  https://kokonutui.com/
+
+-------------------------------------------------------------------------------
+5. Windows Runtime Component
+-------------------------------------------------------------------------------
+- Microsoft.Web.WebView2 — Microsoft Software License Terms
+  Copyright (c) Microsoft Corporation.

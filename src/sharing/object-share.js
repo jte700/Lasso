@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
+import { isSecretPath } from '../agent/scope.js';
 import { HttpError } from '../history/errors.js';
 import { fullTextLayout } from './text-layout.js';
 import { csvDelimiter } from '../history/diff.js';
@@ -434,6 +435,7 @@ const isPlanDrawingPath = (filePath) => /\.(?:ifc|dxf)$/i.test(filePath ?? '');
  * @returns {string[]}
  */
 export function offeredShareScopes(filePath, anchor = null) {
+  if (isSecretPath(filePath)) return [];
   // A video is sent whole: a sentence of it is a moment to start at, not a part to cut out.
   if (detectFileType(filePath) === 'video') return ['DOCUMENT'];
   const marked = isMarkablePath(filePath) ? ['MARKED'] : [];

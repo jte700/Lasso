@@ -69,7 +69,7 @@ class CredentialStore {
 }
 
 export class ConnectionService {
-  constructor({ db, timeline, dependencies, workspace, config, fetchImpl = (...args) => fetch(...args) }) {
+  constructor({ db, timeline, dependencies, workspace, config, fetchImpl = globalThis.fetch }) {
     this.db = db;
     this.timeline = timeline;
     this.dependencies = dependencies;

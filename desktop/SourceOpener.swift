@@ -112,7 +112,7 @@ enum AssistOpenScriptRunner {
 /// the file and enters the page number, the steps a person would take.
 final class PreviewPageNavigator {
     private static let bundleID = "com.apple.Preview"
-    private static let queue = DispatchQueue(label: "com.jte700.lasso.preview-page", qos: .userInitiated)
+    private static let queue = DispatchQueue(label: "ca.mylasso.app.preview-page", qos: .userInitiated)
     private static let pollInterval: TimeInterval = 0.15
     /// Long enough for Preview to launch and lay out a large PDF.
     private static let patience: TimeInterval = 12

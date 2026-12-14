@@ -5,6 +5,7 @@
 //  described in exactly one place.
 
 import Cocoa
+import UniformTypeIdentifiers
 import WebKit
 
 private final class InspectorWebView: WKWebView {
@@ -350,6 +351,7 @@ final class SourceInspectorPanel: NSObject, WKScriptMessageHandler, WKNavigation
     private func existingPanel() -> NSPanel {
         if let panel { return panel }
         let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController.add(self, name: "inspector")
         // The persistent native close button also works before navigation
         // commits and on server error pages. Keep the page's header spacing.
@@ -424,6 +426,47 @@ final class SourceInspectorPanel: NSObject, WKScriptMessageHandler, WKNavigation
         return created
     }
 
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let target = navigationAction.request.url else { decisionHandler(.cancel); return }
+        if target.absoluteString == "about:blank" { decisionHandler(.allow); return }
+        guard let serverURL,
+              target.scheme == serverURL.scheme,
+              target.host == serverURL.host,
+              target.port == serverURL.port,
+              target.path == "/inspect" else {
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    private static let blockedOpenExtensions: Set<String> = [
+        "app", "command", "workflow", "terminal", "sh", "zsh", "bash", "csh",
+        "scpt", "scptd", "osa", "applescript", "action", "pkg", "mpkg", "dmg",
+        "prefpane", "plugin", "bundle", "kext", "jar", "py", "rb", "pl",
+    ]
+
+    private static func isSafeOpenTarget(_ url: URL, expectedRelativePath: String) -> Bool {
+        let standardized = url.standardizedFileURL
+        guard standardized.isFileURL else { return false }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: standardized.path, isDirectory: &isDirectory),
+              !isDirectory.boolValue else { return false }
+        let normalizedRelative = expectedRelativePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !normalizedRelative.isEmpty,
+              !normalizedRelative.contains(".."),
+              standardized.path.hasSuffix("/" + normalizedRelative) else { return false }
+        let ext = standardized.pathExtension.lowercased()
+        if blockedOpenExtensions.contains(ext) { return false }
+        if let type = UTType(filenameExtension: ext),
+           type.conforms(to: .executable) || type.conforms(to: .application) || type.conforms(to: .unixExecutable)
+            || type.conforms(to: .script) || type.conforms(to: .package) {
+            return false
+        }
+        return true
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
         if navigationResponse.isForMainFrame,
@@ -484,13 +527,15 @@ final class SourceInspectorPanel: NSObject, WKScriptMessageHandler, WKNavigation
         switch action {
         case "open":
             if let sourcePath = payload["absolutePath"] as? String,
-               (sourcePath as NSString).isAbsolutePath,
-               FileManager.default.fileExists(atPath: sourcePath),
-               AssistSourceOpener.open(URL(fileURLWithPath: sourcePath), at: AssistOpenTarget(json: payload["openAt"])) {
-                RecommendationUsageClient.recordResolvedOpen(serverURL: serverURL, objectId: reference.objectId)
-            } else {
-                onOpenSource?(reference)
+               (sourcePath as NSString).isAbsolutePath {
+                let targetURL = URL(fileURLWithPath: sourcePath).standardizedFileURL
+                if Self.isSafeOpenTarget(targetURL, expectedRelativePath: reference.sourcePath),
+                   AssistSourceOpener.open(targetURL, at: AssistOpenTarget(json: payload["openAt"])) {
+                    RecommendationUsageClient.recordResolvedOpen(serverURL: serverURL, objectId: reference.objectId)
+                    return
+                }
             }
+            onOpenSource?(reference)
         case "share": if sourceShareable { onShare?(reference) }
         case "unlink": onUnlink?(reference); hide()
         case "close": hide()

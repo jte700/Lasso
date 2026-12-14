@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -53,9 +54,11 @@ public sealed class AssistController : IDisposable
     public event EventHandler<SourceOpenRequestedEventArgs>? OpenSourceRequested;
     public event EventHandler? ReferenceRecorded;
 
-    public AssistController(Uri serverUrl)
+    public AssistController(Uri serverUrl, string? apiToken = null)
     {
         client = new HttpClient(new HttpClientHandler { UseProxy = false }) { BaseAddress = serverUrl, Timeout = TimeSpan.FromSeconds(8) };
+        if (!string.IsNullOrEmpty(apiToken))
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiToken);
         keyboardCallback = Keyboard;
         focusCallback = (_, _, _, _, _, _, _) => dispatcher.BeginInvoke(new Action(() => { if (!disposed) { Dismiss(); highlights.Hide(); } }));
         debounce.Tick += async (_, _) => { debounce.Stop(); await PredictAsync(); };

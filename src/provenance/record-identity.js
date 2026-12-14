@@ -17,7 +17,7 @@ const KEY_FILE = 'identity.json';
 const SETTINGS_FILE = 'settings.json';
 const LONGEST_NAME = 60;
 
-export const DEFAULT_RECORD_SETTINGS = Object.freeze({ carry: true, includePrompts: false, unverified: true, pastedAtOnce: true, chatgptLinks: true, recordOnly: false });
+export const DEFAULT_RECORD_SETTINGS = Object.freeze({ carry: false, includePrompts: false, unverified: true, pastedAtOnce: true, chatgptLinks: true, recordOnly: false });
 /** The switches for text no AI record explains: words added where no Lasso was recording, words pasted at once, links ChatGPT cited. */
 /** Record only: AI writing is recorded and Word documents signed, but nothing is indexed for suggestions. */
 const UNRECORDED_SWITCHES = ['unverified', 'pastedAtOnce', 'chatgptLinks', 'recordOnly'];

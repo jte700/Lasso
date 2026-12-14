@@ -28,31 +28,20 @@
 <meta name="twitter:image" content="https://www.mylasso.ca/og/preview.png?v=2">
 <meta name="twitter:site" content="@typelasso">
 <link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml">
-<script>/* light or dark follows the system setting, and keeps in step if it changes */
-(function(){var d=document.documentElement,m=matchMedia('(prefers-color-scheme: light)');try{localStorage.removeItem('lasso.theme')}catch(e){}var apply=function(){var t=m.matches?'light':'dark';d.dataset.theme=t;var c=document.querySelector('meta[name=theme-color]');if(c)c.content=t==='light'?'#ffffff':'#0b0b0a'};apply();m.addEventListener('change',function(){apply();document.dispatchEvent(new CustomEvent('lasso:theme'))})})();
-['pagereveal','pageswap'].forEach(function(n){addEventListener(n,function(e){var v=e.viewTransition;if(v){v.ready.catch(function(){});v.finished.catch(function(){})}})})</script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap">
+<script src="/assets/js/theme.js"></script>
+<link rel="stylesheet" href="/assets/css/fonts.css">
 <link rel="stylesheet" href="/assets/css/site.css">
 <link rel="stylesheet" href="/assets/css/trial.css">
 <link rel="stylesheet" href="/assets/css/pages.css">
 <link rel="stylesheet" href="/assets/css/showcase.css">
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
-<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js" crossorigin>
+<link rel="modulepreload" href="/assets/js/vendor/three/three.module.min.js">
 <script defer src="/assets/js/data.js"></script>
 <script defer src="/assets/js/core.js"></script>
 <script defer src="/assets/js/sheet.js"></script>
 <script defer src="/assets/js/ui.js"></script>
 <script defer src="/assets/js/media.js"></script>
 <script defer src="/assets/js/carousel.js"></script>
-<script type="module">
-  import { mountMascot } from '/assets/js/mascot3d.js';
-  document.querySelectorAll('[data-mascot]').forEach((host) => {
-    mountMascot(host, { start: Number(host.dataset.start || 0) });
-    host.classList.add('ready');
-  });
-</script>
+<script type="module" src="/assets/js/mascot-init.js"></script>
 </head>
 <body class="trial home">
 <a class="sr" href="#main">Skip to content</a>

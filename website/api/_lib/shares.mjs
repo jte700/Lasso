@@ -93,8 +93,10 @@ function validate(body, now) {
 }
 
 function ownerKey(request) {
-  const value = request.headers.get('authorization')?.replace(/^Bearer /, '');
-  return OWNER.test(value ?? '') ? hash(value) : null;
+  const header = request.headers.get('authorization');
+  if (!header || !header.startsWith('Bearer ')) return null;
+  const value = header.slice(7);
+  return OWNER.test(value) ? hash(value) : null;
 }
 const sameHash = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length === 64 && b.length === 64
   && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -109,17 +111,22 @@ record.revoked = true
 redis.call('SET', KEYS[1], cjson.encode(record), 'KEEPTTL')
 return 1`;
 
-export function createShareHandlers({ run = redis(), now = Date.now } = {}) {
-  async function rateLimit(request) {
+export function createShareHandlers({ run = redis(), now = Date.now, authenticate = null } = {}) {
+  function clientIp(request) {
     // Vercel overwrites x-vercel-forwarded-for; do not trust client forwarding headers.
-    const ip = request.headers.get('x-vercel-forwarded-for')?.split(',')[0].trim() || 'unknown';
+    return request.headers.get('x-vercel-forwarded-for')?.split(',')[0].trim() || 'unknown';
+  }
+  async function allowCaller(bucket, subject, limit) {
     const hour = Math.floor(now() / 3600_000);
-    const local = `lasso:share:rate:${hour}:${hash(ip)}`;
+    const key = `lasso:share:rate:${bucket}:${hour}:${hash(subject)}`;
+    const [hits] = await run([['INCR', key], ['EXPIRE', key, 3600, 'NX']]);
+    return hits <= limit;
+  }
+  async function allowGlobalUpload() {
+    const hour = Math.floor(now() / 3600_000);
     const global = `lasso:share:rate:${hour}:all`;
-    const [hits, , total] = await run([
-      ['INCR', local], ['EXPIRE', local, 3600, 'NX'], ['INCR', global], ['EXPIRE', global, 3600, 'NX'],
-    ]);
-    return hits <= 30 && total <= 1000;
+    const [total] = await run([['INCR', global], ['EXPIRE', global, 3600, 'NX']]);
+    return total <= 1000;
   }
   return {
     async POST(request) {
@@ -129,9 +136,18 @@ export function createShareHandlers({ run = redis(), now = Date.now } = {}) {
       if (!owner) return json(401, { error: 'A management key is required.' });
       if (!run) return json(503, { error: 'Hosted sharing is not configured.' });
       try {
-        if (!await rateLimit(request)) return json(429, { error: 'Too many shares. Try again later.' });
+        const ip = clientIp(request);
+        if (!await allowCaller('post-ip', ip, 30)) return json(429, { error: 'Too many shares. Try again later.' });
+        if (authenticate) {
+          const userId = await authenticate(request);
+          if (!userId) return json(401, { error: 'Sign in to your Lasso account to publish hosted links.' });
+          if (!await allowCaller('post-acct', String(userId), 30)) return json(429, { error: 'Too many shares. Try again later.' });
+        }
         const body = await readBody(request);
         if (!validate(body, now())) return json(400, { error: 'Invalid share snapshot.' });
+        // Increment the global upload budget only after caller auth, per-caller rate limits, and validation pass,
+        // so a single abusive IP cannot exhaust the shared global quota for other users.
+        if (!await allowGlobalUpload()) return json(429, { error: 'Too many shares. Try again later.' });
         // Store only protocol fields, never additional client data or credentials.
         const assets = body.assets.map(({ path, contentType, disposition, body }) => ({ path, contentType, disposition, body }));
         const digest = hash(JSON.stringify({ expiresAt: body.expiresAt, assets }));
@@ -157,6 +173,7 @@ export function createShareHandlers({ run = redis(), now = Date.now } = {}) {
       if (!TOKEN.test(token ?? '')) return json(404, { error: 'Share not found.' });
       if (!run) return json(503, { error: 'Hosted sharing is not configured.' });
       try {
+        if (!await allowCaller('del-ip', clientIp(request), 60)) return json(429, { error: 'Too many requests. Try again later.' });
         const [result] = await run([['EVAL', REVOKE, 1, keyFor(token), owner]]);
         if (result === -1) return json(404, { error: 'Share not found.' });
         // Already expired/missing is successfully inaccessible too.
@@ -171,6 +188,9 @@ export function createShareHandlers({ run = redis(), now = Date.now } = {}) {
       if (!TOKEN.test(token ?? '') || !ASSET.test(assetPath)) return unavailable(404);
       if (!run) return unavailable(503);
       try {
+        if (!await allowCaller('get-ip', clientIp(request), 300)) {
+          return new Response('Too many requests.', { status: 429, headers: { ...HEADERS, 'content-type': 'text/plain; charset=utf-8' } });
+        }
         const [stored] = await run([['GET', keyFor(token)]]);
         if (!stored) return unavailable(404);
         const record = JSON.parse(stored);

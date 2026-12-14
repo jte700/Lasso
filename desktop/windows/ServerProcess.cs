@@ -16,10 +16,39 @@ internal sealed class ServerProcess : IDisposable
     private readonly Process process;
     private readonly ChildProcessJob job;
     private readonly string nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+    private readonly string apiToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
     private readonly TaskCompletionSource<Uri> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool disposed;
     public Uri? BaseUri { get; private set; }
+    public string ApiToken => apiToken;
     public event EventHandler? UnexpectedExit;
+
+    /// Loads or creates a 256-bit AES-GCM master key protected by Windows DPAPI (CurrentUser scope).
+    private static string? ResolveDpapiSecretsKey(string dataDirectory)
+    {
+        try
+        {
+            Directory.CreateDirectory(dataDirectory);
+            var keyPath = Path.Combine(dataDirectory, "secrets.key.dpapi");
+            if (File.Exists(keyPath))
+            {
+                var protectedBytes = File.ReadAllBytes(keyPath);
+                var raw = ProtectedData.Unprotect(protectedBytes, null, DataProtectionScope.CurrentUser);
+                if (raw.Length == 32) return Convert.ToHexString(raw).ToLowerInvariant();
+            }
+            var generated = RandomNumberGenerator.GetBytes(32);
+            var sealedBytes = ProtectedData.Protect(generated, null, DataProtectionScope.CurrentUser);
+            var tempPath = keyPath + ".tmp";
+            File.WriteAllBytes(tempPath, sealedBytes);
+            File.Move(tempPath, keyPath, overwrite: true);
+            return Convert.ToHexString(generated).ToLowerInvariant();
+        }
+        catch (Exception error)
+        {
+            HostPaths.Log("SecretsKey: " + error.Message);
+            return null;
+        }
+    }
 
     private ServerProcess(string appDirectory, string nodePath, string dataDirectory)
     {
@@ -38,6 +67,9 @@ internal sealed class ServerProcess : IDisposable
         start.Environment["PORT"] = "4319";
         start.Environment["LASSO_DATA_DIR"] = dataDirectory;
         start.Environment["LASSO_DESKTOP_NONCE"] = nonce;
+        start.Environment["LASSO_API_TOKEN"] = apiToken;
+        if (ResolveDpapiSecretsKey(dataDirectory) is { } secretsKey)
+            start.Environment["LASSO_SECRETS_KEY"] = secretsKey;
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SHARE_BASE_URL")))
             start.Environment["SHARE_BASE_URL"] = "https://www.mylasso.ca";
         start.Environment.Remove("NODE_OPTIONS");

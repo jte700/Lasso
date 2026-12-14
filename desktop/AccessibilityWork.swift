@@ -10,7 +10,7 @@
 import Foundation
 
 enum AccessibilityWork {
-    static let queue = DispatchQueue(label: "com.jte700.lasso.accessibility", qos: .userInitiated)
+    static let queue = DispatchQueue(label: "ca.mylasso.app.accessibility", qos: .userInitiated)
 
     /// Whether this queue may read an app's windows. Never Lasso's own: macOS
     /// answers a process's reads of itself on the thread that asks, so a read

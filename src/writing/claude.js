@@ -11,6 +11,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { sanitizedChildEnv } from '../secrets.js';
 import { HeldAnswer, lastLine, runCli, stopped } from './cli-writer.js';
 import { runnable, WriterError } from './codex.js';
 
@@ -59,7 +60,7 @@ export function findClaude({ env = process.env, platform = process.platform, hom
 /** What `claude auth status` says, or null when it could not be read (an older Claude Code). */
 function authStatus(claude, cwd) {
   return new Promise((resolve) => {
-    execFile(claude, ['auth', 'status'], { cwd, timeout: AUTH_TIMEOUT_MS }, (_error, stdout) => {
+    execFile(claude, ['auth', 'status'], { cwd, env: sanitizedChildEnv(), timeout: AUTH_TIMEOUT_MS }, (_error, stdout) => {
       try {
         const status = JSON.parse(String(stdout));
         resolve(status && typeof status === 'object' && 'loggedIn' in status ? status : null);

@@ -21,8 +21,8 @@ import ApplicationServices
 import os
 
 /// What the dictation path did, never what was said. Shown only while
-/// streamed: `log stream --level debug --predicate 'subsystem == "com.jte700.lasso"'`.
-let dictationLog = Logger(subsystem: "com.jte700.lasso", category: "dictation")
+/// streamed: `log stream --level debug --predicate 'subsystem == "ca.mylasso.app"'`.
+let dictationLog = Logger(subsystem: "ca.mylasso.app", category: "dictation")
 
 /// The key that starts dictation for Lasso, seen by the keyboard tap: the
 /// 🎤 key (F5 on the top row). A modifier pressed twice, which macOS can

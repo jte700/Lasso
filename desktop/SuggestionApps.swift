@@ -7,7 +7,7 @@ import Foundation
 
 final class SuggestionApps {
     static let shared = SuggestionApps(defaults: .standard,
-                                       ownBundleID: Bundle.main.bundleIdentifier ?? "com.jte700.lasso")
+                                       ownBundleID: Bundle.main.bundleIdentifier ?? "ca.mylasso.app")
 
     private static let listedKey = "SuggestionAppsListed"
     private static let offKey = "SuggestionAppsOff"

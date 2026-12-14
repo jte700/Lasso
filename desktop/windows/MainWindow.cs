@@ -86,7 +86,7 @@ internal sealed class MainWindow : Window
                 loading.Visibility = Visibility.Visible;
             }));
             baseUri = server.BaseUri!;
-            assist = new AssistController(baseUri) { ProjectId = settings.ProjectId };
+            assist = new AssistController(baseUri, server.ApiToken) { ProjectId = settings.ProjectId };
             assist.StateChanged += (_, args) => Dispatcher.BeginInvoke(new Action(() =>
             {
                 settings.AssistEnabled = args.Enabled;
@@ -146,7 +146,14 @@ internal sealed class MainWindow : Window
             };
             assist.SetEnabled(settings.AssistEnabled);
             assistMenu.Checked = assist.Enabled;
-            core.Navigate(new Uri(baseUri, "?app=1&platform=windows").AbsoluteUri);
+            // Authenticate the initial WebView2 load with the per-launch bearer token so the local
+            // server issues its HttpOnly SameSite=Strict session cookie for subsequent API fetches.
+            var initialRequest = core.Environment.CreateWebResourceRequest(
+                new Uri(baseUri, "?app=1&platform=windows").AbsoluteUri,
+                "GET",
+                null,
+                $"Authorization: Bearer {server.ApiToken}\r\n");
+            core.NavigateWithWebResourceRequest(initialRequest);
         }
         catch (OperationCanceledException) when (exiting) { }
         catch (WebView2RuntimeNotFoundException error)

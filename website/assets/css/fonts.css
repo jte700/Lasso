@@ -1,0 +1,9 @@
+/* Self-hosted Figtree (SIL OFL 1.1) so visitors' browsers never contact third-party font servers. */
+@font-face {
+  font-family: "Figtree";
+  src: url("/assets/fonts/Figtree-VariableFont_wght.ttf") format("truetype"),
+       url("/assets/fonts/figtree-latin.woff") format("woff");
+  font-weight: 300 900;
+  font-style: normal;
+  font-display: swap;
+}

@@ -7,6 +7,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { createInterface } from 'node:readline';
+import { sanitizedChildEnv } from '../secrets.js';
 import { WriterError } from './codex.js';
 
 // Words said before a tool call ("Let me look that up") are not the answer.
@@ -82,10 +83,11 @@ export class HeldAnswer {
  * given to `onMessage`. Resolves when it exits with how it went; `signal`
  * stops it, and so does closing every child in `children`.
  */
-export function runCli({ file, args, cwd, env = process.env, input, onMessage, signal, children }) {
+export function runCli({ file, args, cwd, env = sanitizedChildEnv(), input, onMessage, signal, children }) {
   const { command, prefix } = commandFor(file);
+  const safeEnv = sanitizedChildEnv({}, env);
   return new Promise((resolve) => {
-    const child = spawn(command, [...prefix, ...args], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(command, [...prefix, ...args], { cwd, env: safeEnv, stdio: ['pipe', 'pipe', 'pipe'] });
     children.add(child);
     let stderr = '';
     let heard = false;

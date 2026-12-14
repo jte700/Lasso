@@ -11,9 +11,9 @@ import Foundation
 enum AIToolHooks {
     static let defaultsKey = "RecordAICodingTools"
 
-    /// On unless switched off in Settings.
+    /// Opt-in: off until explicitly enabled in Settings.
     static var isOn: Bool {
-        get { UserDefaults.standard.object(forKey: defaultsKey) as? Bool ?? true }
+        get { UserDefaults.standard.object(forKey: defaultsKey) as? Bool ?? false }
         set {
             UserDefaults.standard.set(newValue, forKey: defaultsKey)
             apply()

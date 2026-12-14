@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { migrate } from '../website/db/migrate.mjs';
-import { fromPglite } from '../website/lib/accounts/db.mjs';
-import { COOKIE, createAccountHandlers } from '../website/lib/accounts/handlers.mjs';
-import { createAccounts } from '../website/lib/accounts/service.mjs';
-import { hashPassword, needsRehash, verifyPassword } from '../website/lib/accounts/secrets.mjs';
-import { letter, resendMailer } from '../website/lib/accounts/mail.mjs';
+import { fromPglite } from '../website/api/_lib/accounts/db.mjs';
+import { COOKIE, createAccountHandlers } from '../website/api/_lib/accounts/handlers.mjs';
+import { createAccounts } from '../website/api/_lib/accounts/service.mjs';
+import { hashPassword, needsRehash, verifyPassword } from '../website/api/_lib/accounts/secrets.mjs';
+import { letter, resendMailer } from '../website/api/_lib/accounts/mail.mjs';
 
 // One real Postgres (PGlite) for the file, emptied before each test.
 const SITE = 'https://www.mylasso.ca';

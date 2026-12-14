@@ -241,11 +241,11 @@ test('a writer that is not signed in is reported before anything is asked of it'
   assert.deepEqual(events.map((event) => event.code), ['writer-signed-out']);
 });
 
-test('a Codex that refuses the switched-off features is started without them', async (t) => {
+test('a Codex that refuses security-critical --disable flags fails closed instead of re-enabling shell/plugins/hooks', async (t) => {
   const { app } = await library(t, { environment: { FAKE_CODEX_REJECT_FLAGS: '1' } });
   const base = await serve(app);
-  const prepared = await (await fetch(`${base}/api/writing/agents/chatgpt/prepare`, { method: 'POST' })).json();
-  assert.deepEqual(prepared, { ready: true, plan: 'plus' });
+  const response = await fetch(`${base}/api/writing/agents/chatgpt/prepare`, { method: 'POST' });
+  assert.equal(response.ok, false);
 });
 
 test('without Codex the writer is listed as unavailable and a prompt says what to do', async (t) => {

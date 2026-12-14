@@ -3,9 +3,9 @@
    it spins on its own every few seconds. Each time it passes edge-on it comes round as a different
    colour and expression from the kit. Without WebGL it falls back to the kit's flat drawings, and
    with reduced motion it stays still and changes only when clicked. */
-import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import * as THREE from '/assets/js/vendor/three/three.module.min.js';
+import { RoomEnvironment } from '/assets/js/vendor/three/addons/environments/RoomEnvironment.js';
+import { mergeVertices } from '/assets/js/vendor/three/addons/utils/BufferGeometryUtils.js';
 
 const BODY = 'M33 18C37 15 42 22 50 22C58 22 63 15 67 18C71 21 72 29 74 34C78 36 82 33 85 31C89 28 92 32 90 37C87 43 80 46 75 47L75 65C75 78 65 86 50 86C35 86 25 78 25 65L25 47C20 46 13 43 10 37C8 32 11 28 15 31C18 33 22 36 26 34C28 29 29 21 33 18Z';
 export const PALETTES = {

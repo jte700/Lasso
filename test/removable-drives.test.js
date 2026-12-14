@@ -13,7 +13,7 @@ async function fixture(t, overrides = {}) {
   fs.mkdirSync(path.join(mount, 'Private'));
   fs.writeFileSync(path.join(mount, 'Research', 'notes.md'), '# Notes\nThe measured value is 42.');
   fs.writeFileSync(path.join(mount, 'Research', 'Nested', 'data.csv'), 'name,value\ntrial,42\n');
-  fs.writeFileSync(path.join(mount, 'Private', 'secret.txt'), 'not selected');
+  fs.writeFileSync(path.join(mount, 'Private', 'unselected.txt'), 'not selected');
   const config = { dataDir: path.join(root, 'history'), watchProjects: false, driveToken: 'test-token', ...overrides };
   const app = createApplication(config);
   t.after(async () => { await app.close(); fs.rmSync(root, { force: true, recursive: true }); });
@@ -104,7 +104,7 @@ test('explicit removal purges local drive history and unique blobs, preserving o
   const other = app.timeline.importProject(otherRoot, actor).project;
   const project = app.drives.index(volume.id, ['.'], actor).projects[0];
   const sharedHash = app.timeline.snapshotFile(project.currentSnapshotId, 'Research/notes.md').contentHash;
-  const uniqueHash = app.timeline.snapshotFile(project.currentSnapshotId, 'Private/secret.txt').contentHash;
+  const uniqueHash = app.timeline.snapshotFile(project.currentSnapshotId, 'Private/unselected.txt').contentHash;
   assert.throws(() => app.drives.decision(volume.id, 'remove'), /Disconnect/);
   app.drives.sync([]);
   const result = app.drives.decision(volume.id, 'remove');
@@ -112,7 +112,7 @@ test('explicit removal purges local drive history and unique blobs, preserving o
   assert.deepEqual(app.timeline.listProjects().map(project => project.id), [other.id]);
   assert.equal(app.timeline.blobs.has(sharedHash), true);
   assert.equal(app.timeline.blobs.has(uniqueHash), false);
-  assert.equal(fs.readFileSync(path.join(mount, 'Private', 'secret.txt'), 'utf8'), 'not selected');
+  assert.equal(fs.readFileSync(path.join(mount, 'Private', 'unselected.txt'), 'utf8'), 'not selected');
   assert.equal(app.db.prepare('PRAGMA foreign_key_check').all().length, 0);
   assert.throws(() => app.db.prepare('DELETE FROM snapshots WHERE id = ?').run(other.currentSnapshotId), /immutable/);
 });

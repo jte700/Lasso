@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createApplication } from '../src/server.js';
-import { createShareHandlers } from '../website/lib/shares.mjs';
+import { createShareHandlers } from '../website/api/_lib/shares.mjs';
 
 function memoryStore() {
   const values = new Map();
@@ -130,12 +130,31 @@ test('expiry is enforced on every asset even before Redis removes the record', a
   assert.equal((await handlers.GET(get(token, 'download'))).status, 410);
 });
 
-test('upload limits are enforced across requests', async () => {
+test('upload limits are enforced across requests and one abusive IP cannot exhaust the global quota', async () => {
   const handlers = createShareHandlers({ run: memoryStore() });
   const body = payload();
-  for (let i = 0; i < 30; i++) assert.equal((await handlers.POST(post(body))).status, 201);
-  assert.equal((await handlers.POST(post(body))).status, 429);
+  const fromIp = (ip, data = body) => new Request(`${origin}/api/shares`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${secret}`, 'x-vercel-forwarded-for': ip },
+    body: JSON.stringify(data),
+  });
+  for (let i = 0; i < 30; i++) assert.equal((await handlers.POST(fromIp('203.0.113.1'))).status, 201);
+  // Spamming 1,050 additional requests from the blocked IP must not burn the global 1,000/hr budget.
+  for (let i = 0; i < 1050; i++) assert.equal((await handlers.POST(fromIp('203.0.113.1', { bad: true }))).status, 429);
+  const other = { ...payload(), token: 'd'.repeat(32) };
+  assert.equal((await handlers.POST(fromIp('203.0.113.2', other))).status, 201, 'another user is unaffected by a single abusive IP');
   assert.equal((await handlers.GET(get())).status, 200, 'limits do not disable existing links');
+});
+
+test('hosted uploads require a signed-in Lasso account when authenticate is configured', async () => {
+  const handlers = createShareHandlers({
+    run: memoryStore(),
+    authenticate: async (request) => (request.headers.get('x-lasso-account') === 'valid-account-token' ? 'user-123' : null),
+  });
+  assert.equal((await handlers.POST(post(payload()))).status, 401);
+  const authed = post(payload());
+  authed.headers.set('x-lasso-account', 'valid-account-token');
+  assert.equal((await handlers.POST(authed)).status, 201);
 });
 
 test('hosted state survives restart, failed revocation stays retryable, and failed publication returns no link', async t => {

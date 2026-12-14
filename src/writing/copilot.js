@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { sanitizedChildEnv } from '../secrets.js';
 import { HeldAnswer, lastLine, runCli, stopped } from './cli-writer.js';
 import { runnable, WriterError } from './codex.js';
 
@@ -143,8 +144,8 @@ export class CopilotWriter {
     const answer = new HeldAnswer(onText);
     let result = null;
     let error = null;
-    // Plugins are found only where Lasso names them, which is nowhere.
-    const env = { ...process.env, COPILOT_PLUGIN_DIR_ONLY: 'true', NO_COLOR: '1' };
+    // Plugins are found only where Lasso names them, which is nowhere; strip all host secrets.
+    const env = sanitizedChildEnv({ COPILOT_PLUGIN_DIR_ONLY: 'true', NO_COLOR: '1' });
     const ran = await runCli({ file: copilot, args: this.args({ url, tools, prompt }), cwd: this.workingDirectory, env, input: '',
       signal, children: this.children,
       onMessage: (event) => {

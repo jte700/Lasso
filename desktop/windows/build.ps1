@@ -58,12 +58,13 @@ try {
     New-Item -ItemType Directory -Force -Path $App | Out-Null
 
     # Explicit allowlist: never bundle .lasso-data, credentials, .git, logs,
-    # the developer's node_modules, or the rest of their working directory.
-    foreach ($Item in @('src', 'public', 'migrations', 'scripts', 'package.json', 'package-lock.json')) {
+    # internal eval/benchmark scripts, raw .swift sources, or dev node_modules.
+    foreach ($Item in @('src', 'public', 'migrations', 'package.json', 'package-lock.json')) {
         Copy-Item (Join-Path $Root $Item) -Destination $App -Recurse
     }
-    # macOS helper binaries cannot execute on Windows; portable readers are in src.
-    Get-ChildItem (Join-Path $App 'scripts') -File | Where-Object { $_.Extension -eq '' -or $_.Name -like 'validate-windows-*.mjs' } | Remove-Item -Force
+    $AppScripts = Join-Path $App 'scripts'
+    New-Item -ItemType Directory -Force -Path $AppScripts | Out-Null
+    Copy-Item (Join-Path $Root 'scripts/locate-pdf-figure-page.js') -Destination (Join-Path $AppScripts 'locate-pdf-figure-page.js')
     & $Node $NpmCli ci --prefix $App --omit=dev --include=optional "--os=win32" "--cpu=$Architecture" --no-audit --no-fund
     Assert-Exit 'Installing Windows production dependencies'
     if (-not (Test-Path (Join-Path $App 'node_modules/web-ifc/web-ifc-node.wasm'))) { throw 'Offline IFC engine was not installed.' }
@@ -98,8 +99,8 @@ try {
     New-Item -ItemType Directory -Force -Path $Runtime | Out-Null
     Copy-Item (Join-Path $TargetNode 'node.exe') $Runtime
     Copy-Item (Join-Path $TargetNode 'LICENSE') (Join-Path $Runtime 'NODE-LICENSE.txt')
-    Copy-Item (Join-Path $PSScriptRoot 'install.ps1') $Stage
-    Copy-Item (Join-Path $PSScriptRoot 'README.md') (Join-Path $Stage 'WINDOWS-README.md')
+    $Notices = Join-Path $Root 'THIRD_PARTY_NOTICES.txt'
+    if (Test-Path $Notices) { Copy-Item $Notices (Join-Path $Stage 'THIRD_PARTY_NOTICES.txt') }
     Copy-Item (Join-Path $PSScriptRoot 'runtime-lock.json') $Stage
 
     if (-not $SkipTests) {

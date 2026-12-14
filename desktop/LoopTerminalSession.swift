@@ -30,11 +30,13 @@ final class LoopTerminalSession {
         screen.reply = { [weak self] text in self?.send(text) }
     }
 
-    /// The command to run: the app's own, or for a scratch runner, the one `LOOP_TERMINAL_COMMAND` names.
+    /// The command to run: the app's own, or (in non-release dev builds) `LOOP_TERMINAL_COMMAND`.
     static func command() -> URL? {
+        #if !LASSO_RELEASE
         if let named = ProcessInfo.processInfo.environment["LOOP_TERMINAL_COMMAND"], !named.isEmpty {
             return URL(fileURLWithPath: named)
         }
+        #endif
         guard let carried = Bundle.main.resourceURL?.appendingPathComponent("bin/lasso"),
               FileManager.default.isExecutableFile(atPath: carried.path) else { return nil }
         return carried

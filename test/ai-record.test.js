@@ -18,9 +18,10 @@ import { body, docx, mac, part, savedInWord } from './fixtures/word-documents.js
 
 const PASTED = 'The pump held a steady flow for six hours.';
 
-/** Adel's Mac with report.docx holding a paragraph pasted from ChatGPT, saved and closed. */
+/** Adel's Mac with report.docx holding a paragraph pasted from ChatGPT, saved and closed (with carry opted in). */
 async function pastedReport(t) {
   const adel = mac(t, 'Adel', { 'report.docx': docx(['Pump trial report']) });
+  adel.application.authorship.identity.update({ carry: true });
   adel.application.authorship.record({ kind: 'paste', agent: 'ChatGPT', tool: 'chatgpt.com', text: PASTED, hostApp: 'Microsoft Word' });
   fs.writeFileSync(adel.file('report.docx'), docx(['Pump trial report', PASTED]));
   await adel.save();
@@ -28,8 +29,9 @@ async function pastedReport(t) {
   return adel;
 }
 
-test('A Word document holding a paste from ChatGPT carries Lasso\'s signed record once saved, and nothing else in it changes', async (t) => {
+test('A Word document holding a paste from ChatGPT carries Lasso\'s signed record once opted in, without spoofing mtime', async (t) => {
   const adel = mac(t, 'Adel', { 'report.docx': docx(['Pump trial report']) });
+  adel.application.authorship.identity.update({ carry: true });
   adel.application.authorship.record({ kind: 'paste', agent: 'ChatGPT', tool: 'chatgpt.com', text: PASTED, hostApp: 'Microsoft Word' });
   const saved = docx(['Pump trial report', PASTED]);
   fs.writeFileSync(adel.file('report.docx'), saved);
@@ -47,7 +49,7 @@ test('A Word document holding a paste from ChatGPT carries Lasso\'s signed recor
   assert.equal(carried.payload.marks[0].agent, 'ChatGPT');
   assert.equal(carried.payload.marks[0].kind, 'paste');
   for (const name of ['word/document.xml', 'word/styles.xml', '_rels/.rels']) assert.equal(part(written, name), part(saved, name));
-  assert.equal(fs.statSync(adel.file('report.docx')).mtimeMs, savedAt.getTime());
+  assert.ok(fs.statSync(adel.file('report.docx')).mtimeMs > savedAt.getTime(), 'stamping does not spoof mtime back');
 
   const latest = adel.application.timeline.listEvents(adel.project.id)[0];
   assert.equal(latest.source, 'AI_RECORD');
@@ -59,6 +61,7 @@ test('A Word document holding a paste from ChatGPT carries Lasso\'s signed recor
 
 test('Lasso waits until Word has closed a document before writing its record into it', async (t) => {
   const adel = mac(t, 'Adel', { 'report.docx': docx(['Pump trial report']) });
+  adel.application.authorship.identity.update({ carry: true });
   adel.application.authorship.record({ kind: 'paste', agent: 'ChatGPT', text: PASTED });
   fs.writeFileSync(adel.file('report.docx'), docx(['Pump trial report', PASTED]));
   // Word keeps an owner file beside a document while it is open.
@@ -74,6 +77,7 @@ test('Lasso waits until Word has closed a document before writing its record int
 
 test('Lasso waits while another program holds the document open, as Word does while it shows one', async (t) => {
   const adel = mac(t, 'Adel', { 'report.docx': docx(['Pump trial report']) });
+  adel.application.authorship.identity.update({ carry: true });
   adel.application.authorship.record({ kind: 'paste', agent: 'ChatGPT', text: PASTED });
   fs.writeFileSync(adel.file('report.docx'), docx(['Pump trial report', PASTED]));
   await adel.save();
@@ -100,9 +104,8 @@ test('A Word document no AI wrote in is never written', async (t) => {
   assert.deepEqual(fs.readFileSync(adel.file('report.docx')), saved);
 });
 
-test('With records switched off, Lasso writes none', async (t) => {
-  const adel = mac(t, 'Adel', { 'report.docx': docx(['Pump trial report']) });
-  adel.application.authorship.identity.update({ carry: false });
+test('By default (without opting in), Lasso writes no AI records into Word files', async (t) => {
+  const adel = mac(t, 'Adel', { 'report.docx': docx(['Pump trial report']) }, { carry: false });
   adel.application.authorship.record({ kind: 'paste', agent: 'ChatGPT', text: PASTED });
   fs.writeFileSync(adel.file('report.docx'), docx(['Pump trial report', PASTED]));
   await adel.save();
@@ -112,6 +115,7 @@ test('With records switched off, Lasso writes none', async (t) => {
 
 test('Prompts stay out of a record until they are included', async (t) => {
   const adel = mac(t, 'Adel', { 'draft.docx': docx(['Dear team,']) });
+  adel.application.authorship.identity.update({ carry: true });
   const answer = 'The pump trial ran for six hours at a steady flow.';
   adel.application.authorship.record({ kind: 'writer', agent: 'ChatGPT', tool: 'Lasso writer', prompt: 'summarise the pump trial', text: answer });
   fs.writeFileSync(adel.file('draft.docx'), docx(['Dear team,', answer]));
@@ -163,6 +167,7 @@ test('A record changed after Lasso signed it is not believed', async (t) => {
 test('Edits on another Mac carry the record on, and each record says who edited the AI\'s words', async (t) => {
   const adel = await pastedReport(t);
   const sam = mac(t, 'Sam');
+  sam.application.authorship.identity.update({ carry: true });
   fs.writeFileSync(sam.file('report.docx'), fs.readFileSync(adel.file('report.docx')));
   await sam.save();
   assert.deepEqual(sam.application.authorship.forPath(sam.file('report.docx')).spans.map((span) => span.text), [PASTED]);
@@ -199,16 +204,16 @@ test('The lasso command names the AI record a received document carries', async 
 });
 
 test('The record settings are read and changed through the server', async (t) => {
-  const adel = mac(t, 'Adel');
+  const adel = mac(t, 'Adel', {}, { carry: false });
   adel.application.server.listen(0, '127.0.0.1');
   await new Promise((resolve) => adel.application.server.once('listening', resolve));
   const base = `http://127.0.0.1:${adel.application.server.address().port}`;
 
   const read = await (await fetch(`${base}/api/ai-record`)).json();
   const changed = await (await fetch(`${base}/api/ai-record`, { method: 'PUT', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ name: 'Adel Y', includePrompts: true }) })).json();
+    body: JSON.stringify({ name: 'Adel Y', carry: true, includePrompts: true }) })).json();
 
-  assert.deepEqual([read.name, read.carry, read.includePrompts], ['Adel', true, false]);
+  assert.deepEqual([read.name, read.carry, read.includePrompts], ['Adel', false, false]);
   assert.deepEqual([changed.name, changed.carry, changed.includePrompts], ['Adel Y', true, true]);
 });
 

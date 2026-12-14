@@ -3,13 +3,13 @@
 // bundle IDs are logged, never what was typed (zsh has a `log` of its own,
 // hence the full path below). Each timing is logged at debug
 // level, and every app's percentiles every `latencySummaryEvery` timings:
-//   /usr/bin/log stream --level debug --predicate 'subsystem == "com.jte700.lasso" AND category == "latency"'
-//   /usr/bin/log show --last 1h --predicate 'subsystem == "com.jte700.lasso" AND category == "latency"'
+//   /usr/bin/log stream --level debug --predicate 'subsystem == "ca.mylasso.app" AND category == "latency"'
+//   /usr/bin/log show --last 1h --predicate 'subsystem == "ca.mylasso.app" AND category == "latency"'
 
 import Cocoa
 import os
 
-let latencyLog = Logger(subsystem: "com.jte700.lasso", category: "latency")
+let latencyLog = Logger(subsystem: "ca.mylasso.app", category: "latency")
 
 extension GlobalAssistant {
     static let latencySummaryEvery = 50
@@ -40,6 +40,10 @@ extension GlobalAssistant {
     /// The `serverMs` the predict route reports with its answer.
     static func serverMs(_ data: Data) -> Double? {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        return (root["serverMs"] as? NSNumber)?.doubleValue
+        return serverMs(from: root)
+    }
+
+    static func serverMs(from root: [String: Any]) -> Double? {
+        (root["serverMs"] as? NSNumber)?.doubleValue
     }
 }

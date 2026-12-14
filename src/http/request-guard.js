@@ -13,9 +13,8 @@ import { TOOL_PATH } from '../writing/tool-endpoint.js';
 const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const SESSION_COOKIE = 'lasso_session';
-// Routes reachable without a per-launch bearer token: health probe and OAuth
-// callback (which verifies its own single-use cryptographic state token).
-const PUBLIC_API_PATHS = new Set(['/api/health', '/api/connections/callback']);
+// Routes reachable without a per-launch bearer token: health probe.
+const PUBLIC_API_PATHS = new Set(['/api/health']);
 // An AI writer's lookups (writing/tool-endpoint.js) are reached by a command line
 // tool Lasso starts, which cannot be handed the bearer token without it showing
 // in the process list and the tool's own logs. Each address carries a token of
@@ -64,7 +63,8 @@ function cookieValue(header, name) {
 }
 
 export function requiresApiAuth(pathname) {
-  return pathname.startsWith('/api/') && !PUBLIC_API_PATHS.has(pathname) && !pathname.startsWith(TOOL_PATH);
+  return pathname === '/inspect'
+    || (pathname.startsWith('/api/') && !PUBLIC_API_PATHS.has(pathname) && !pathname.startsWith(TOOL_PATH));
 }
 
 export function hasBearerToken(request, apiToken) {
@@ -96,15 +96,20 @@ export function refusalReason(request, pathname) {
   if (!isPublicSharePath(pathname) && !LOOPBACK_HOSTNAMES.has(host?.hostname)) {
     return 'Lasso only answers requests addressed to this computer.';
   }
-  const crossSite = headers['sec-fetch-site'] === 'cross-site';
-  // Block cross-site browser requests even on GET for /api/* (except OAuth redirect callbacks),
-  // since some GET routes read files or trigger side effects (e.g. /api/ai-authorship?path=).
-  if (crossSite && pathname.startsWith('/api/') && !PUBLIC_API_PATHS.has(pathname)) {
+  const fetchSite = headers['sec-fetch-site'];
+  // Block cross-site AND same-site (other localhost ports) browser requests on /api/* and /inspect.
+  const foreignSite = typeof fetchSite === 'string' && fetchSite !== 'same-origin' && fetchSite !== 'none';
+  const protectedRoute = pathname === '/inspect' || (pathname.startsWith('/api/') && !PUBLIC_API_PATHS.has(pathname));
+  if (foreignSite && protectedRoute) {
+    return 'Requests from other websites are not allowed.';
+  }
+  const origin = headers.origin;
+  if (origin !== undefined && !isPublicSharePath(pathname) && !PUBLIC_API_PATHS.has(pathname)
+    && !isOwnOrigin(origin, request.socket?.localPort)) {
     return 'Requests from other websites are not allowed.';
   }
   if (SAFE_METHODS.has(request.method)) return null;
-  const origin = headers.origin;
-  if ((origin !== undefined && !isOwnOrigin(origin, request.socket?.localPort)) || crossSite) {
+  if (foreignSite) {
     return 'Requests from other websites are not allowed.';
   }
   return null;

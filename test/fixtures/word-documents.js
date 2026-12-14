@@ -89,7 +89,7 @@ export function linkedDocx(paragraphs, { savedBy = null } = {}) {
 export const part = (buffer, name) => zipBytes(readZip(buffer).get(name), 1 << 24).toString('utf8');
 
 /** One person's Mac with Lasso following a Documents folder. */
-export function mac(t, name, files = {}) {
+export function mac(t, name, files = {}, { carry = true } = {}) {
   const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-ai-record-')));
   const root = path.join(sandbox, 'Documents');
   fs.mkdirSync(root);
@@ -99,7 +99,7 @@ export function mac(t, name, files = {}) {
     await application.close();
     fs.rmSync(sandbox, { recursive: true, force: true });
   });
-  application.authorship.identity.update({ name });
+  application.authorship.identity.update({ name, ...(carry ? { carry: true } : {}) });
   const self = { id: 'human:self', displayName: name, actorType: 'HUMAN_SELF' };
   const project = application.timeline.importProject(root, self, { watch: false }).project;
   const file = (relative) => path.join(root, relative);

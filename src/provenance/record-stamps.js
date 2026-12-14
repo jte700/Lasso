@@ -12,6 +12,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { hashBuffer } from '../history/blob-store.js';
+import { runSliced } from '../history/work.js';
 import { asciiJson, readCarried, recordContent, recordXml, withRecord } from './carried-record.js';
 
 /** The source of the event that records Lasso writing its record into a file. */
@@ -78,7 +79,7 @@ export class RecordStamps {
       if (entry.notBefore && now < entry.notBefore) continue;
       let outcome;
       try {
-        outcome = await this.held(entry) ? 'wait' : this.stamp(entry);
+        outcome = await this.held(entry) ? 'wait' : await this.stamp(entry);
       } catch (error) {
         console.warn(`Lasso did not write its AI record into ${entry.path}: ${error.message}`);
         outcome = 'skip';
@@ -106,7 +107,7 @@ export class RecordStamps {
   }
 
   /** 'done', 'skip' (nothing to write) or 'wait' (try again later). */
-  stamp({ projectId, projectFileId, path: filePath }) {
+  async stamp({ projectId, projectFileId, path: filePath }) {
     const identity = this.authorship.identity;
     if (!identity.settings().carry) return 'skip';
     let project;
@@ -136,7 +137,6 @@ export class RecordStamps {
     const temporary = path.join(path.dirname(absolute), `.${path.basename(absolute)}.lasso-ai-record-${process.pid}.tmp`);
     fs.writeFileSync(temporary, next, { flag: 'wx', mode: stat.mode & 0o777 });
     try {
-      fs.utimesSync(temporary, stat.atime, stat.mtime);
       fs.renameSync(temporary, absolute);
     } catch (error) {
       fs.rmSync(temporary, { force: true });
@@ -148,7 +148,9 @@ export class RecordStamps {
       .run(projectFileId, written.payloadHash, at);
     this.db.prepare(`INSERT OR REPLACE INTO ai_record_stamps(project_file_id, after_hash, before_hash, payload_hash, written_at)
       VALUES (?, ?, ?, ?, ?)`).run(projectFileId, hashBuffer(next), file.contentHash, written.payloadHash, at);
-    this.timeline.capture(projectId, LASSO, { source: AI_RECORD_SOURCE, expectedSnapshotId: project.currentSnapshotId, dirtyPaths: [filePath] });
+    await runSliced(this.timeline.captureSteps(projectId, LASSO, {
+      source: AI_RECORD_SOURCE, expectedSnapshotId: project.currentSnapshotId, dirtyPaths: [filePath],
+    }));
     return 'done';
   }
 }

@@ -538,7 +538,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsLoaded = false
 
     /// Lasso's online guide, opened from Help > Lasso Help.
-    private static let helpURL = URL(string: "https://github.com/jte700/Lasso#readme")!
+    private static let helpURL = URL(string: "https://www.mylasso.ca/")!
 
     private var directoryListCollapsed: Bool {
         get { UserDefaults.standard.bool(forKey: "WorkDirectoriesCollapsed") }

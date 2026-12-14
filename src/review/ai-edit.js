@@ -5,6 +5,7 @@
 // for text, code, CSV and .xlsx files; for the rest, the writer's change
 // becomes a suggestion the person makes in the file's own app.
 
+import { isSecretPath } from '../agent/scope.js';
 import { HttpError } from '../history/errors.js';
 import { cellAddress, columnLetter, sheetGrids } from './sheet-diff.js';
 import { linesOf } from './text-diff.js';
@@ -68,6 +69,9 @@ function sheetText(grid, row, csv) {
  * @returns {{ prompt: string, format: 'lines' | 'cells' | 'text', context: object }}
  */
 export function editRequest({ file, bytes, anchor, prompt, conversation = [], writable }) {
+  if (isSecretPath(file?.path)) {
+    throw new HttpError(403, 'Credential files are never sent to AI writers.');
+  }
   const said = conversation.length
     ? `\n\nThe conversation about this place so far:\n${conversation.map((comment) => `${comment.author}: ${comment.body}`).join('\n')}` : '';
   if (writable && anchor?.kind !== 'value' && file.fileType !== 'spreadsheet' && file.fileType !== 'table') {

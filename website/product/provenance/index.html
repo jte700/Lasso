@@ -14,12 +14,8 @@
 <meta name="twitter:card" content="summary">
 <meta name="twitter:site" content="@typelasso">
 <link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml">
-<script>/* light or dark follows the system setting, and keeps in step if it changes */
-(function(){var d=document.documentElement,m=matchMedia('(prefers-color-scheme: light)');try{localStorage.removeItem('lasso.theme')}catch(e){}var apply=function(){var t=m.matches?'light':'dark';d.dataset.theme=t;var c=document.querySelector('meta[name=theme-color]');if(c)c.content=t==='light'?'#ffffff':'#0b0b0a'};apply();m.addEventListener('change',function(){apply();document.dispatchEvent(new CustomEvent('lasso:theme'))})})();
-['pagereveal','pageswap'].forEach(function(n){addEventListener(n,function(e){var v=e.viewTransition;if(v){v.ready.catch(function(){});v.finished.catch(function(){})}})})</script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap">
+<script src="/assets/js/theme.js"></script>
+<link rel="stylesheet" href="/assets/css/fonts.css">
 <link rel="stylesheet" href="/assets/css/site.css">
 <link rel="stylesheet" href="/assets/css/trial.css">
 <link rel="stylesheet" href="/assets/css/pages.css">
@@ -87,7 +83,7 @@
   <div class="facts3 rv">
     <div><h3>A version for every save</h3><p>Lasso keeps a version history of the files it indexes, on your Mac. A one-cell edit to a large workbook adds very little; see the <a class="more" href="/benchmarks/#history">storage figures</a>.</p></div>
     <div><h3>Recent changes, said plainly</h3><p>A suggestion whose value changed recently says so in the card, such as <q>19,250 · was 18,400</q>, so you do not copy a stale figure.</p></div>
-    <div><h3>Nothing changes by itself</h3><p>Lasso never edits your documents on its own. Every update to a sentence waits for you to accept it.</p></div>
+    <div><h3>Nothing changes without your say</h3><p>Indexing never alters your files. Document edits happen only when you apply a change in Review Changes or opt in to Word AI provenance records in Settings.</p></div>
   </div>
 </div></section>
 

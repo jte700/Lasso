@@ -41,18 +41,21 @@ async function launch(t, preferredPort = 0) {
   });
   assert.equal(ready.nonce, nonce);
   assert.ok(Number.isInteger(ready.port) && ready.port > 0);
-  return { child, nonce, base: `http://127.0.0.1:${ready.port}`, closed };
+  const token = fs.readFileSync(path.join(directory, 'history', 'api.token'), 'utf8').trim();
+  return { child, nonce, token, base: `http://127.0.0.1:${ready.port}`, closed };
 }
 
-test('desktop child reports its actual port and serves installed assets from another working directory', { timeout: 15_000 }, async t => {
-  const { child, nonce, base, closed } = await launch(t);
+test('desktop child reports its actual port, enforces API auth, and serves installed assets from another working directory', { timeout: 15_000 }, async t => {
+  const { child, nonce, token, base, closed } = await launch(t);
   const health = await fetch(`${base}/api/health`);
   assert.equal(health.status, 200);
   assert.equal((await health.json()).ok, true);
   const page = await fetch(base);
   assert.equal(page.status, 200);
   assert.match(await page.text(), /Lasso/);
-  const sharing = await (await fetch(`${base}/api/sharing/status`)).json();
+  assert.equal((await fetch(`${base}/api/sharing/status`)).status, 401, 'API routes require bearer authentication by default');
+  assert.equal((await fetch(`${base}/inspect?object=missing`)).status, 401, '/inspect requires bearer authentication');
+  const sharing = await (await fetch(`${base}/api/sharing/status`, { headers: { authorization: `Bearer ${token}` } })).json();
   assert.equal(sharing.baseUrl, 'https://www.mylasso.ca');
   assert.equal(sharing.localOnly, false);
   child.stdin.write('LASSO_SHUTDOWN incorrect-nonce\n');

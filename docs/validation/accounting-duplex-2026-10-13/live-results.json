@@ -5,13 +5,13 @@
   "project": {
     "id": "84f23556-27d7-4de2-938f-f47ee6b146f0",
     "name": "Accounting",
-    "rootPath": "/Users/adelyasin/Desktop/Accounting",
+    "rootPath": "/Users/example/Desktop/Accounting",
     "createdAt": "2026-08-18T17:19:53.343Z",
     "currentSnapshotId": "35cf0557-0077-4176-83bd-37b22e6d66b5",
     "currentVersion": 34,
     "watcherEnabled": true
   },
-  "sourceFile": "/Users/adelyasin/Desktop/Accounting/Duplex_A_20110907.ifc",
+  "sourceFile": "/Users/example/Desktop/Accounting/Duplex_A_20110907.ifc",
   "sha256": "b347a2c8aa8fff6db896a4417a9c50c22ac0ccd7c5cfc22b99b8d29336c606ed",
   "indexedModelObjects": 1794,
   "rooms": [

@@ -1,8 +1,11 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
+import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { createConfig } from './config.js';
+import { captureProcessSecrets } from './secrets.js';
 import { openDatabase } from './db.js';
 import { TimelineService } from './history/service.js';
 import { RfiService } from './history/rfi.js';
@@ -29,9 +32,9 @@ const FORCE_CLOSE_AFTER_MS = 1000;
 const SHUTDOWN_DEADLINE_MS = 2500;
 
 // What the desktop apps ask for on a timer whether or not anyone is using
-// Lasso: the folder list every 15 s and the mounted drives every 5 s. They are
-// cheap, and counting them as use would keep the server from ever going quiet.
-const BACKGROUND_POLLS = new Set(['GET /api/workspace', 'POST /api/drives/sync']);
+// Lasso: the folder list and badge counts every 15 s and mounted drives every 5 s.
+// Counting them as use would keep the server from ever going quiet.
+const BACKGROUND_POLLS = new Set(['GET /api/workspace', 'POST /api/drives/sync', 'GET /api/loop/summary', 'GET /api/reviews']);
 
 function isBackgroundPoll(request) {
   const pathname = (request.url ?? '').split('?', 1)[0];
@@ -98,7 +101,7 @@ export function createApplication(overrides = {}) {
   // This Lasso's Lasso account, signed in through the browser.
   const account = new AccountLink({ dataDir: config.dataDir, baseUrl: config.accountBaseUrl, port: () => config.port, fetchImpl: overrides.fetch });
   const handle = createRequestHandler(timeline, rfi, dependencies, config, objectShares, terminal, workspace, connections, loop, writing, reviews, authorship, account);
-  objectShares.publisher = new HostedSharePublisher({ config, db, handler: handle });
+  objectShares.publisher = new HostedSharePublisher({ config, db, handler: handle, account });
   const server = http.createServer((request, response) => {
     if (!isBackgroundPoll(request)) caches.active();
     return handle(request, response);
@@ -165,10 +168,22 @@ const isEntryPoint = process.argv[1] && (() => {
   catch { return false; }
 })();
 if (isEntryPoint) {
-  const application = createApplication();
+  const desktopNonce = process.env.LASSO_DESKTOP_NONCE || null;
+  const expectedParentPid = Number(process.env.LASSO_PARENT_PID);
+  let generatedApiToken = null;
+  if (!process.env.LASSO_API_TOKEN) {
+    generatedApiToken = crypto.randomBytes(32).toString('base64url');
+  }
+  const application = createApplication(generatedApiToken ? { apiToken: generatedApiToken } : {});
+  if (generatedApiToken) {
+    fs.mkdirSync(application.config.dataDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(application.config.dataDir, 'api.token'), `${generatedApiToken}\n`, { mode: 0o600 });
+  }
+  // Remove sensitive host secrets from process.env before any child process (AI CLIs, helpers) can spawn.
+  captureProcessSecrets(process.env);
   const preferredPort = application.config.port;
   application.server.on('error', error => {
-    if (process.env.LASSO_DESKTOP_NONCE && error.code === 'EADDRINUSE' && application.config.port === preferredPort && preferredPort !== 0) {
+    if (desktopNonce && error.code === 'EADDRINUSE' && application.config.port === preferredPort && preferredPort !== 0) {
       application.config.port = 0;
       application.server.listen(0, '127.0.0.1');
     } else {
@@ -179,8 +194,8 @@ if (isEntryPoint) {
   application.server.on('listening', () => {
     console.log(`Lasso is running at http://127.0.0.1:${application.config.port}`);
     console.log(`History data: ${application.config.dataDir}`);
-    if (process.env.LASSO_DESKTOP_NONCE) {
-      console.log(`LASSO_READY ${JSON.stringify({ port: application.config.port, nonce: process.env.LASSO_DESKTOP_NONCE })}`);
+    if (desktopNonce) {
+      console.log(`LASSO_READY ${JSON.stringify({ port: application.config.port, nonce: desktopNonce })}`);
     }
   });
   application.server.listen(preferredPort, '127.0.0.1');
@@ -191,19 +206,19 @@ if (isEntryPoint) {
     setTimeout(() => process.exit(0), SHUTDOWN_DEADLINE_MS).unref();
     application.close().finally(() => process.exit(0));
   };
-  if (process.env.LASSO_DESKTOP_NONCE) {
+  if (desktopNonce) {
     // Only the parent holding this child's private stdin can request shutdown.
     // EOF also closes the child if its desktop host exits unexpectedly.
     const control = createInterface({ input: process.stdin });
     control.on('line', line => {
-      if (line === `LASSO_SHUTDOWN ${process.env.LASSO_DESKTOP_NONCE}`) shutdown();
+      if (line === `LASSO_SHUTDOWN ${desktopNonce}`) shutdown();
     });
     control.on('close', shutdown);
   }
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
   watchParent({
-    expectedParentPid: Number(process.env.LASSO_PARENT_PID),
+    expectedParentPid,
     onOrphaned: () => {
       console.log('Lasso app is no longer running; stopping its server.');
       shutdown();

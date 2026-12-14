@@ -418,7 +418,33 @@ export async function fetchFeed({ url, settings, fetchImpl, now, lookup = dns.lo
   if (!response?.ok) {
     throw new HttpError(502, `The calendar answered with an error (HTTP ${response?.status ?? 0}).`);
   }
-  const text = await response.text();
+  const MAX_FEED_BYTES = 10 * 1024 * 1024;
+  let text;
+  if (response.body?.getReader) {
+    const reader = response.body.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > MAX_FEED_BYTES) {
+          await reader.cancel();
+          throw new HttpError(413, 'The calendar feed is too large to read.');
+        }
+        chunks.push(Buffer.from(value));
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    text = Buffer.concat(chunks, total).toString('utf8');
+  } else {
+    text = await response.text();
+    if (Buffer.byteLength(text, 'utf8') > MAX_FEED_BYTES) {
+      throw new HttpError(413, 'The calendar feed is too large to read.');
+    }
+  }
   const { from, to } = windowOf(settings, now);
   let calendar;
   try { calendar = parseCalendar(text, { from, to }); }

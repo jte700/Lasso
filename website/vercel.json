@@ -13,8 +13,30 @@
     { "source": "/ranch/", "destination": "/loop/", "permanent": true }
   ],
   "rewrites": [
+    { "source": "/package.json", "destination": "/404.html" },
+    { "source": "/package-lock.json", "destination": "/404.html" },
     { "source": "/d/:token", "destination": "/api/shared?token=:token" },
     { "source": "/d/:token/:asset", "destination": "/api/shared?token=:token&asset=:asset" },
     { "source": "/api/account/:route*", "destination": "/api/account?route=:route*" }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains; preload" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "X-Frame-Options", "value": "DENY" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+        { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=(), payment=(), usb=()" },
+        { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" }
+      ]
+    },
+    {
+      "source": "/account/(.*)",
+      "headers": [
+        { "key": "Referrer-Policy", "value": "no-referrer" },
+        { "key": "Cache-Control", "value": "no-store" }
+      ]
+    }
   ]
 }

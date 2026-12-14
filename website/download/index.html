@@ -14,12 +14,8 @@
 <meta name="twitter:card" content="summary">
 <meta name="twitter:site" content="@typelasso">
 <link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml">
-<script>/* light or dark follows the system setting, and keeps in step if it changes */
-(function(){var d=document.documentElement,m=matchMedia('(prefers-color-scheme: light)');try{localStorage.removeItem('lasso.theme')}catch(e){}var apply=function(){var t=m.matches?'light':'dark';d.dataset.theme=t;var c=document.querySelector('meta[name=theme-color]');if(c)c.content=t==='light'?'#ffffff':'#0b0b0a'};apply();m.addEventListener('change',function(){apply();document.dispatchEvent(new CustomEvent('lasso:theme'))})})();
-['pagereveal','pageswap'].forEach(function(n){addEventListener(n,function(e){var v=e.viewTransition;if(v){v.ready.catch(function(){});v.finished.catch(function(){})}})})</script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap">
+<script src="/assets/js/theme.js"></script>
+<link rel="stylesheet" href="/assets/css/fonts.css">
 <link rel="stylesheet" href="/assets/css/site.css">
 <link rel="stylesheet" href="/assets/css/trial.css">
 <link rel="stylesheet" href="/assets/css/pages.css">
@@ -51,7 +47,7 @@
 <section class="p-hero p-hero--center"><div class="wrap">
   <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="/">Home</a></li><li aria-current="page">Download</li></ol></nav><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://www.mylasso.ca/"},{"@type":"ListItem","position":2,"name":"Download","item":"https://www.mylasso.ca/download/"}]}</script>
   <h1 class="p-title">Download Lasso</h1>
-  <p class="p-lead">Lasso is in early access. Choose your computer and we will email you a confirmation code, then the download link when your build is ready.</p>
+  <p class="p-lead">Lasso is in early access. Choose your computer and we will email you a confirmation when you join, then the download link when your build is ready.</p>
 </div></section>
 
 <section class="sec sec--tight"><div class="wrap">
@@ -70,7 +66,7 @@
 
 <section class="sec" data-cmd="Questions"><div class="wrap">
   <div class="sec-head rv"><h2 class="sec-title">Questions</h2></div>
-  <div class="faq"><details class="rv"><summary>What does joining the waitlist involve?</summary><div><p>Your name, email address and platform. We email a six-digit code to confirm the address, and the download link later. We also note the page, the time and the country you signed up from; see the <a href="/privacy/">privacy policy</a>.</p></div></details><details class="rv"><summary>Do I need ChatGPT?</summary><div><p>Only for the optional AI writer. Everything else works on its own.</p></div></details></div>
+  <div class="faq"><details class="rv"><summary>What does joining the waitlist involve?</summary><div><p>Your name, email address and platform. We email you once when you join and later with the download link. We also note the page, the time and the country you signed up from; see the <a href="/privacy/">privacy policy</a>.</p></div></details><details class="rv"><summary>Do I need ChatGPT, Claude, or Copilot?</summary><div><p>Only for the optional AI writer. Everything else works locally on its own.</p></div></details></div>
 </div></section>
 </main>
 <footer class="footer">

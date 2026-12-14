@@ -17,12 +17,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
+import { sanitizedChildEnv } from '../secrets.js';
 
-// What Codex offers a coding agent and a writer has no use for. Each is one
-// less tool described to the model on every call. A Codex that no longer
-// knows one of these names refuses to start, and is then started without them.
-const UNUSED_FEATURES = ['plugins', 'apps', 'shell_tool', 'unified_exec', 'computer_use', 'browser_use', 'browser_use_external',
-  'in_app_browser', 'image_generation', 'multi_agent', 'skill_search', 'sleep_tool', 'hooks', 'goals', 'tool_suggest'];
+// Features that must stay disabled so a prompt injection or third-party plugin
+// cannot run shell commands, hooks, or browse the web through the writer CLI.
+const REQUIRED_DISABLED_FEATURES = ['plugins', 'apps', 'shell_tool', 'unified_exec', 'computer_use', 'browser_use', 'hooks'];
+// Additional optional coding-agent features disabled when supported.
+const UNUSED_FEATURES = [...REQUIRED_DISABLED_FEATURES, 'browser_use_external',
+  'in_app_browser', 'image_generation', 'multi_agent', 'skill_search', 'sleep_tool', 'goals', 'tool_suggest'];
 const START_TIMEOUT_MS = 15_000;
 const IDLE_MS = 10 * 60 * 1000;
 // How long an interrupted turn may take to say it has stopped.
@@ -114,14 +116,15 @@ export class CodexAppServer {
     const stops = this.stops;
     const stoppedMeanwhile = () => new WriterError('Stopped.', { code: 'writer-stopped' });
     try {
-      await this.launch(codex, this.lean ? UNUSED_FEATURES.flatMap((feature) => ['--disable', feature]) : []);
+      await this.launch(codex, (this.lean ? UNUSED_FEATURES : REQUIRED_DISABLED_FEATURES).flatMap((feature) => ['--disable', feature]));
     } catch (error) {
       if (stops !== this.stops) throw stoppedMeanwhile();
       if (!this.lean) throw error;
-      // This Codex may not know a feature named above. It is started as it comes.
+      // Retry with only the security-critical disabled features; never fall back to
+      // launching Codex with shell_tool/plugins/hooks/browser_use re-enabled.
       this.lean = false;
       try {
-        await this.launch(codex, []);
+        await this.launch(codex, REQUIRED_DISABLED_FEATURES.flatMap((feature) => ['--disable', feature]));
       } catch (again) {
         throw stops !== this.stops ? stoppedMeanwhile() : again;
       }
@@ -160,7 +163,7 @@ export class CodexAppServer {
   }
 
   async launch(codex, flags) {
-    const child = spawn(codex, ['app-server', ...flags], { cwd: this.workingDirectory, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(codex, ['app-server', ...flags], { cwd: this.workingDirectory, env: sanitizedChildEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
     this.child = child;
     let stderr = '';
     child.stderr.on('data', (chunk) => { stderr = `${stderr}${chunk}`.slice(-2000); });

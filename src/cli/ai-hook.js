@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isSecretPath } from '../agent/scope.js';
 import { hookCall } from './ai-hook-events.js';
 import { HOOK_AGENTS, creditFor } from '../provenance/ai-agents.js';
 
@@ -55,12 +56,11 @@ function resolveSafe(target) {
   try { return fs.realpathSync(target); } catch { return path.resolve(target); }
 }
 
-function overlapsFollowed(dir, folders) {
+function insideFollowed(dir, folders) {
   if (!dir || !folders.length) return false;
   const resolved = resolveSafe(dir);
-  return folders.some((root) => resolved === root
-    || resolved.startsWith(`${root}${path.sep}`)
-    || root.startsWith(`${resolved}${path.sep}`));
+  // Require cwd to be inside (or equal to) a followed folder — never an ancestor such as ~ or ~/Desktop.
+  return folders.some((root) => resolved === root || resolved.startsWith(`${root}${path.sep}`));
 }
 
 /** A file's text and hash: '' for a file not there yet, null text for one too large or not text. */
@@ -130,11 +130,11 @@ export async function spoolLines(input, { library, agent = 'claude', now = new D
   const folders = await followedFolders(library);
   if (!folders.length) return [];
   if (call.phase === 'prompt') {
-    if (!overlapsFollowed(call.cwd ?? process.cwd(), folders)) return [];
+    if (!insideFollowed(call.cwd ?? process.cwd(), folders)) return [];
     return [{ ...base, event: 'prompt', prompt: call.prompt.slice(0, 4000), model }];
   }
   if (call.toolName === 'Bash') {
-    if (!overlapsFollowed(call.cwd ?? process.cwd(), folders)) return [];
+    if (!insideFollowed(call.cwd ?? process.cwd(), folders)) return [];
     return [{ ...base, event: call.phase, key: call.key, toolName: 'Bash', model, cwd: call.cwd ?? null,
       command: call.command == null ? undefined : call.command.slice(0, 4000), startedAt: call.startedAt ?? undefined }];
   }
@@ -142,7 +142,10 @@ export async function spoolLines(input, { library, agent = 'claude', now = new D
   for (const named of call.paths) {
     let file = path.resolve(call.cwd ?? process.cwd(), named);
     try { file = fs.realpathSync(file); } catch { /* not written yet */ }
-    if (!folders.some((root) => file.startsWith(`${root}${path.sep}`))) continue;
+    const ownerRoot = folders.find((root) => file.startsWith(`${root}${path.sep}`));
+    if (!ownerRoot) continue;
+    const relative = path.relative(ownerRoot, file).split(path.sep).join('/');
+    if (isSecretPath(relative)) continue;
     const current = fileNow(file);
     if (!current) continue;
     // A patch naming several files is one call; each file's start and finish pair by the file.
@@ -170,10 +173,10 @@ export function hookReply(agent, eventName) {
 /** Appends a line to the spool, as one write. */
 export function appendToSpool(library, line) {
   const folder = path.join(library, 'ai-hooks');
-  fs.mkdirSync(folder, { recursive: true });
+  fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
   const spool = path.join(folder, 'spool.jsonl');
   try { if (fs.statSync(spool).size > LARGEST_SPOOL) return false; } catch { /* none yet */ }
-  fs.appendFileSync(spool, `${JSON.stringify(line)}\n`);
+  fs.appendFileSync(spool, `${JSON.stringify(line)}\n`, { mode: 0o600 });
   return true;
 }
 

@@ -6,9 +6,9 @@ import path from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import { createApplication } from '../src/server.js';
 import { migrate } from '../website/db/migrate.mjs';
-import { fromPglite } from '../website/lib/accounts/db.mjs';
-import { COOKIE, createAccountHandlers } from '../website/lib/accounts/handlers.mjs';
-import { createAccounts } from '../website/lib/accounts/service.mjs';
+import { fromPglite } from '../website/api/_lib/accounts/db.mjs';
+import { COOKIE, createAccountHandlers } from '../website/api/_lib/accounts/handlers.mjs';
+import { createAccounts } from '../website/api/_lib/accounts/service.mjs';
 
 // The site (its account handlers on a real Postgres) and a local Lasso that signs in to it.
 const SITE = 'https://www.mylasso.ca';

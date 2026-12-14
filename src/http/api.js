@@ -197,7 +197,7 @@ export function createRequestHandler(timeline, rfi, dependencies, config, object
         const referenceId = url.searchParams.get('reference');
         const resolved = objectShares.describe(objectId, versionId, { snapshotId: askedSnapshotId });
         if (resolved.status !== 'OK') {
-          return sendHtml(response, 404, renderUnavailable('NOT_FOUND'));
+          return sendHtml(response, 404, renderUnavailable('NOT_FOUND'), WORKSPACE_PAGE_HEADERS);
         }
         let preview = null;
         try {
@@ -229,7 +229,7 @@ export function createRequestHandler(timeline, rfi, dependencies, config, object
         const shareable = !shared && offeredShareScopes(resolved.internal.filePath, resolved.source.anchor).length > 0;
         // The Mac app reads this before the page loads, so Tab never offers a link the page does not.
         return sendHtml(response, 200, renderInspectorPanel(resolved, referenceId, preview, { shareable, shared }),
-          { 'x-lasso-shareable': shareable ? '1' : '0' });
+          { ...WORKSPACE_PAGE_HEADERS, 'x-lasso-shareable': shareable ? '1' : '0' });
       }
 
       if (request.method === 'GET' && pathname === '/api/health') {
@@ -285,9 +285,10 @@ export function createRequestHandler(timeline, rfi, dependencies, config, object
         let keyLines = [];
         try {
           const file = timeline.snapshotFile(resolved.internal.snapshotId, resolved.internal.filePath);
-          keyLines = file ? keyLinesInFile(file.path, timeline.blobs.get(file.contentHash)) : [];
+          const content = file ? timeline.blobs.get(file.contentHash) : null;
+          keyLines = file && content ? keyLinesInFile(file.path, content) : [];
           document = buildFullShareDocument(
-            file ? { path: file.path, content: timeline.blobs.get(file.contentHash) } : null, { visualPdf: true });
+            file && content ? { path: file.path, content } : null, { visualPdf: true });
           if (document?.kind === 'pdf') {
             const query = pinnedQuery(versionId, resolved, askedSnapshotId);
             document.fileUrl = `/api/dependency-objects/${encodeURIComponent(localObjectDocumentParameters[0])}/source${query}`;

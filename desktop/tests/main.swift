@@ -6382,7 +6382,7 @@ do {
     let suite = "lasso-tests-suggestion-apps-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
-    let apps = SuggestionApps(defaults: defaults, ownBundleID: "com.jte700.lasso", limit: 3)
+    let apps = SuggestionApps(defaults: defaults, ownBundleID: "ca.mylasso.app", limit: 3)
 
     check(apps.allows("com.apple.Notes") && apps.listed.isEmpty, "every app gets suggestions until one is switched off")
 
@@ -6391,8 +6391,8 @@ do {
     apps.noteTyping(in: "com.apple.Notes")
     check(apps.listed == ["com.apple.Notes", "com.apple.mail"], "an app typed in is listed once, in the order first seen")
 
-    apps.noteTyping(in: "com.jte700.lasso")
-    check(!apps.listed.contains("com.jte700.lasso"), "Lasso does not list itself")
+    apps.noteTyping(in: "ca.mylasso.app")
+    check(!apps.listed.contains("ca.mylasso.app"), "Lasso does not list itself")
 
     apps.setAllowed(false, for: "com.tinyspeck.slackmacgap")
     check(!apps.allows("com.tinyspeck.slackmacgap") && apps.listed.last == "com.tinyspeck.slackmacgap",
@@ -6410,7 +6410,7 @@ do {
           "the list forgets the oldest apps typed in, never one that is switched off")
     check(apps.listed.contains("com.apple.Safari"), "the newest app typed in is kept")
 
-    let reread = SuggestionApps(defaults: defaults, ownBundleID: "com.jte700.lasso", limit: 3)
+    let reread = SuggestionApps(defaults: defaults, ownBundleID: "ca.mylasso.app", limit: 3)
     check(!reread.allows("com.apple.Notes") && reread.listed == apps.listed, "choices survive a restart")
     apps.noteTyping(in: "")
     check(!apps.listed.contains(""), "an app with no bundle identifier is not listed")
@@ -8147,7 +8147,7 @@ do {
     let defaults = UserDefaults.standard
     let kept = defaults.object(forKey: AIToolHooks.defaultsKey)
     defaults.removeObject(forKey: AIToolHooks.defaultsKey)
-    check(AIToolHooks.isOn, "recording AI coding tools is on unless switched off")
+    check(!AIToolHooks.isOn, "recording AI coding tools is off by default (opt-in)")
     if let kept { defaults.set(kept, forKey: AIToolHooks.defaultsKey) }
     let unplaced = DispatchSemaphore(value: 0)
     var said = ""

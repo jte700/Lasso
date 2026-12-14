@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { isSecretPath } from '../agent/scope.js';
 import { detectFileType, isTrackedFile } from './file-types.js';
 import { runSync, workUnits } from './work.js';
 
@@ -42,7 +43,8 @@ export function sameRecordedStat(left, right) {
 /** A recorded snapshot file in the shape a scan produces. */
 export function scannedFile(file) {
   return { path: file.path, contentHash: file.contentHash, size: file.size, mtimeMs: file.mtimeMs,
-    ctimeMs: file.ctimeMs ?? null, fileType: file.fileType, device: file.device, inode: file.inode, metadata: file.metadata };
+    ctimeMs: file.ctimeMs ?? null, birthtimeMs: file.birthtimeMs ?? null,
+    fileType: file.fileType, device: file.device, inode: file.inode, metadata: file.metadata };
 }
 
 /**
@@ -175,7 +177,7 @@ export function* scanSteps(rootPath, blobStore, options = {}) {
       if (entry.isSymbolicLink()) continue;
       const absolutePath = path.join(directory, entry.name);
       const relativePath = relative(absolutePath);
-      if (isIgnoredScanPath(relativePath)) continue;
+      if (isIgnoredScanPath(relativePath) || isSecretPath(relativePath)) continue;
       if (entry.isDirectory()) {
         if (exclude(relativePath, true)) continue;
         yield* list(absolutePath);
@@ -188,6 +190,7 @@ export function* scanSteps(rootPath, blobStore, options = {}) {
       try { stat = fs.statSync(absolutePath, { bigint: true }); } catch (failure) { error = failure; }
       entries.push({ kind: 'file', absolutePath, relativePath, stat, error });
       listed += 1;
+      if (listed % 100 === 0) yield { phase: 'listing', files: listed };
     }
     yield { phase: 'listing', files: listed };
   }
@@ -195,7 +198,12 @@ export function* scanSteps(rootPath, blobStore, options = {}) {
 
   // A file a cloud drive keeps online alone is never read: reading it would
   // download it. It keeps its last recorded version, and is counted.
-  const placeholders = options.placeholders?.find(entries.filter((entry) => entry.kind === 'file' && entry.stat)) ?? new Set();
+  const statEntries = entries.filter((entry) => entry.kind === 'file' && entry.stat);
+  let placeholders = null;
+  if (statEntries.length && typeof options.placeholders?.findAsync === 'function') {
+    placeholders = yield { offThread: () => options.placeholders.findAsync(statEntries) };
+  }
+  placeholders ??= options.placeholders?.find(statEntries) ?? new Set();
   for (const entry of entries) if (placeholders.has(entry.absolutePath)) entry.placeholder = true;
 
   const reuses = (entry) => {
@@ -260,6 +268,7 @@ export function* scanSteps(rootPath, blobStore, options = {}) {
       size: Number(stat.size),
       mtimeMs: Number(stat.mtimeNs) / 1_000_000,
       ctimeMs: Number(stat.ctimeNs) / 1_000_000,
+      birthtimeMs: stat.birthtimeNs != null && stat.birthtimeNs > 0n ? Number(stat.birthtimeNs) / 1_000_000 : null,
       fileType,
       device: String(stat.dev),
       inode: String(stat.ino),

@@ -46,10 +46,11 @@ export async function shareBundle(handler, share) {
 }
 
 export class HostedSharePublisher {
-  constructor({ config, db, handler }) {
+  constructor({ config, db, handler, account = null }) {
     this.config = config;
     this.db = db;
     this.handler = handler;
+    this.account = account;
     this.fetch = config.shareFetch ?? fetch;
   }
 
@@ -59,13 +60,15 @@ export class HostedSharePublisher {
       response = await this.fetch(`${origin}${route}`, { ...options, signal: AbortSignal.timeout(20_000), redirect: 'error' });
     } catch { throw new HttpError(502, 'Cannot reach hosted sharing. Check your connection and try again.'); }
     if (!response.ok) {
-      const message = response.status === 413 ? 'This share is too large to host. Share a smaller excerpt.'
+      const authRequired = response.status === 401 && options?.method === 'POST';
+      const message = authRequired ? 'Sign in to your Lasso account to publish hosted links.'
+        : response.status === 413 ? 'This share is too large to host. Share a smaller excerpt.'
         : response.status === 429 ? 'Too many shares. Try again later.'
         : response.status === 503 ? 'Hosted sharing is not configured on mylasso.ca yet.'
         : 'Hosted sharing failed. Try again.';
-      // A remote 404 is a host/credential failure, not a missing local grant.
+      // A remote 404 (or 401 on revoke) is a host/credential failure, not a missing local grant.
       // Native clients treat local 404s as already revoked.
-      throw new HttpError([413, 429].includes(response.status) ? response.status : 502, message);
+      throw new HttpError(authRequired ? 401 : [413, 429].includes(response.status) ? response.status : 502, message);
     }
     return response;
   }
@@ -77,9 +80,10 @@ export class HostedSharePublisher {
     // Save before sending, so an interrupted request remains revocable after restart.
     this.db.prepare('INSERT INTO object_share_publications(share_id, origin, revoke_secret) VALUES (?, ?, ?)')
       .run(share.id, origin, secret);
-    const response = await this.request(origin, '/api/shares', {
-      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${secret}` }, body,
-    });
+    const accountToken = this.account?.token?.() ?? null;
+    const headers = { 'content-type': 'application/json', authorization: `Bearer ${secret}` };
+    if (accountToken) headers['x-lasso-account'] = accountToken;
+    const response = await this.request(origin, '/api/shares', { method: 'POST', headers, body });
     let result;
     try { result = await response.json(); } catch { throw new HttpError(502, 'Hosted sharing returned an invalid response.'); }
     if (result.token !== share.token) throw new HttpError(502, 'Hosted sharing returned an invalid response.');

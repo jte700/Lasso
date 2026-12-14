@@ -5,6 +5,7 @@
 // linked to the indexed object it came from. Nothing here reads a file from
 // disk or asks a model: it is the index, worded for a reader.
 
+import { isSecretPath } from '../agent/scope.js';
 import { isTextPassage } from '../dependencies/object-descriptors.js';
 import { wordTokens } from '../dependencies/text-similarity.js';
 import { distinctRanked, tag } from '../workspace-ranking.js';
@@ -84,6 +85,19 @@ export class WritingSources {
     this.numbered = [];
     this.numbers = new Map();
     this.files = new Map();
+    this.suppressed = new Map();
+  }
+
+  /** Whether a file path in `projectId` may be shown to an AI writer (excludes secrets and user-excluded prefixes). */
+  allowedPath(projectId, relativePath) {
+    if (isSecretPath(relativePath)) return false;
+    let prefixes = this.suppressed.get(projectId);
+    if (!prefixes) {
+      try { prefixes = this.workspace?.terminal?.rules?.suppressedPathPrefixes(projectId) ?? []; }
+      catch { prefixes = []; }
+      this.suppressed.set(projectId, prefixes);
+    }
+    return !prefixes.some((prefix) => relativePath === prefix || relativePath.startsWith(`${prefix}/`));
   }
 
   /** The object the writer was shown as `number`, as the apps link a cited phrase to it; null for a number never shown. */
@@ -108,6 +122,7 @@ export class WritingSources {
 
   /** Everything indexed of one file, in reading order. */
   fileObjects(projectId, filePath) {
+    if (!this.allowedPath(projectId, filePath)) return [];
     const key = `${projectId}\n${filePath}`;
     let objects = this.files.get(key);
     if (!objects) {
@@ -134,7 +149,8 @@ export class WritingSources {
   matches(project, query) {
     const index = this.dependencies.searchIndexFor(project.id);
     if (!index) {
-      return this.dependencies.search(project.id, query, { limit: HITS_PER_QUERY, diversify: false, enrich: false });
+      return this.dependencies.search(project.id, query, { limit: HITS_PER_QUERY, diversify: false, enrich: false })
+        .filter((object) => this.allowedPath(project.id, object.path));
     }
     // A folder too large to hold is searched in its index, and only what it finds is read.
     const words = wordTokens(query);
@@ -155,7 +171,8 @@ export class WritingSources {
     found.sort((left, right) => right[1] - left[1] || left[0] - right[0]);
     const best = found.slice(0, HITS_PER_QUERY);
     return this.dependencies.indexedObjectsAt(index, best.map(([position]) => position))
-      .map((object, at) => ({ ...object, score: Math.min(1, best[at][1] / words.length) }));
+      .map((object, at) => ({ ...object, score: Math.min(1, best[at][1] / words.length) }))
+      .filter((object) => this.allowedPath(project.id, object.path));
   }
 
   /** What a match stands for as evidence: itself, its row's or column's cells, or its file's first rows or passages. */

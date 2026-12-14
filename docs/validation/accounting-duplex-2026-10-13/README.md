@@ -6,7 +6,7 @@ The earlier AC20-FZK-Haus fixture was a real, unmodified download, but its valid
 
 ## Download and live project
 
-- Actual file: `/Users/adelyasin/Desktop/Accounting/Duplex_A_20110907.ifc`
+- Actual file: `/Users/example/Desktop/Accounting/Duplex_A_20110907.ifc`
 - Source: [buildingSMART Duplex Apartment dataset](https://github.com/buildingsmart-community/Community-Sample-Test-Files/tree/7ddf57a201f88a0c213d5322b02ed15e94a60a40/IFC%202.3.0.1%20%28IFC%202x3%29/Duplex%20Apartment).
 - [Immutable model download](https://media.githubusercontent.com/media/buildingsmart-community/Community-Sample-Test-Files/7ddf57a201f88a0c213d5322b02ed15e94a60a40/IFC%202.3.0.1%20%28IFC%202x3%29/Duplex%20Apartment/Duplex_A_20110907.ifc), retrieved on 2026-10-13. This media URL returns the IFC, rather than the repository's Git LFS pointer.
 - Format: IFC2X3 STEP, exported from Revit Architecture 2011; a two-storey duplex architectural sample with 21 spaces.
@@ -64,7 +64,7 @@ Select **Accounting** in Lasso and type `What is the square footage of A102?` in
 To rerun the complete comparison, use the running app's current local server port and execute from the repository root:
 
 ```sh
-python3 docs/validation/accounting-duplex-2026-10-13/audit-ifc-rooms.py /Users/adelyasin/Desktop/Accounting/Duplex_A_20110907.ifc > docs/validation/accounting-duplex-2026-10-13/source-audit.json
+python3 docs/validation/accounting-duplex-2026-10-13/audit-ifc-rooms.py /Users/example/Desktop/Accounting/Duplex_A_20110907.ifc > docs/validation/accounting-duplex-2026-10-13/source-audit.json
 python3 docs/validation/accounting-duplex-2026-10-13/verify-live.py http://127.0.0.1:56857 84f23556-27d7-4de2-938f-f47ee6b146f0
 ```
 

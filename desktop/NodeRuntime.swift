@@ -41,6 +41,17 @@ enum NodeResolution: Equatable {
 func resolveNodeRuntime(bundledNode: String?, recordedNode: String,
                         environment: [String: String] = ProcessInfo.processInfo.environment) -> NodeResolution {
     let fileManager = FileManager.default
+    #if LASSO_RELEASE
+    // Release builds execute strictly the signed, bundled Node.js runtime to prevent TCC hijacking
+    // via environment variable overrides (LASSO_NODE/COLAB_NODE) or user-writable PATH fallbacks.
+    let candidates = [bundledNode].compactMap { $0 }
+    return selectNodeRuntime(
+        candidates: candidates,
+        bundledNode: bundledNode,
+        isExecutable: fileManager.isExecutableFile(atPath:),
+        version: nodeVersion(at:),
+        loginShellNode: { nil })
+    #else
     let nvmRoot = fileManager.homeDirectoryForCurrentUser
         .appendingPathComponent(".nvm/versions/node", isDirectory: true).path
     let candidates = nodeCandidates(
@@ -55,6 +66,7 @@ func resolveNodeRuntime(bundledNode: String?, recordedNode: String,
         isExecutable: fileManager.isExecutableFile(atPath:),
         version: nodeVersion(at:),
         loginShellNode: nodePathFromLoginShell)
+    #endif
 }
 
 /// Every place Node may be, in the order they are tried.
