@@ -129,16 +129,21 @@ export const workspaceSuggestionsMethods = {
       const fingerprint = object.retrievalText.toLowerCase().replace(/\W+/g, ' ').trim();
       if (!fingerprint || seen.has(fingerprint)) continue;
       seen.add(fingerprint);
-      const candidate = this.enrichObject(projectId, object);
       suggestions.push({
         id: `${object.id}:workspace:${suggestions.length}`,
         ...workspaceInsertion(object, input.text, cursor, context.sentenceStart),
         category: workspaceSuggestionCategory(object),
         confidence: object.score,
-        dependencyCandidate: candidate,
+        dependencyCandidate: object,
         generated: false,
       });
     }
-    return this.rankCompletions(projectId, suggestions, input, { query, limit: options.limit ?? 8 });
+    // Enrich only the final top-K suggestions after ranking/truncation instead of
+    // running N+1 SQLite lineage queries on every candidate.
+    return this.rankCompletions(projectId, suggestions, input, { query, limit: options.limit ?? 8 })
+      .map((item) => ({
+        ...item,
+        dependencyCandidate: this.enrichObject(projectId, item.dependencyCandidate),
+      }));
   },
 };

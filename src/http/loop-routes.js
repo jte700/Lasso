@@ -22,6 +22,11 @@ export async function loopRoutes({ request, response, url, pathname, loop }) {
         return response.end(json);
       }
       if (request.method === 'GET' && pathname === '/api/loop/summary') {
+        const known = `"s-${loop.currentTag().slice(1, -1)}"`;
+        if (request.headers['if-none-match'] === known) {
+          response.writeHead(304, { etag: known, 'cache-control': 'no-cache' });
+          return response.end();
+        }
         const { json, tag } = loop.summary();
         if (request.headers['if-none-match'] === tag) {
           response.writeHead(304, { etag: tag, 'cache-control': 'no-cache' });

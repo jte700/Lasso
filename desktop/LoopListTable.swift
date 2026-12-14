@@ -181,16 +181,17 @@ struct LoopListTable: View {
 
     var body: some View {
         let fits = LoopTableColumns(width: width, showsDirectory: columns.showsDirectory)
+        let stagger = Dictionary(items.prefix(16).enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
         LazyVStack(spacing: 0) {
             header(fits)
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+            ForEach(items) { item in
                 LoopListTableRow(item: item, fits: fits, shareColumn: columns.share, compact: compact,
                                   chosen: chosen == item.id) { double in
                     focused = true
                     choose(item, double)
                 }
                 .contextMenu { menu(item) }
-                .loopRise(index, since: since)
+                .loopRise(stagger[item.id] ?? 16, since: since)
             }
         }
         .loopPanel()
@@ -444,12 +445,13 @@ struct LoopListGrid: View {
     let menu: (LoopListItem) -> AnyView
 
     var body: some View {
+        let stagger = Dictionary(items.prefix(16).enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 270, maximum: 440), spacing: 12)], spacing: 12) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+            ForEach(items) { item in
                 let itemMenu = menu(item)
                 LoopListCard(item: item, columns: columns, chosen: chosen == item.id, menu: itemMenu) { choose(item, $0) }
                     .contextMenu { itemMenu }
-                    .loopRise(index, since: since)
+                    .loopRise(stagger[item.id] ?? 16, since: since)
             }
         }
     }

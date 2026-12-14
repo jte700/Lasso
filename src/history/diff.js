@@ -265,7 +265,14 @@ function unnamedRowChanges(before, after) {
   };
 }
 
+// Large CSV/JSON files past this size fall back to a summary instead of
+// building hundreds of thousands of diff records synchronously.
+const MAX_STRUCTURED_DIFF_CHARS = 4 * 1024 * 1024;
+
 function tableDiff(beforeText, afterText, filePath) {
+  if (beforeText.length > MAX_STRUCTURED_DIFF_CHARS || afterText.length > MAX_STRUCTURED_DIFF_CHARS) {
+    return { format: 'file', message: 'Table changed (file too large for cell-by-cell history diff).', truncated: true };
+  }
   const extension = path.extname(filePath).toLowerCase();
   const before = tableModel(beforeText, extension);
   const after = tableModel(afterText, extension);
@@ -300,6 +307,9 @@ function flattenJson(value, prefix = '$', output = new Map()) {
 }
 
 function jsonDiff(beforeText, afterText) {
+  if (beforeText.length > MAX_STRUCTURED_DIFF_CHARS || afterText.length > MAX_STRUCTURED_DIFF_CHARS) {
+    return { format: 'file', message: 'JSON changed (file too large for key-by-key history diff).', truncated: true };
+  }
   try {
     const before = flattenJson(JSON.parse(beforeText));
     const after = flattenJson(JSON.parse(afterText));

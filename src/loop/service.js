@@ -92,8 +92,8 @@ export class LoopService {
     this.started = crypto.randomUUID();
     // What a text file links to and names never changes for the same bytes.
     this.texts = new BoundedCache({ maxEntries: 50_000 });
-    // Creation dates per directory version; reading them stats every file.
-    this.births = new BoundedCache({ maxEntries: 1_024 });
+    // Legacy per-file creation dates for snapshots recorded before birthtime_ms was persisted.
+    this.births = new BoundedCache({ maxEntries: 50_000 });
     this.folderBirths = new BoundedCache({ maxEntries: 1_024 });
     this.lastActiveReview = [];
     this.lastDismissedReview = [];
@@ -244,13 +244,20 @@ export class LoopService {
     let pool = value.sources;
     if (directory) {
       const dir = value.directories.find((entry) => entry.id === directory);
-      // If this directory's files were truncated in the global 25k overview, read its full manifest directly.
+      // If this directory's files were truncated in the global 25k overview, filter and
+      // slice its manifest rows first so only the requested page is mapped and stat'd.
       if (dir && dir.listedCount < dir.fileCount) {
         const listedById = new Map(value.sources.filter((s) => s.directoryId === directory).map((s) => [s.id, s]));
-        const { listed } = this.filesOf(dir, Number.MAX_SAFE_INTEGER);
-        pool = listed.map((file) => listedById.get(file.id) ?? {
+        const all = this.timeline.snapshotFiles(dir.snapshotId);
+        const matched = q ? all.filter((file) => {
+          const name = path.posix.basename(file.path).toLowerCase();
+          return name.includes(q) || file.path.toLowerCase().includes(q);
+        }) : all;
+        const pageFiles = matched.slice(start, start + pageLimit);
+        const mapped = this.mapDirectoryFiles(dir, pageFiles).map((file) => listedById.get(file.id) ?? {
           ...file, lastUsedAt: null, counts: EMPTY_COUNTS, activeShares: 0, activity: 0,
         });
+        return { items: mapped, total: matched.length, offset: start, limit: pageLimit, hasMore: start + mapped.length < matched.length };
       } else {
         pool = value.sources.filter((source) => source.directoryId === directory);
       }
@@ -293,9 +300,9 @@ export class LoopService {
       : value.sources;
     const candidateIds = new Set(candidateSources.map((source) => source.id));
     const allEdges = value.network?.edges ?? [];
-    const scopedEdges = allEdges.filter((edge) => candidateIds.has(edge.a) && candidateIds.has(edge.b));
+    const scopedEdges = allEdges.filter((edge) => candidateIds.has(edge.from) && candidateIds.has(edge.to));
     const connected = new Set();
-    for (const edge of scopedEdges) { connected.add(edge.a); connected.add(edge.b); }
+    for (const edge of scopedEdges) { connected.add(edge.from); connected.add(edge.to); }
     const picked = (connected.size ? candidateSources.filter((s) => connected.has(s.id)) : candidateSources)
       .sort((a, b) => b.activity - a.activity)
       .slice(0, cap);
@@ -303,7 +310,7 @@ export class LoopService {
     return {
       directories,
       sources: picked,
-      edges: scopedEdges.filter((edge) => pickedIds.has(edge.a) && pickedIds.has(edge.b)),
+      edges: scopedEdges.filter((edge) => pickedIds.has(edge.from) && pickedIds.has(edge.to)),
       truncated: candidateSources.length > picked.length,
     };
   }
@@ -478,10 +485,25 @@ export class LoopService {
     const all = this.timeline.snapshotFiles(directory.snapshotId);
     const hadMore = all.length > budget;
     const files = hadMore ? all.slice(0, budget) : all;
-    const firstSeen = new Map(this.db.prepare('SELECT id, created_at FROM project_files WHERE project_id = ?')
-      .all(directory.id).map((row) => [row.id, row.created_at]));
+    return { listed: this.mapDirectoryFiles(directory, files), hadMore };
+  }
+
+  /** Maps a slice of snapshot file records into Loop source entries without re-statting unchanged files. */
+  mapDirectoryFiles(directory, files) {
+    if (!files.length) return [];
+    const firstSeen = new Map();
+    if (files.length <= 400) {
+      const ids = files.map((file) => file.projectFileId);
+      const rows = this.db.prepare(`SELECT id, created_at FROM project_files WHERE project_id = ?
+        AND id IN (${ids.map(() => '?').join(',')})`).all(directory.id, ...ids);
+      for (const row of rows) firstSeen.set(row.id, row.created_at);
+    } else {
+      for (const row of this.db.prepare('SELECT id, created_at FROM project_files WHERE project_id = ?').all(directory.id)) {
+        firstSeen.set(row.id, row.created_at);
+      }
+    }
     const births = this.birthTimes(directory, files);
-    const listed = files.map((file) => ({
+    return files.map((file) => ({
       id: file.projectFileId,
       directoryId: directory.id,
       path: file.path,
@@ -493,27 +515,38 @@ export class LoopService {
       size: file.size,
       contentHash: file.contentHash,
       modifiedAt: iso(file.mtimeMs),
-      // When the file was made, where the disk says; otherwise when Lasso first saw it.
-      createdAt: births.get(file.path) ?? firstSeen.get(file.projectFileId) ?? null,
+      // Prefer birthtime persisted during scanning; otherwise legacy disk cache or first-seen date.
+      createdAt: (file.birthtimeMs ? iso(file.birthtimeMs) : null) ?? births.get(file.path) ?? firstSeen.get(file.projectFileId) ?? null,
     }));
-    return { listed, hadMore };
   }
 
   birthTimes(directory, files) {
     // Nothing is remembered while the folder is out of reach, so its real
     // dates are read once it is back rather than after its next change.
     if (!directory.available || directory.offline) return new Map();
-    const key = `${directory.id}:${directory.snapshotId}`;
-    const cached = this.births.get(key);
-    if (cached) return cached;
     const births = new Map();
+    // Cap synchronous legacy fallback statSync calls per build so folders scanned
+    // before birthtime_ms was persisted never freeze the server for thousands of files.
+    let statBudget = 500;
     for (const file of files) {
+      if (file.birthtimeMs) continue;
+      const cacheKey = `${directory.id}:${file.projectFileId}:${file.mtimeMs}`;
+      const cached = this.births.get(cacheKey);
+      if (cached !== undefined) {
+        if (cached) births.set(file.path, cached);
+        continue;
+      }
+      if (statBudget <= 0) continue;
+      statBudget -= 1;
       try {
         const birth = iso(fs.statSync(path.join(directory.rootPath, file.path)).birthtimeMs);
+        this.births.set(cacheKey, birth ?? '');
         if (birth) births.set(file.path, birth);
-      } catch { /* moved since it was recorded; the first-seen date stands in */ }
+      } catch {
+        // Moved since it was recorded; the first-seen date stands in.
+        this.births.set(cacheKey, '');
+      }
     }
-    this.births.set(key, births);
     return births;
   }
 
@@ -565,9 +598,21 @@ export class LoopService {
       if (!filesByName.has(name)) filesByName.set(name, []);
       filesByName.get(name).push(file);
     }
+    const scanned = files.filter((file) => SCANNED_TEXT_TYPES.has(file.fileType) && file.size <= MAX_SCANNED_BYTES);
+    // Warm in-memory text link cache in batch from SQLite so restarts skip reading/decompressing text blobs.
+    const missingHashes = [...new Set(scanned.map((file) => file.contentHash).filter((hash) => hash && !this.texts.get(hash)))];
+    for (let offset = 0; offset < missingHashes.length; offset += 400) {
+      const batch = missingHashes.slice(offset, offset + 400);
+      const rows = this.db.prepare(`SELECT content_hash, links_json, names_json FROM loop_text_links
+        WHERE content_hash IN (${batch.map(() => '?').join(',')})`).all(...batch);
+      for (const row of rows) {
+        try {
+          this.texts.set(row.content_hash, { links: JSON.parse(row.links_json), names: JSON.parse(row.names_json) });
+        } catch { /* re-parse below */ }
+      }
+    }
     const received = [];
-    for (const file of files) {
-      if (!SCANNED_TEXT_TYPES.has(file.fileType) || file.size > MAX_SCANNED_BYTES) continue;
+    for (const file of scanned) {
       const found = this.textLinks(file.contentHash);
       for (const link of found.links) {
         if (own.has(link.token)) continue;
@@ -590,6 +635,10 @@ export class LoopService {
     try { text = this.timeline.blobs.get(contentHash)?.toString('utf8') ?? ''; } catch { /* unreadable copy: nothing found */ }
     const found = { links: shareLinksIn(text), names: fileNamesIn(text) };
     this.texts.set(contentHash, found);
+    try {
+      this.db.prepare('INSERT OR REPLACE INTO loop_text_links(content_hash, links_json, names_json) VALUES (?, ?, ?)')
+        .run(contentHash, JSON.stringify(found.links), JSON.stringify(found.names));
+    } catch { /* read-only or closing database */ }
     return found;
   }
 

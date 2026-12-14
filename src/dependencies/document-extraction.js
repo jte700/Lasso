@@ -391,10 +391,34 @@ function pdfTextFromStreams(buffer, acceptAny = false, limit = MAX_TEXT_EXCERPT)
   return acceptAny || usefulPdfExcerpt(result) ? result : '';
 }
 
-export function extractPdfFullText(buffer) {
+const SENTENCE_SEGMENTER = new Intl.Segmenter('en', { granularity: 'sentence' });
+
+/** Returns word bounding boxes overlapping `[start, end)` from a `start`-sorted list in O(log W + K). */
+function overlappingWordBoxes(wordLocations, start, end) {
+  if (!wordLocations.length || start < 0 || end <= start) return [];
+  // Find the first word with `word.start >= start`, then step back while overlapping.
+  let low = 0;
+  let high = wordLocations.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (wordLocations[mid].start < start) low = mid + 1;
+    else high = mid;
+  }
+  let first = low;
+  while (first > 0 && wordLocations[first - 1].end > start) first -= 1;
+  const boxes = [];
+  for (let index = first; index < wordLocations.length; index += 1) {
+    const word = wordLocations[index];
+    if (word.start >= end) break;
+    if (word.end > start && word.bbox) boxes.push(word.bbox);
+  }
+  return boxes;
+}
+
+export function extractPdfFullText(buffer, { layout: knownLayout = null } = {}) {
   // The local PDF engine understands compressed object streams and font
   // encodings that cannot be decoded reliably by scanning PDF syntax.
-  const layout = extractDrawingDocument(buffer);
+  const layout = knownLayout ?? extractDrawingDocument(buffer, { clone: false });
   const text = layout.pages.map(page => page.text).filter(Boolean).join('\n\n');
   const fallback = pdfTextFromStreams(buffer, true, MAX_FULL_DOCUMENT_TEXT);
   // Some PDFs place selectable text outside the crop box. Keep that text when
@@ -417,14 +441,13 @@ const CAPTION = /^(?:table|figure|fig\.?)\s*[A-Z]?\d+[A-Za-z]?\b/i;
  * with its caption and header), which are too short to be passages. The
  * passages themselves are the same either way.
  */
-export function extractPdfPassages(buffer, { structure = false } = {}) {
-  const layout = extractDrawingDocument(buffer);
+export function extractPdfPassages(buffer, { structure = false, layout: knownLayout = null } = {}) {
+  const layout = knownLayout ?? extractDrawingDocument(buffer, { clone: false });
   const fallback = structuredPdfPages(buffer);
   const pages = layout.pages.some(page => page.text?.trim()) ? layout.pages.map(page => {
     const syntax = fallback.find(entry => entry.pageNumber === page.pageNumber);
     return syntax?.text.length > String(page.text ?? '').length * 1.3 ? { ...page, text: syntax.text } : page;
   }) : fallback;
-  const segmenter = new Intl.Segmenter('en', { granularity: 'sentence' });
   const passages = [];
   const maximum = 2000;
   for (const page of pages) {
@@ -444,7 +467,7 @@ export function extractPdfPassages(buffer, { structure = false } = {}) {
       const selectedText = value.replace(/\s+/g, ' ').trim();
       if (selectedText.length < 18 || selectedText.length > 1600 || (selectedText.match(/\p{L}+/gu)?.length ?? 0) < 4) return;
       const end = start + selectedText.length;
-      const boxes = wordLocations.filter(word => word.start < end && word.end > start).map(word => word.bbox).filter(Boolean);
+      const boxes = overlappingWordBoxes(wordLocations, start, end);
       const x = boxes.length ? Math.min(...boxes.map(box => box.x)) : 0;
       const y = boxes.length ? Math.min(...boxes.map(box => box.y)) : 0;
       const bbox = boxes.length ? { x, y,
@@ -470,7 +493,7 @@ export function extractPdfPassages(buffer, { structure = false } = {}) {
       if (!line) { flush(); table = null; continue; }
       const lineStart = normalized.indexOf(line, lineCursor);
       const lineEnd = lineStart + line.length;
-      const boxes = wordLocations.filter(word => word.start < lineEnd && word.end > lineStart).map(word => word.bbox).filter(Boolean);
+      const boxes = overlappingWordBoxes(wordLocations, lineStart, lineEnd);
       const lineBox = boxes.length ? { x: Math.min(...boxes.map(box => box.x)), y: Math.min(...boxes.map(box => box.y)),
         bottom: Math.max(...boxes.map(box => box.y + box.height)), height: Math.max(...boxes.map(box => box.height)) } : null;
       if (lineStart >= 0) lineCursor = lineEnd;
@@ -507,7 +530,7 @@ export function extractPdfPassages(buffer, { structure = false } = {}) {
       if (structure && !tableLines.has(block) && (shortHeadings.has(blockIndex) || (oneLine[blockIndex] && looksLikeHeading(block)))) {
         passages.push({ excerptType: 'heading', pageNumber: page.pageNumber, selectedText: block, start: blockStart, end: blockStart + block.length, bbox: null });
       }
-      const sentences = [...segmenter.segment(block)].map(part => ({ text: part.segment.trim(), start: blockStart + part.index
+      const sentences = [...SENTENCE_SEGMENTER.segment(block)].map(part => ({ text: part.segment.trim(), start: blockStart + part.index
         + (part.segment.match(/^\s*/)?.[0].length ?? 0) }));
       let paragraph = '';
       let paragraphStart = blockStart;
@@ -551,7 +574,7 @@ function doiFrom(...values) {
   return null;
 }
 
-export function extractPdfDocument(buffer) {
+export function extractPdfDocument(buffer, { layout = null } = {}) {
   const source = pdfScanSource(buffer);
   const xmpAuthors = xmlItems(source, 'dc:creator');
   const informationAuthor = pdfProperty(source, 'Author');
@@ -560,7 +583,7 @@ export function extractPdfDocument(buffer) {
   const title = xmlItems(source, 'dc:title')[0] ?? pdfProperty(source, 'Title');
   const subject = xmlItems(source, 'dc:description')[0] ?? pdfProperty(source, 'Subject');
   const keywords = pdfProperty(source, 'Keywords');
-  const bodyText = extractPdfFullText(buffer);
+  const bodyText = extractPdfFullText(buffer, { layout });
   const creationDate = pdfProperty(source, 'CreationDate');
   const doi = pdfProperty(source, 'doi') ?? doiFrom(subject, keywords, source.slice(-200_000), bodyText);
   return {
@@ -624,7 +647,15 @@ function coreProperty(source, name) {
   return cleanText(block) || null;
 }
 
-export function extractDocxDocument(buffer) {
+function docxFullTextFromXml(documentXml) {
+  return documentXml.split(/<\/w:p>/i).map((paragraph) => cleanText([...paragraph
+    .replace(/<w:tab\b[^>]*\/>/gi, '<w:t>\t</w:t>').replace(/<w:br\b[^>]*\/>/gi, '<w:t> </w:t>')
+    .matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/gi)].map((match) => match[1]).join(''), MAX_FULL_DOCUMENT_TEXT))
+    .filter(Boolean).join('\n\n').slice(0, MAX_FULL_DOCUMENT_TEXT);
+}
+
+/** Reads a Word document's metadata and full text from a single unzip of `word/document.xml`. */
+export function extractDocxDocumentAndText(buffer) {
   try {
     const documentXml = zipEntry(buffer, 'word/document.xml')?.toString('utf8') ?? '';
     // A password-protected or damaged .docx has no readable document part.
@@ -640,14 +671,24 @@ export function extractDocxDocument(buffer) {
     const keywords = coreProperty(coreXml, 'cp:keywords');
     const created = coreProperty(coreXml, 'dcterms:created');
     return {
-      authors: author ? [author] : [], author, title: title || null, subject,
-      year: publicationYear(subject, title, text, created),
-      doi: doiFrom(subject, keywords, text), keywords,
-      textExcerpt: cleanText(text), extraction: 'DOCX_OOXML',
+      extracted: {
+        authors: author ? [author] : [], author, title: title || null, subject,
+        year: publicationYear(subject, title, text, created),
+        doi: doiFrom(subject, keywords, text), keywords,
+        textExcerpt: cleanText(text), extraction: 'DOCX_OOXML',
+      },
+      fullText: docxFullTextFromXml(documentXml),
     };
   } catch {
-    return { authors: [], author: null, title: null, subject: null, year: null, doi: null, keywords: null, textExcerpt: '', extraction: 'DOCX_UNREADABLE' };
+    return {
+      extracted: { authors: [], author: null, title: null, subject: null, year: null, doi: null, keywords: null, textExcerpt: '', extraction: 'DOCX_UNREADABLE' },
+      fullText: '',
+    };
   }
+}
+
+export function extractDocxDocument(buffer) {
+  return extractDocxDocumentAndText(buffer).extracted;
 }
 
 /**
@@ -658,10 +699,7 @@ export function extractDocxDocument(buffer) {
 export function extractDocxFullText(buffer) {
   try {
     const documentXml = zipEntry(buffer, 'word/document.xml')?.toString('utf8') ?? '';
-    return documentXml.split(/<\/w:p>/i).map((paragraph) => cleanText([...paragraph
-      .replace(/<w:tab\b[^>]*\/>/gi, '<w:t>\t</w:t>').replace(/<w:br\b[^>]*\/>/gi, '<w:t> </w:t>')
-      .matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/gi)].map((match) => match[1]).join(''), MAX_FULL_DOCUMENT_TEXT))
-      .filter(Boolean).join('\n\n').slice(0, MAX_FULL_DOCUMENT_TEXT);
+    return docxFullTextFromXml(documentXml);
   } catch {
     return '';
   }
@@ -1138,7 +1176,14 @@ export function isLargeSpreadsheet(buffer) {
     const rels = spreadsheetRelationships(zipEntry(buffer, 'xl/_rels/workbook.xml.rels')?.toString('utf8') ?? '');
     const entries = ['xl/sharedStrings.xml', ...rels.map(r => r.target).filter(Boolean)
       .map(target => path.posix.normalize(target.startsWith('/') ? target.slice(1) : `xl/${target}`))];
-    return entries.some(name => (zipEntryData(buffer, name)?.size ?? 0) > MAX_IN_MEMORY_PART_BYTES);
+    let totalBytes = 0;
+    for (const name of entries) {
+      const size = zipEntryData(buffer, name)?.size ?? 0;
+      if (size > MAX_IN_MEMORY_PART_BYTES) return true;
+      totalBytes += size;
+      if (totalBytes > MAX_IN_MEMORY_PART_BYTES * 3) return true;
+    }
+    return false;
   } catch {
     return false;
   }

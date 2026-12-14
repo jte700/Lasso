@@ -179,8 +179,8 @@ export const tableReadingMethods = {
     // The links are few, so they are read first and their objects looked up by id.
     const linked = this.db.prepare(`
       SELECT DISTINCT o.object_key FROM claim_dependency_versions v CROSS JOIN scientific_objects o ON o.id = v.source_object_id
-      WHERE substr(o.object_key, 1, length(?)) = ?
-    `).all(`${keyPrefix}:`, `${keyPrefix}:`);
+      WHERE o.object_key >= ? AND o.object_key < ?
+    `).all(`${keyPrefix}:`, `${keyPrefix};`);
     return new Set([...offered, ...linked].map((row) => row.object_key));
   },
 

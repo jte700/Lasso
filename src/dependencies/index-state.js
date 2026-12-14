@@ -46,7 +46,11 @@ export function indexIsCurrent(indexed) {
 /** What a later index needs to carry these files' objects forward. */
 export function indexSummary(counts, problems, definitions, truncated) {
   const problemsByPath = new Map();
-  for (const problem of problems) problemsByPath.set(problem.path, [...(problemsByPath.get(problem.path) ?? []), problem]);
+  for (const problem of problems) {
+    let list = problemsByPath.get(problem.path);
+    if (!list) { list = []; problemsByPath.set(problem.path, list); }
+    list.push(problem);
+  }
   return {
     truncated, counts, definitions, problems: problemsByPath,
     dictionaryPaths: new Set(definitions.map((definition) => definition.path)),

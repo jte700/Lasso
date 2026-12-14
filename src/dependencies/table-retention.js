@@ -36,7 +36,9 @@ export const tableRetentionMethods = {
     const filesByProject = new Map();
     for (const hash of hashes) {
       for (const row of filesOf.all(hash)) {
-        filesByProject.set(row.project_id, new Set([...(filesByProject.get(row.project_id) ?? []), row.project_file_id]));
+        let projectFiles = filesByProject.get(row.project_id);
+        if (!projectFiles) { projectFiles = new Set(); filesByProject.set(row.project_id, projectFiles); }
+        projectFiles.add(row.project_file_id);
       }
     }
     const kept = new Set();
@@ -70,7 +72,9 @@ export const tableRetentionMethods = {
     const byFile = new Map();
     for (const hash of hashes) {
       for (const row of versionsOf.all(hash)) {
-        byFile.set(row.project_file_id, [...(byFile.get(row.project_file_id) ?? []), { hash, version: row.version }]);
+        let versions = byFile.get(row.project_file_id);
+        if (!versions) { versions = []; byFile.set(row.project_file_id, versions); }
+        versions.push({ hash, version: row.version });
       }
     }
     return [...byFile.values()].flatMap((versions) => [...versions].sort((left, right) => right.version - left.version)

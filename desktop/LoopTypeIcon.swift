@@ -54,9 +54,9 @@ enum LoopTypeIcon {
 
     /// The icon at `size` points, made once per type and size.
     static func image(for fileExtension: String, size: CGFloat) -> NSImage? {
-        guard let style = style(for: fileExtension) else { return nil }
         let key = "\(fileExtension.lowercased())@\(size)"
         if let cached = images[key] { return cached }
+        guard let style = style(for: fileExtension) else { return nil }
         let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
             draw(style, in: rect)
             return true

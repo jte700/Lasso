@@ -284,7 +284,7 @@ struct LoopReviewDetail: View {
         HStack(spacing: 6) {
             ScrollViewReader { scroller in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 2) {
+                    LazyHStack(spacing: 2) {
                         ForEach(files) { file in
                             LoopReviewTab(file: file, chosen: file.path == model.chosenFile) {
                                 withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { model.chosenFile = file.path }

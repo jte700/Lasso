@@ -33,9 +33,11 @@ export const objectAccessMethods = {
     const insertObject = this.db.prepare(`
       INSERT INTO scientific_objects(id, project_id, object_key, object_type, created_at)
       VALUES (?, ?, ?, ?, ?) ON CONFLICT(project_id, object_key) DO NOTHING
+      RETURNING rowid, id, object_key, object_type
     `);
     const objects = new Map();
-    if (descriptors.length > INDIVIDUAL_OBJECT_LOOKUPS) {
+    const batched = descriptors.length > INDIVIDUAL_OBJECT_LOOKUPS;
+    if (batched) {
       const keys = [...new Set(descriptors.map(descriptor => descriptor.key))];
       for (let offset = 0; offset < keys.length; offset += 128) {
         const batch = keys.slice(offset, offset + 128);
@@ -46,11 +48,13 @@ export const objectAccessMethods = {
     }
     const entries = [];
     const seen = new Set();
+    const timestamp = now();
     for (const descriptor of descriptors) {
-      let object = objects.get(descriptor.key) ?? getObject.get(projectId, descriptor.key);
+      let object = objects.get(descriptor.key);
+      if (!object && !batched) object = getObject.get(projectId, descriptor.key);
       if (!object) {
-        insertObject.run(id(), projectId, descriptor.key, descriptor.type, now());
-        object = getObject.get(projectId, descriptor.key);
+        object = insertObject.get(id(), projectId, descriptor.key, descriptor.type, timestamp)
+          ?? getObject.get(projectId, descriptor.key);
       }
       objects.set(descriptor.key, object);
       // The first descriptor for an object wins, as INSERT OR IGNORE did.
@@ -92,6 +96,17 @@ export const objectAccessMethods = {
       }
     }
     return ordered.flatMap((type) => byType.get(type));
+  },
+
+  /** Objects for a single file path at a snapshot, without hydrating every object in the folder. */
+  objectsForPath(projectId, filePath, snapshotId = null) {
+    const project = this.timeline.getProject(projectId);
+    const target = snapshotId ?? project.currentSnapshotId;
+    this.ensureIndex(projectId, target);
+    const complete = this.objectCache.get(target);
+    if (complete) return complete.filter((object) => object.path === filePath);
+    const rows = this.timeline.objectVersions.forPath(target, filePath);
+    return this.mappedObjects(projectId, { rows, snapshotId: target });
   },
 
   /** Version rows as the objects suggestions and search are offered. */

@@ -505,6 +505,33 @@ export class TimelineService {
     // written, so this is settled before the event is.
     const credited = actor.actorType === 'AI_AGENT' ? null : this.authorship?.creditFor(projectId, comparison.changes) ?? null;
 
+    // Compute structured diffs outside the SQLite write lock so reading/decompressing
+    // blobs and running diffs never blocks concurrent readers or exceeds busy_timeout.
+    const preparedDiffs = [];
+    for (const change of comparison.changes) {
+      const fileType = change.after?.fileType ?? change.before?.fileType;
+      const sameContent = Boolean(change.before?.contentHash && change.before.contentHash === change.after?.contentHash);
+      let structuredDiff;
+      if ((change.changeType === 'RENAMED' || change.changeType === 'MOVED') && sameContent) {
+        structuredDiff = { format: 'file', message: change.changeType === 'MOVED' ? 'File moved.' : 'File renamed.' };
+      } else {
+        // An added or removed file's diff is a sentence. Reading its bytes
+        // made removing a large subfolder read every file it held.
+        const compares = change.before && change.after && !sameContent;
+        const beforeBuffer = compares ? this.blobs.get(change.before.contentHash) : null;
+        const afterBuffer = compares ? this.blobs.get(change.after.contentHash) : null;
+        structuredDiff = createStructuredDiff({
+          fileType,
+          filePath: change.after?.path ?? change.before?.path,
+          beforeBuffer,
+          afterBuffer,
+          changeType: change.changeType,
+        });
+      }
+      preparedDiffs.push(JSON.stringify(compactStructuredDiff(structuredDiff)));
+      yield;
+    }
+
     this.files.transaction(snapshotId, () => {
       const current = this.db.prepare('SELECT current_snapshot_id FROM projects WHERE id = ?').get(projectId);
       if (current.current_snapshot_id !== previous.id) throw new VersionConflictError(previous.id, current.current_snapshot_id);
@@ -540,25 +567,13 @@ export class TimelineService {
         INSERT INTO file_changes(id, event_id, project_file_id, path_before, path_after, change_type, content_hash_before, content_hash_after, structured_diff_json)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
-      for (const change of comparison.changes) {
-        const fileType = change.after?.fileType ?? change.before?.fileType;
-        // An added or removed file's diff is a sentence. Reading its bytes
-        // made removing a large subfolder read every file it held.
-        const compares = change.before && change.after;
-        const beforeBuffer = compares ? this.blobs.get(change.before.contentHash) : null;
-        const afterBuffer = compares ? this.blobs.get(change.after.contentHash) : null;
-        const structuredDiff = createStructuredDiff({
-          fileType,
-          filePath: change.after?.path ?? change.before?.path,
-          beforeBuffer,
-          afterBuffer,
-          changeType: change.changeType,
-        });
+      for (let index = 0; index < comparison.changes.length; index += 1) {
+        const change = comparison.changes[index];
         insertChange.run(
           id(), eventId, change.after?.projectFileId ?? change.before.projectFileId,
           change.before?.path ?? null, change.after?.path ?? null, change.changeType,
           change.before?.contentHash ?? null, change.after?.contentHash ?? null,
-          JSON.stringify(compactStructuredDiff(structuredDiff)),
+          preparedDiffs[index],
         );
       }
       this.db.prepare('UPDATE projects SET current_snapshot_id = ? WHERE id = ?').run(snapshotId, projectId);

@@ -196,9 +196,9 @@ struct LoopRootView: View {
             // Behind the glass sidebar, the desktop; each page draws its own solid ground.
             LoopWindowBackdrop().ignoresSafeArea()
             // The library waits, blurred and still, behind the opening's card,
-            // and comes into focus as the card goes.
+            // and comes into focus as the card goes. Omit `.blur` once home to avoid an offscreen pass.
             library
-                .blur(radius: opening ? 14 : 0)
+                .modifier(LoopOpeningBlur(active: opening))
                 .scaleEffect(opening ? 0.985 : 1)
                 .animation(.easeOut(duration: 0.7), value: opening)
                 .allowsHitTesting(!opening)
@@ -358,5 +358,19 @@ struct LoopHiddenShortcut: View {
         Button("", action: action)
             .keyboardShortcut(key, modifiers: modifiers)
             .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
+    }
+}
+
+/// Applies the onboarding blur only while active so the home library avoids a permanent offscreen pass.
+private struct LoopOpeningBlur: ViewModifier {
+    let active: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if active {
+            content.blur(radius: 14)
+        } else {
+            content
+        }
     }
 }

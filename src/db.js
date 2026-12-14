@@ -18,7 +18,7 @@ export function openDatabase(config) {
   // at its largest size unless told otherwise. One re-read left it at 650 MB.
   db.exec(`PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;
     PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}; PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};
-    PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;`);
+    PRAGMA wal_autocheckpoint = 8192; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;`);
 
   const hasMigrations = db
     .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'")
@@ -180,6 +180,7 @@ export function openDatabase(config) {
   // unchanged files' recorded hashes instead of reading every file again.
   const snapshotFileColumns = new Set(db.prepare('PRAGMA table_info(snapshot_files)').all().map((column) => column.name));
   if (!snapshotFileColumns.has('ctime_ms')) db.exec('ALTER TABLE snapshot_files ADD COLUMN ctime_ms REAL');
+  if (!snapshotFileColumns.has('birthtime_ms')) db.exec('ALTER TABLE snapshot_files ADD COLUMN birthtime_ms REAL');
   // A snapshot with a file base stores only the files that changed since that
   // base (see migration 020). Existing snapshots read NULL: they hold every file.
   const snapshotColumns = new Set(db.prepare('PRAGMA table_info(snapshots)').all().map((column) => column.name));
@@ -201,12 +202,31 @@ export function openDatabase(config) {
     object_key TEXT NOT NULL,
     PRIMARY KEY (key_prefix, object_key)
   ) WITHOUT ROWID`);
+  // Persisted share-link and file-mention scans keyed by content hash so The Loop
+  // does not re-read and decompress thousands of text blobs after a restart.
+  db.exec(`CREATE TABLE IF NOT EXISTS loop_text_links (
+    content_hash TEXT PRIMARY KEY,
+    links_json TEXT NOT NULL,
+    names_json TEXT NOT NULL
+  ) WITHOUT ROWID`);
   // Resolving an index groups its versions by object. With the object beside
   // the snapshot in one index that reads the index alone, not every version
   // row; on a large history the difference was seconds per resolution. It
   // serves every lookup by snapshot, so the narrower index is dropped.
   db.exec(`CREATE INDEX IF NOT EXISTS scientific_object_versions_snapshot_object_idx
     ON scientific_object_versions(snapshot_id, object_id); DROP INDEX IF EXISTS scientific_object_snapshot_idx;`);
+  // Hot lookup indexes for carry-forward manifests, per-file object queries, retention pins, and workspace polls.
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS snapshot_files_file_snapshot_idx ON snapshot_files(project_file_id, snapshot_id);
+    CREATE INDEX IF NOT EXISTS snapshot_file_removals_file_snapshot_idx ON snapshot_file_removals(project_file_id, snapshot_id);
+    CREATE INDEX IF NOT EXISTS scientific_object_versions_snapshot_path_idx ON scientific_object_versions(snapshot_id, path);
+    CREATE INDEX IF NOT EXISTS agent_executions_status_idx ON agent_executions(status);
+    CREATE INDEX IF NOT EXISTS agent_executions_base_snapshot_idx ON agent_executions(base_snapshot_id);
+    CREATE INDEX IF NOT EXISTS claim_dependency_versions_source_snapshot_idx ON claim_dependency_versions(source_snapshot_id);
+    CREATE INDEX IF NOT EXISTS claim_dependency_versions_snapshot_idx ON claim_dependency_versions(snapshot_id);
+    CREATE INDEX IF NOT EXISTS claim_dependency_versions_document_snapshot_idx ON claim_dependency_versions(document_snapshot_id);
+    CREATE INDEX IF NOT EXISTS recommendation_usage_kind_project_idx ON recommendation_usage(kind, project_id);
+  `);
   // The first duplicates UNIQUE(snapshot_id, path); search text is matched in
   // memory, never in SQL, so its index only stored the text a second time.
   // Dropped here rather than in a migration, which replaying 001 would undo.

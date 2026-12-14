@@ -248,11 +248,16 @@ struct LoopUsageBar: View {
     var height: CGFloat = 4
 
     var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .leading) {
-                Capsule().fill(LoopLook.track)
-                Capsule().fill(LoopLook.ink)
-                    .frame(width: max(fraction > 0 ? height : 0, geometry.size.width * min(1, max(0, fraction))))
+        Canvas { context, size in
+            let radius = height / 2
+            let track = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: radius)
+            context.fill(track, with: .color(LoopLook.track))
+            let clamped = min(1, max(0, fraction))
+            let fillWidth = max(clamped > 0 ? height : 0, size.width * clamped)
+            if fillWidth > 0 {
+                let fill = Path(roundedRect: CGRect(x: 0, y: 0, width: min(size.width, fillWidth), height: size.height),
+                                cornerRadius: radius)
+                context.fill(fill, with: .color(LoopLook.ink))
             }
         }
         .frame(height: height)

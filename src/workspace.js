@@ -381,13 +381,43 @@ export class WorkspaceService {
     }
   }
 
-  /** Starts an enabled folder that failed earlier and is present again. */
+  /** Starts an enabled folder that failed earlier and is present again, reconciling in slices off the request path. */
   retryActivation(row) {
     if (this.closed || !row.workspace_active || !this.errors.has(row.id)) return;
     if (Date.now() - (this.activationRetries.get(row.id) ?? 0) < ACTIVATION_RETRY_MS) return;
     this.activationRetries.set(row.id, Date.now());
-    try { this.activate(row.id, systemActor); }
-    catch (error) { this.errors.set(row.id, activationError(error)); }
+    this.scheduleRecoveryActivation(row.id);
+  }
+
+  /**
+   * Restores watching immediately so polls and tests see the directory live,
+   * while running full scan/index/cache warming asynchronously in slices.
+   */
+  scheduleRecoveryActivation(projectId) {
+    try {
+      const project = this.timeline.getProject(projectId);
+      const offline = this.timeline.drives?.projectState(projectId).availability === 'offline';
+      if (!offline) {
+        if (!fs.statSync(project.rootPath).isDirectory()) throw new HttpError(400, 'The work directory is unavailable.');
+        this.timeline.watchProject(projectId, systemActor);
+      }
+      this.errors.delete(projectId);
+      this.touchRevision();
+    } catch (error) {
+      this.errors.set(projectId, activationError(error));
+      this.touchRevision();
+      return;
+    }
+    void this.enqueue(async () => {
+      if (this.closed || !this.isActive(projectId)) return;
+      try { await this.activateAsync(projectId, systemActor); }
+      catch (error) {
+        if (!this.closed) {
+          this.errors.set(projectId, activationError(error));
+          this.touchRevision();
+        }
+      }
+    }).catch(() => {});
   }
 
   /**
@@ -460,8 +490,7 @@ export class WorkspaceService {
     this.availabilityCache.set(row.id, true);
     this.touchRevision();
     if (!row.workspace_active) return;
-    try { this.activate(row.id, systemActor); }
-    catch (error) { this.errors.set(row.id, activationError(error)); this.touchRevision(); }
+    this.scheduleRecoveryActivation(row.id);
   }
 
   activate(projectId, actor) {

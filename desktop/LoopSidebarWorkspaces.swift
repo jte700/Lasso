@@ -264,7 +264,7 @@ struct LoopSidebarBell: View {
     @State private var showing = false
 
     var body: some View {
-        let notifications = LoopNotification.list(store: store, reviews: reviews)
+        let notifications = store.notifications
         Button { showing.toggle() } label: {
             LoopLucideIcon(icon: .bell, size: 17, color: LoopTreeStyle.toolInk)
                 .overlay(alignment: .topTrailing) {

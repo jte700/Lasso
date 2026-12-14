@@ -32,7 +32,8 @@ export function roomToWrite(db, kilobytes = WRITE_CACHE_KILOBYTES) {
     state.depth -= 1;
     if (state.depth > 0) return;
     activeWriters.delete(db);
-    // A connection closed meanwhile has nothing left to give back.
-    try { db.exec(`PRAGMA cache_size = ${state.atRest}; PRAGMA shrink_memory`); } catch { /* closed */ }
+    // Restore resting cache size without discarding hot pages needed by immediate reads;
+    // quietUpkeep handles memory reclamation once the server goes idle.
+    try { db.exec(`PRAGMA cache_size = ${state.atRest}`); } catch { /* closed */ }
   };
 }

@@ -178,9 +178,11 @@ struct LoopReviewMark: Identifiable, Equatable {
 }
 
 /// Which reviews wait in each directory and which files each touches, worked
-/// out once each time the reviews are read.
+/// out once each time the reviews are read, with O(1) lookups per file and folder.
 struct LoopReviewMarks: Equatable {
     private(set) var byDirectory: [String: [LoopReviewMark]] = [:]
+    private var byFile: [String: [String: [LoopReviewMark]]] = [:]
+    private var byFolder: [String: [String: [LoopReviewMark]]] = [:]
 
     static let empty = LoopReviewMarks()
     private init() {}
@@ -204,26 +206,54 @@ struct LoopReviewMarks: Equatable {
                 paths: paths, fileCount: max(request.files, paths.count), colorIndex: 0, at: request.at,
                 priority: LoopReviewPriority(request.priority), requestedBy: request.requestedBy))
         }
-        byDirectory = marks.mapValues { list in
-            list.enumerated().map { index, mark in
+        var numbered: [String: [LoopReviewMark]] = [:]
+        var fileIndex: [String: [String: [LoopReviewMark]]] = [:]
+        var folderIndex: [String: [String: [LoopReviewMark]]] = [:]
+        for (dirId, list) in marks {
+            let indexed = list.enumerated().map { index, mark in
                 LoopReviewMark(id: mark.id, kind: mark.kind, directoryId: mark.directoryId, title: mark.title, paths: mark.paths,
                                fileCount: mark.fileCount, colorIndex: index, at: mark.at, priority: mark.priority,
                                requestedBy: mark.requestedBy)
             }
+            numbered[dirId] = indexed
+            var dirFiles: [String: [LoopReviewMark]] = [:]
+            var dirFolders: [String: [LoopReviewMark]] = [:]
+            for mark in indexed {
+                var seenFiles = Set<String>()
+                var seenFolders = Set<String>()
+                for path in mark.paths {
+                    if seenFiles.insert(path).inserted {
+                        dirFiles[path, default: []].append(mark)
+                    }
+                    // Index every ancestor folder prefix once per mark so closed folders look up in O(1).
+                    var cursor = path
+                    while let slash = cursor.lastIndex(of: "/") {
+                        cursor = String(cursor[..<slash])
+                        if seenFolders.insert(cursor).inserted {
+                            dirFolders[cursor, default: []].append(mark)
+                        }
+                    }
+                }
+            }
+            fileIndex[dirId] = dirFiles
+            folderIndex[dirId] = dirFolders
         }
+        byDirectory = numbered
+        byFile = fileIndex
+        byFolder = folderIndex
     }
 
     func marks(in directoryId: String) -> [LoopReviewMark] { byDirectory[directoryId] ?? [] }
 
     /// The reviews that hold this file.
     func marks(for path: String, in directoryId: String) -> [LoopReviewMark] {
-        marks(in: directoryId).filter { $0.paths.contains(path) }
+        byFile[directoryId]?[path] ?? []
     }
 
     /// The reviews that hold a file somewhere inside this folder.
     func marks(within folder: String, in directoryId: String) -> [LoopReviewMark] {
-        let prefix = folder.hasSuffix("/") ? folder : folder + "/"
-        return marks(in: directoryId).filter { $0.paths.contains { $0.hasPrefix(prefix) } }
+        let key = folder.hasSuffix("/") ? String(folder.dropLast()) : folder
+        return byFolder[directoryId]?[key] ?? []
     }
 }
 

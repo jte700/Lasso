@@ -15,7 +15,20 @@ export async function reviewRoutes({ request, response, url, pathname, reviews }
   if (!pathname.startsWith('/api/reviews')) return false;
   const viewer = url.searchParams.get('actor') || DESKTOP.id;
   if (request.method === 'GET' && pathname === '/api/reviews') {
-    sendJson(response, 200, { folders: reviews.folders(viewer), requests: reviews.requests() });
+    const known = reviews.listTag(viewer);
+    if (request.headers['if-none-match'] === known) {
+      response.writeHead(304, { etag: known, 'cache-control': 'no-cache' });
+      response.end();
+      return true;
+    }
+    const { json, tag } = reviews.listJson(viewer);
+    response.writeHead(200, {
+      'content-type': 'application/json; charset=utf-8',
+      'content-length': json.byteLength,
+      'cache-control': 'no-cache',
+      etag: tag,
+    });
+    response.end(json);
     return true;
   }
   if (request.method === 'POST' && (pathname === '/api/reviews/snooze' || pathname === '/api/reviews/unsnooze')) {

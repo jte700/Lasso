@@ -343,9 +343,15 @@ struct LoopWorkbook: Decodable, Equatable {
     func changedCells(onSheet index: Int) -> [LoopCellKey: LoopCellChange] {
         guard sheets.indices.contains(index) else { return [:] }
         let sheet = sheets[index]
+        guard let list = changes, !list.isEmpty else { return [:] }
+        var rowIndices: [Int: Int] = [:]
+        rowIndices.reserveCapacity(sheet.rowNumbers.count)
+        for (offset, number) in sheet.rowNumbers.enumerated() where rowIndices[number] == nil {
+            rowIndices[number] = offset
+        }
         var cells: [LoopCellKey: LoopCellChange] = [:]
-        for change in changes ?? [] where change.sheet == sheet.name || (change.sheet == nil && index == 0) {
-            guard let row = sheet.rowNumbers.firstIndex(of: change.row) else { continue }
+        for change in list where change.sheet == sheet.name || (change.sheet == nil && index == 0) {
+            guard let row = rowIndices[change.row] else { continue }
             cells[LoopCellKey(row: row, column: change.column)] = change
         }
         return cells
@@ -532,20 +538,26 @@ struct LoopOverview: Decodable, Equatable {
     }
 }
 
+extension LoopSource {
+    /// Returns a copy with updated visit count and last-used date without copying the whole library.
+    func recordingVisit(visits: Int, at: Date) -> LoopSource {
+        let updatedCounts = LoopCounts(tabs: counts.tabs, opens: counts.opens, visits: visits,
+                                       shares: counts.shares, references: counts.references)
+        let lastUsed = lastUsedAt.map { max($0, at) } ?? at
+        return LoopSource(id: id, directoryId: directoryId, path: path, name: name, kind: kind,
+                          size: size, contentHash: contentHash, modifiedAt: modifiedAt,
+                          createdAt: createdAt, lastUsedAt: lastUsed, counts: updatedCounts,
+                          activeShares: activeShares, activity: activity,
+                          fileType: fileType, shareable: shareable)
+    }
+}
+
 extension LoopOverview {
     /// The library with one file's visits as the server just counted them, so
     /// looking at a file shows at once without reading the whole library again.
     func recordingVisit(fileId: String, visits: Int, at: Date) -> LoopOverview {
         guard let index = sources.firstIndex(where: { $0.id == fileId }) else { return self }
-        let file = sources[index]
-        let counts = LoopCounts(tabs: file.counts.tabs, opens: file.counts.opens, visits: visits,
-                                shares: file.counts.shares, references: file.counts.references)
-        let lastUsed = file.lastUsedAt.map { max($0, at) } ?? at
-        let visited = LoopSource(id: file.id, directoryId: file.directoryId, path: file.path, name: file.name, kind: file.kind,
-                                 size: file.size, contentHash: file.contentHash, modifiedAt: file.modifiedAt,
-                                 createdAt: file.createdAt, lastUsedAt: lastUsed, counts: counts,
-                                 activeShares: file.activeShares, activity: file.activity,
-                                 fileType: file.fileType, shareable: file.shareable)
+        let visited = sources[index].recordingVisit(visits: visits, at: at)
         var listed = sources
         listed[index] = visited
         return LoopOverview(generatedAt: generatedAt, truncated: truncated, directories: directories, sources: listed,
@@ -890,16 +902,31 @@ enum LoopKindFilter: String, CaseIterable, Identifiable {
 /// Lasso's "line 42" number them.
 enum LoopCodeLines {
     static func lines(in text: String, selection: NSRange) -> ClosedRange<Int>? {
-        let units = Array(text.utf16)
-        guard selection.location != NSNotFound, selection.length > 0, selection.location < units.count else { return nil }
+        let utf16 = text.utf16
+        let count = utf16.count
+        guard selection.location != NSNotFound, selection.length > 0, selection.location < count else { return nil }
         let newline = UInt16(UInt8(ascii: "\n"))
-        let start = selection.location
+        let startOffset = selection.location
         // A selection that ends just after a line break ends on that line.
-        var end = min(units.count, selection.location + selection.length) - 1
-        if end > start, units[end] == newline { end -= 1 }
-        let first = units[..<start].filter { $0 == newline }.count + 1
-        let last = first + units[start..<max(start, end)].filter { $0 == newline }.count
-        return first...last
+        var endOffset = min(count, selection.location + selection.length) - 1
+        var first = 1
+        var extra = 0
+        var offset = 0
+        for unit in utf16 {
+            if offset < startOffset {
+                if unit == newline { first += 1 }
+            } else if offset < endOffset {
+                if unit == newline { extra += 1 }
+            } else if offset == endOffset {
+                // If selection ended on a newline after startOffset, do not include that trailing break.
+                if endOffset > startOffset && unit == newline {
+                    endOffset -= 1
+                }
+                break
+            }
+            offset += 1
+        }
+        return first...(first + extra)
     }
 
     /// Line `line` of `text`, with its line break, as a range to select.

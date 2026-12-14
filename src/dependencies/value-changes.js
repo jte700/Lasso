@@ -46,7 +46,7 @@ export const valueChangeMethods = {
    * each object wins.
    */
   recentValueChanges(projectId, snapshotId, now = Date.now()) {
-    this.valueChangeCache ??= new BoundedCache({ maxEntries: 8 });
+    this.valueChangeCache ??= new BoundedCache({ maxEntries: 256 });
     const windowStart = now - (this.timeline.config.changeWindowDays ?? CHANGE_WINDOW_DAYS) * DAY_MS;
     const key = `${snapshotId}|${Math.floor(windowStart / DAY_MS)}`;
     const cached = this.valueChangeCache.get(key);
@@ -72,14 +72,17 @@ export const valueChangeMethods = {
    * the suggestions of one keystroke read it once.
    */
   lastAcceptedByPath(projectId, snapshotId, now = Date.now()) {
+    this.lastAcceptedCache ??= new BoundedCache({ maxEntries: 256 });
     const key = `${projectId}|${snapshotId}|${Math.floor(now / 1000)}`;
-    if (this.lastAccepted?.key === key) return this.lastAccepted.paths;
+    const cached = this.lastAcceptedCache.get(key);
+    if (cached) return cached;
     const paths = new Map();
+    const manifest = this.timeline.files?.manifests?.get(snapshotId);
     for (const row of this.db.prepare(LAST_ACCEPTED).all(projectId)) {
-      const file = this.timeline.snapshotFileById(snapshotId, row.project_file_id);
+      const file = manifest ? manifest.byId.get(row.project_file_id) : this.timeline.snapshotFileById(snapshotId, row.project_file_id);
       if (file) paths.set(file.path, row.at_ms);
     }
-    this.lastAccepted = { key, paths };
+    this.lastAcceptedCache.set(key, paths);
     return paths;
   },
 

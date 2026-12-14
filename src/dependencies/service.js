@@ -160,10 +160,12 @@ export class PredictiveProvenanceService {
           cache.delete(previous);
         }
       }
-      // A removed folder's index goes with it, in memory and on disk.
+      // A removed folder's index goes with it, in memory and on disk, without evicting other folders.
       for (const projectId of capture?.removedProjectIds ?? []) {
         this.searchIndexStore.remove(projectId);
-        this.searchIndexCache.clear();
+        for (const [snapshotId, entry] of [...this.searchIndexCache.entries]) {
+          if (entry.value?.projectId === projectId) this.searchIndexCache.delete(snapshotId);
+        }
       }
       this.reconcileAfterCapture(capture);
       if (capture?.changed || capture?.removedProjectIds?.length) this.tableContentChanged();

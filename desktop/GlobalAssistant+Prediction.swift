@@ -321,12 +321,13 @@ extension GlobalAssistant {
                 return
             }
             let answeredAt = KeystrokeTiming.now
-            let serverMs = Self.serverMs(data)
-            let parsed = Self.parse(data, requestedText: query.text, activeProjectIds: activeProjectIds)
-            let heading = Self.heading(data)
-            let focus = Self.focusedSource(data)
-            let hasRowMates = Self.hasRowMates(data)
-            let returnedRevision = Self.predictionRevision(data)
+            let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            let serverMs = root.flatMap { Self.serverMs(from: $0) }
+            let parsed = root.map { Self.parse(root: $0, requestedText: query.text, activeProjectIds: activeProjectIds) } ?? []
+            let heading = root.flatMap { Self.heading(from: $0) }
+            let focus = root.flatMap { Self.focusedSource(from: $0) }
+            let hasRowMates = root.map { Self.hasRowMates(from: $0) } ?? false
+            let returnedRevision = root.flatMap { Self.predictionRevision(from: $0) }
             DispatchQueue.main.async {
                 let askAgain = self.answerArrived(serial)
                 defer { if askAgain { self.refresh() } }
@@ -359,9 +360,8 @@ extension GlobalAssistant {
 
     /// The source the server focused the card on, which fn+Left leaves and
     /// fn+Right returns to. A list scoped to project data names no source.
-    private static func focusedSource(_ data: Data) -> LinkedSourceMemory.Source? {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let prediction = root["prediction"] as? [String: Any],
+    private static func focusedSource(from root: [String: Any]) -> LinkedSourceMemory.Source? {
+        guard let prediction = root["prediction"] as? [String: Any],
               let context = prediction["sourceContext"] as? [String: Any],
               let source = context["source"] as? [String: Any],
               let objectId = source["id"] as? String,
@@ -372,9 +372,8 @@ extension GlobalAssistant {
     }
 
     /// Whether the server added row mates of a tabbed sheet cell beside the focused source's list.
-    private static func hasRowMates(_ data: Data) -> Bool {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let prediction = root["prediction"] as? [String: Any],
+    private static func hasRowMates(from root: [String: Any]) -> Bool {
+        guard let prediction = root["prediction"] as? [String: Any],
               let context = prediction["sourceContext"] as? [String: Any] else { return false }
         return context["hasRowMates"] as? Bool == true
     }
@@ -400,9 +399,8 @@ extension GlobalAssistant {
         return (source, TextAnchor.make(in: document, range: range))
     }
 
-    private static func predictionRevision(_ data: Data) -> String? {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let prediction = root["prediction"] as? [String: Any] else { return nil }
+    private static func predictionRevision(from root: [String: Any]) -> String? {
+        guard let prediction = root["prediction"] as? [String: Any] else { return nil }
         if let revision = prediction["workspaceRevision"] as? String { return revision }
         return (prediction["workspaceRevision"] as? NSNumber)?.stringValue
     }
@@ -512,9 +510,8 @@ extension GlobalAssistant {
 
     /// What the server is offering: "Values for Office Supplies" once a source
     /// is linked, otherwise the general heading.
-    private static func heading(_ data: Data) -> String? {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let prediction = root["prediction"] as? [String: Any] else { return nil }
+    private static func heading(from root: [String: Any]) -> String? {
+        guard let prediction = root["prediction"] as? [String: Any] else { return nil }
         if let workspace = prediction["workspaceHeading"] as? String, !workspace.isEmpty {
             return workspace.lowercased()
         }
@@ -593,8 +590,12 @@ extension GlobalAssistant {
     }
 
     static func parse(_ data: Data, requestedText: String, activeProjectIds: Set<String>) -> [AssistSuggestion] {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let prediction = root["prediction"] as? [String: Any] else { return [] }
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+        return parse(root: root, requestedText: requestedText, activeProjectIds: activeProjectIds)
+    }
+
+    static func parse(root: [String: Any], requestedText: String, activeProjectIds: Set<String>) -> [AssistSuggestion] {
+        guard let prediction = root["prediction"] as? [String: Any] else { return [] }
 
         // Every result retains its owning directory. A single-directory payload
         // can still be decoded during an upgrade from an older local server.

@@ -149,7 +149,7 @@ struct LoopChangeLog: View {
 }
 
 private struct LoopChangeRow: View {
-    @ObservedObject var store: LoopStore
+    let store: LoopStore
     let entry: LoopHistoryEntry
     let fits: LoopChangeColumns
     let compact: Bool

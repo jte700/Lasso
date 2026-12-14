@@ -244,11 +244,17 @@ struct LoopReviewCanvas: View {
     /// The passages drawn on the pages: the chosen one, changed ones, and pins counting each one's open notes.
     private var marks: [LoopNoteMark] {
         let changed = Set((file.values ?? []).compactMap(\.objectId))
+        var threadsByObject: [String: [LoopReviewThread]] = [:]
+        for thread in file.threads {
+            if let objectId = thread.position?.objectId {
+                threadsByObject[objectId, default: []].append(thread)
+            }
+        }
         var result: [LoopNoteMark] = parts.compactMap { part in
             let page = part.spot?.page ?? part.spot?.slide
             let box = part.spot?.bbox
             guard (page != nil && box != nil) || part.value != nil else { return nil }
-            let threads = threads(on: part)
+            let threads = threadsByObject[part.objectId] ?? []
             let open = threads.filter { !$0.isClosed }.count
             let tone: LoopNoteMark.Tone = part.objectId == lit ? .lit : part.objectId == chosen ? .chosen
                 : changed.contains(part.objectId) ? .changed : .plain
@@ -653,22 +659,34 @@ final class LoopNotePDFView: PDFView {
         highlightedSelections = selection.map { [$0] }
     }
 
+    private var loadingVersion: String?
+
     func show(url: URL, version: String, marks: [LoopNoteMark]) {
-        if version != self.version || document == nil {
+        if version != self.version || (document == nil && loadingVersion != version) {
             let place = currentPage.flatMap { document?.index(for: $0) }
-            document = PDFDocument(url: url)
             self.version = version
-            self.marks = []
+            self.loadingVersion = version
+            self.marks = marks
             drawn = []
             pinTargets = []
             found = [:]
             clearHighlight()
-            if let place, let page = document?.page(at: place) { go(to: page) }
-            watchScroll()
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let loaded = PDFDocument(url: url)
+                DispatchQueue.main.async {
+                    guard let self, self.version == version else { return }
+                    self.loadingVersion = nil
+                    self.document = loaded
+                    if let place, let page = loaded?.page(at: place) { self.go(to: page) }
+                    self.watchScroll()
+                    self.redraw()
+                }
+            }
+            return
         }
         guard marks != self.marks else { return }
         self.marks = marks
-        redraw()
+        if document != nil { redraw() }
     }
 
     private func watchScroll() {

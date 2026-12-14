@@ -450,24 +450,26 @@ export const indexLifecycleMethods = {
     const carried = [...carriedPaths].reduce((sum, filePath) => sum + known.counts.get(filePath), 0);
     const based = [...known.counts.values()].reduce((sum, count) => sum + count, 0);
     if (carried * FULL_WRITE_SHARE < based) return null;
-    // The files that changed are read here, once; carriedDescriptors then
-    // takes them from the extraction cache.
+    // The files that changed are read here, once, and handed directly to
+    // carriedDescriptors so a batch larger than extractionCache never falls back to runSync.
     const changed = files.filter((file) => !carriedPaths.has(file.path));
     const total = changed.reduce((sum, file) => sum + workUnits(file.size), 0);
+    const extractedByPath = new Map();
     let done = 0;
     for (const file of changed) {
       const units = workUnits(file.size);
       const extracted = yield* withinFile(this.extractedObjectSteps(file),
         (share) => ({ phase: 'indexing', done: done + share * units, total }));
       if (extracted.objects.some(isDictionaryVariable)) return null;
+      extractedByPath.set(file.path, extracted);
       done += units;
       yield { phase: 'indexing', done, total };
     }
-    return { base, known, carriedPaths };
+    return { base, known, carriedPaths, extractedByPath };
   },
 
   /** The objects of the files that changed since the base; the others are carried forward. */
-  carriedDescriptors(files, { base, known, carriedPaths, projectId = null }) {
+  carriedDescriptors(files, { base, known, carriedPaths, extractedByPath = null, projectId = null }) {
     const descriptors = [];
     const problems = [];
     const counts = new Map();
@@ -477,7 +479,7 @@ export const indexLifecycleMethods = {
         problems.push(...(known.problems.get(file.path) ?? []));
         continue;
       }
-      const extracted = this.extractedObjects(file);
+      const extracted = extractedByPath?.get(file.path) ?? this.extractedObjects(file);
       const objects = this.withStableRowIdentities(projectId, base, file,
         [...extracted.objects, ...this.recordedDescriptors(file, extracted.objects, extracted)]);
       counts.set(file.path, objects.length);

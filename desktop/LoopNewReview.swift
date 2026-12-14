@@ -22,6 +22,7 @@ struct LoopNewReviewOverlay: View {
     @State private var folder: String?
     @State private var chosen: [String] = []
     @State private var search = ""
+    @State private var cachedFiles: [LoopSource] = []
     @State private var creating = false
     @State private var showingFolderPicker = false
 
@@ -35,7 +36,11 @@ struct LoopNewReviewOverlay: View {
         .onAppear {
             folder = draft.folder
             chosen = draft.paths
+            refreshFiles()
         }
+        .onChange(of: folder) { _ in refreshFiles() }
+        .onChange(of: search) { _ in refreshFiles() }
+        .onChange(of: chosen) { _ in refreshFiles() }
         .onExitCommand(perform: cancel)
     }
 
@@ -82,14 +87,14 @@ struct LoopNewReviewOverlay: View {
         store.overview.directories.filter { $0.active && $0.kind != "app" }
     }
 
-    private var files: [LoopSource] {
-        guard let folder else { return [] }
+    private func refreshFiles() {
+        guard let folder else { cachedFiles = []; return }
         let all = store.rawSources(in: folder)
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
         let matched = query.isEmpty ? all : all.filter { $0.path.lowercased().contains(query) }
         let chosenSet = Set(chosen)
         // Chosen files first, then the most recently changed.
-        return matched.sorted { left, right in
+        cachedFiles = matched.sorted { left, right in
             let (l, r) = (chosenSet.contains(left.path), chosenSet.contains(right.path))
             if l != r { return l }
             return (left.modifiedAt ?? .distantPast) > (right.modifiedAt ?? .distantPast)
@@ -184,7 +189,8 @@ struct LoopNewReviewOverlay: View {
     }
 
     private var filePicker: some View {
-        let listed = files
+        let listed = cachedFiles
+        let chosenSet = Set(chosen)
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("Files").font(LoopLook.font(12.5)).foregroundStyle(LoopLook.ink3)
@@ -197,7 +203,7 @@ struct LoopNewReviewOverlay: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(listed.prefix(200)) { source in
-                        fileRow(source)
+                        fileRow(source, on: chosenSet.contains(source.path))
                     }
                     if listed.count > 200 {
                         Text("Showing 200 of \(listed.count.formatted()) files \u{00B7} search to narrow")
@@ -217,9 +223,8 @@ struct LoopNewReviewOverlay: View {
         }
     }
 
-    private func fileRow(_ source: LoopSource) -> some View {
-        let on = chosen.contains(source.path)
-        return LoopHover { hovering in
+    private func fileRow(_ source: LoopSource, on: Bool) -> some View {
+        LoopHover { hovering in
             Button {
                 withAnimation(LoopInviteSprings.fade) {
                     if on { chosen.removeAll { $0 == source.path } } else { chosen.append(source.path) }

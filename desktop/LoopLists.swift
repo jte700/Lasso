@@ -4,29 +4,25 @@
 import Cocoa
 import SwiftUI
 
-/// The right-click menu of a file, wherever it is listed.
+/// The right-click and card menu of a file, wherever it is listed.
+/// Avoids synchronous LaunchServices / `getxattr` / disk reads inside SwiftUI `body`
+/// (editor alternatives are still resolved asynchronously inside `LoopDetail`).
 struct LoopSourceMenu: View {
-    @ObservedObject var store: LoopStore
+    let store: LoopStore
     let source: LoopSource
 
     var body: some View {
-        if let url = store.localURL(for: source) {
-            let choice = LoopEditorChoice(url: url)
-            if let editor = choice.primary {
-                Button("Edit in \(editor.name)") { editor.open(url) }
-            }
-            if !choice.others.isEmpty {
-                Menu("Open With") {
-                    ForEach(choice.others) { app in Button(app.name) { app.open(url) } }
-                }
-            }
-            if source.canShareLink { Button("Share\u{2026}") { store.sharing = source } }
-            Button("Request Review\u{2026}") { store.requestReview(source) }
-            Divider()
-            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-            Button("Copy Path") { store.copy(url.path) }
-        } else {
-            Text("Not on this Mac right now")
+        Button("Open") {
+            if let url = store.localURL(for: source) { NSWorkspace.shared.open(url) }
+        }
+        if source.canShareLink { Button("Share\u{2026}") { store.sharing = source } }
+        Button("Request Review\u{2026}") { store.requestReview(source) }
+        Divider()
+        Button("Show in Finder") {
+            if let url = store.localURL(for: source) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        }
+        Button("Copy Path") {
+            if let url = store.localURL(for: source) { store.copy(url.path) }
         }
     }
 }

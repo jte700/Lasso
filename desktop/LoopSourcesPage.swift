@@ -182,7 +182,7 @@ struct LoopSourcesPage: View {
                 parts[0] += directories == 1 ? " in 1 directory" : " across \(directories) directories"
             }
         }
-        let kinds = Set(listed.map(\.kind)).count
+        let kinds = store.narrowing ? Set(listed.map(\.kind)).count : store.librarySummary(in: directoryId).kinds.count
         if kinds > 1 { parts.append("\(kinds) kinds") }
         // When it was read is said by the line beside the bell, which also refreshes it.
         if store.loadError != nil { parts.append("showing the last copy") }

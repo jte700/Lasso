@@ -22,7 +22,7 @@ struct LoopSheetViewer: View {
                 versionMenu(versions, onVersion: onVersion)
                 LoopHairline()
             }
-            LoopSheetGrid(sheet: sheet, highlight: place?.sheet == index ? place : nil,
+            LoopSheetGrid(sheet: sheet, version: workbook.version, highlight: place?.sheet == index ? place : nil,
                            changed: workbook.changedCells(onSheet: index))
             if workbook.sheets.count > 1 || sheet.truncated {
                 LoopHairline()
@@ -96,14 +96,33 @@ extension LoopSheetViewer {
 /// right as spreadsheets set them.
 struct LoopSheetGrid: NSViewRepresentable {
     let sheet: LoopSheet
+    var version: String? = nil
     let highlight: LoopCellPlace?
     /// Cells the shown version changed, tinted, with what they were on hover.
     var changed: [LoopCellKey: LoopCellChange] = [:]
+
+    fileprivate struct SheetIdentity: Equatable {
+        let version: String?
+        let name: String
+        let rows: Int
+        let columns: Int
+        let firstRow: Int?
+        let lastRow: Int?
+        let firstCell: String?
+        let lastCell: String?
+    }
+
+    private var sheetIdentity: SheetIdentity {
+        SheetIdentity(version: version, name: sheet.name, rows: sheet.rows.count, columns: sheet.columns,
+                      firstRow: sheet.rowNumbers.first, lastRow: sheet.rowNumbers.last,
+                      firstCell: sheet.rows.first?.first, lastCell: sheet.rows.last?.last)
+    }
 
     private static let rowNumberColumn = NSUserInterfaceItemIdentifier("row")
 
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         var sheet: LoopSheet?
+        fileprivate var sheetIdentity: SheetIdentity?
         var highlight: LoopCellPlace?
         var changed: [LoopCellKey: LoopCellChange] = [:]
         private static let font = NSFont.systemFont(ofSize: 12)
@@ -134,9 +153,10 @@ struct LoopSheetGrid: NSViewRepresentable {
             let column = Int(identifier.rawValue) ?? 0
             let value = sheet.rows[safe: row]?[safe: column] ?? ""
             let cited = highlight.map { $0.row == row && ($0.column == nil || $0.column == column) } ?? false
+            let numeric = Self.isNumber(value)
             field.stringValue = value
-            field.font = cited ? Self.boldFont : Self.isNumber(value) ? Self.numberFont : Self.font
-            field.alignment = Self.isNumber(value) ? .right : .left
+            field.font = cited ? Self.boldFont : numeric ? Self.numberFont : Self.font
+            field.alignment = numeric ? .right : .left
             field.textColor = .labelColor
             let change = changed[LoopCellKey(row: row, column: column)]
             field.drawsBackground = cited || change != nil
@@ -146,12 +166,17 @@ struct LoopSheetGrid: NSViewRepresentable {
             return field
         }
 
+        private static let numberRegex = try! NSRegularExpression(
+            pattern: #"^[-+(]?[$€£¥]?[\d,.\s]+%?\)?$|^\d{1,4}[/-]\d{1,2}[/-]\d{1,4}$"#
+        )
+
         /// Numbers, money, percentages and dates as numbers, which line up on the right.
         static func isNumber(_ value: String) -> Bool {
             let trimmed = value.trimmingCharacters(in: .whitespaces)
             guard let first = trimmed.unicodeScalars.first, !trimmed.isEmpty, trimmed.count < 40 else { return false }
             guard CharacterSet.decimalDigits.contains(first) || "-+$€£¥(.".unicodeScalars.contains(first) else { return false }
-            return trimmed.range(of: #"^[-+(]?[$€£¥]?[\d,.\s]+%?\)?$|^\d{1,4}[/-]\d{1,2}[/-]\d{1,4}$"#, options: .regularExpression) != nil
+            let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+            return numberRegex.firstMatch(in: trimmed, range: range) != nil
         }
     }
 
@@ -185,10 +210,12 @@ struct LoopSheetGrid: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let table = scroll.documentView as? NSTableView else { return }
         let coordinator = context.coordinator
-        let changedSheet = coordinator.sheet != sheet
+        let identity = sheetIdentity
+        let changedSheet = coordinator.sheetIdentity != identity
         let changedHighlight = coordinator.highlight != highlight || coordinator.changed != changed
         guard changedSheet || changedHighlight else { return }
         coordinator.sheet = sheet
+        coordinator.sheetIdentity = identity
         coordinator.highlight = highlight
         coordinator.changed = changed
         if changedSheet { columns(of: table) }

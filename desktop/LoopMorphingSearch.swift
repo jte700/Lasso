@@ -62,34 +62,10 @@ struct LoopChipGlass: View {
         ZStack {
             LoopBackdropBlur(radius: radius)
             shape.fill(LoopLook.page.opacity(LoopBackdropBlur.tint))
-            shape.fill(Color.white.opacity(0.06))
-                .mask {
-                    ZStack {
-                        shape.fill(Color.white)
-                        shape.fill(Color.black).offset(y: 1).blendMode(.destinationOut)
-                    }
-                    .compositingGroup()
-                }
             shape.strokeBorder(LoopLook.ink.opacity(0.08), lineWidth: 1)
         }
         .environment(\.colorScheme, .dark)
-        .background {
-            // 0 24px 60px -24px: a drop drawn from the shape drawn in by 24 points, outside the shape only.
-            GeometryReader { place in
-                shape.fill(Color.black.opacity(0.45))
-                    .frame(width: max(0, place.size.width - 48), height: max(0, place.size.height - 48))
-                    .position(x: place.size.width / 2, y: place.size.height / 2 + 24)
-                    .blur(radius: 30)
-                    .mask {
-                        ZStack {
-                            Rectangle().fill(Color.white).padding(-100)
-                            shape.fill(Color.black).blendMode(.destinationOut)
-                        }
-                        .compositingGroup()
-                    }
-            }
-            .allowsHitTesting(false)
-        }
+        .shadow(color: Color.black.opacity(0.42), radius: 22, y: 12)
     }
 }
 
@@ -220,8 +196,8 @@ struct LoopSearchBar: View {
     }
 
     var body: some View {
-        let rows = self.rows
-        let active = activeIndex(rows)
+        let rows = present ? self.rows : []
+        let active = present ? activeIndex(rows) : 0
         bar
             .frame(width: width, height: LoopChipMotion.height)
             // The panel floats over the page above the bar, behind it, so it grows out from under its edge.

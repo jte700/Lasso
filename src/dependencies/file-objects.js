@@ -4,7 +4,7 @@
 import path from 'node:path';
 import { diffInternals } from '../history/diff.js';
 import {
-  extractDocxDocument, extractDocxFullText, extractPdfDocument, extractPdfPassages, extractTaggedReferences,
+  extractDocxDocumentAndText, extractPdfDocument, extractPdfPassages, extractTaggedReferences,
 } from './document-extraction.js';
 import { markdownPassages } from '../sharing/markdown.js';
 import { firstAuthorFamily } from './authors.js';
@@ -133,9 +133,9 @@ function documentComponentDescriptors(file, sourceText, parentMetadata, base) {
   return descriptors;
 }
 
-function pdfPassageDescriptors(file, buffer, parentMetadata) {
+function pdfPassageDescriptors(file, buffer, parentMetadata, layout = null) {
   const repeats = new Map();
-  return extractPdfPassages(buffer).map(passage => {
+  return extractPdfPassages(buffer, { layout }).map(passage => {
     const fingerprint = sha(`${passage.excerptType}|${passage.selectedText.toLowerCase()}`).slice(0, 24);
     const occurrence = repeats.get(fingerprint) ?? 0;
     repeats.set(fingerprint, occurrence + 1);
@@ -192,19 +192,24 @@ export function objectsFromFile(file, buffer, report = () => {}, { slideCache = 
   const objects = [];
   const base = file.projectFileId;
   const fileName = path.posix.basename(file.path, path.posix.extname(file.path));
-  const text = buffer.subarray(0, 5_000_000).toString('utf8').replace(/\r\n/g, '\n');
+  // Decode UTF-8 text lazily so binary files (PDF, DOCX, PPTX, images, CAD) skip a 5 MB decode and regex pass.
+  let decodedText = null;
+  const textOf = () => (decodedText ??= buffer.subarray(0, 5_000_000).toString('utf8').replace(/\r\n/g, '\n'));
+  let pdfLayout = null;
 
   if (file.fileType === 'pdf' || isDesignFile(file)) {
     const { drawing, descriptors } = drawingDescriptors(file, buffer);
+    if (file.fileType === 'pdf') pdfLayout = drawing;
     if (drawing.isDrawing) return [
       ...descriptors.map(objectDescriptor),
-      ...(file.fileType === 'pdf' ? pdfPassageDescriptors(file, buffer, { title: drawing.pages[0]?.title ?? fileName }) : []),
+      ...(file.fileType === 'pdf' ? pdfPassageDescriptors(file, buffer, { title: drawing.pages[0]?.title ?? fileName }, drawing) : []),
     ];
   }
 
   // Tables and workbooks are read by tableObjectSteps, which can index them whole,
   // and videos by videoObjectSteps, from their transcripts (video-extraction.js).
   if (isCodeType(file.fileType)) {
+    const text = textOf();
     objects.push(objectDescriptor({
       key: `${base}:code`, type: /model|analysis/i.test(fileName) ? 'MODEL' : 'CODE_BLOCK', path: file.path,
       label: fileName, contentHash: file.contentHash,
@@ -229,7 +234,7 @@ export function objectsFromFile(file, buffer, report = () => {}, { slideCache = 
     });
   } else if (file.fileType === 'notebook') {
     try {
-      for (const [index, cell] of diffInternals.notebookCells(text).entries()) {
+      for (const [index, cell] of diffInternals.notebookCells(textOf()).entries()) {
         objects.push(objectDescriptor({
           key: `${base}:cell:${cell.id}`, type: 'NOTEBOOK_CELL', path: file.path,
           anchor: { kind: 'notebook-cell', cellId: cell.id, cellIndex: index },
@@ -249,7 +254,7 @@ export function objectsFromFile(file, buffer, report = () => {}, { slideCache = 
   } else if (file.fileType === 'json') {
     try {
       const dictionaryLike = /(?:data[_ -]?(?:dictionary|dict)|codebook|variable[_ -]?(?:definitions?|labels?)|metadata|schema)/i.test(file.path);
-      for (const leaf of flattenJson(JSON.parse(text)).slice(0, 3000)) {
+      for (const leaf of flattenJson(JSON.parse(textOf())).slice(0, 3000)) {
         const variable = leaf.path.split('.').at(-1);
         objects.push(objectDescriptor({
           key: `${base}:json:${leaf.path}`,
@@ -269,7 +274,8 @@ export function objectsFromFile(file, buffer, report = () => {}, { slideCache = 
     }
   } else if (file.fileType === 'pdf' || file.fileType === 'document') {
     const fallback = paperMetadata(fileName);
-    const extracted = file.fileType === 'pdf' ? extractPdfDocument(buffer) : extractDocxDocument(buffer);
+    const docx = file.fileType === 'document' ? extractDocxDocumentAndText(buffer) : null;
+    const extracted = file.fileType === 'pdf' ? extractPdfDocument(buffer, { layout: pdfLayout }) : docx.extracted;
     if (extracted.extraction === 'DOCX_UNREADABLE') {
       report('UNREADABLE_CONTENT', 'This document could not be opened. It may be password-protected or damaged.');
     } else if (extracted.extraction === 'PDF_METADATA') {
@@ -293,12 +299,13 @@ export function objectsFromFile(file, buffer, report = () => {}, { slideCache = 
       metadata: parentMetadata,
     }));
     objects.push(...documentComponentDescriptors(file, extracted.textExcerpt, parentMetadata, base));
-    if (file.fileType === 'pdf') objects.push(...pdfPassageDescriptors(file, buffer, parentMetadata));
+    if (file.fileType === 'pdf') objects.push(...pdfPassageDescriptors(file, buffer, parentMetadata, pdfLayout));
     // A Word document's sentences and paragraphs, cited by the lines previews show (a paragraph per line).
-    else objects.push(...textPassageDescriptors(file, extractDocxFullText(buffer), parentMetadata));
+    else objects.push(...textPassageDescriptors(file, docx.fullText, parentMetadata));
   } else if (file.fileType === 'presentation') {
     objects.push(...presentationDescriptors(file, buffer, fileName, report, slideCache));
   } else if (file.fileType === 'markdown' || (file.fileType === 'text' && path.extname(file.path).toLowerCase() === '.txt')) {
+    const text = textOf();
     const referenceLike = referenceLikePath(file.path);
     const heading = text.match(/^#\s+(.+)$/m)?.[1]?.trim();
     // A note written as a record (a title, then labelled fields, as connected
@@ -336,7 +343,7 @@ export function objectsFromFile(file, buffer, report = () => {}, { slideCache = 
   }
 
   if (path.extname(file.path).toLowerCase() === '.bib') {
-    for (const reference of parseBibtex(text)) {
+    for (const reference of parseBibtex(textOf())) {
       const author = firstAuthorFamily(reference.author) || reference.key;
       const label = `${author}${reference.author?.match(/\s+and\s+/i) ? ' et al.' : ''}${reference.year ? `, ${reference.year}` : ''}`;
       objects.push(objectDescriptor({
@@ -349,7 +356,7 @@ export function objectsFromFile(file, buffer, report = () => {}, { slideCache = 
   }
 
   if (['.ris', '.enw', '.nbib'].includes(path.extname(file.path).toLowerCase())) {
-    for (const reference of extractTaggedReferences(text)) {
+    for (const reference of extractTaggedReferences(textOf())) {
       const author = firstAuthorFamily(reference.author) || reference.key;
       const label = `${author}${reference.authors?.length > 1 ? ' et al.' : ''}${reference.year ? `, ${reference.year}` : ''}`;
       objects.push(objectDescriptor({

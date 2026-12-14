@@ -189,12 +189,12 @@ export class ObjectVersionStore {
       ${INDEX_CHAIN},
       versions AS (
         SELECT v.object_id, v.id AS version_id, c.depth
-        FROM scientific_object_versions v JOIN chain c ON c.id = v.snapshot_id
+        FROM scientific_object_versions v JOIN chain c ON c.snapshot_id = v.snapshot_id
         WHERE v.path = ?
       ),
       removals AS (
         SELECT r.object_id, c.depth
-        FROM snapshot_object_removals r JOIN chain c ON c.id = r.snapshot_id
+        FROM scientific_object_removals r JOIN chain c ON c.snapshot_id = r.snapshot_id
       ),
       latest_version AS (
         SELECT object_id, MIN(depth) AS depth FROM versions GROUP BY object_id

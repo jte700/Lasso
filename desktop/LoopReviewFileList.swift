@@ -38,7 +38,7 @@ struct LoopReviewFileList: View {
     }
 
     private var groups: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(LoopReview.groups(files), id: \.group) { section in
                 HStack(spacing: 6) {
                     Text(section.group.title).font(LoopReviewStyle.font(11.5, .medium)).foregroundStyle(LoopLook.ink3)
@@ -55,7 +55,6 @@ struct LoopReviewFileList: View {
                 }
             }
         }
-        .animation(.spring(response: 0.45, dampingFraction: 0.86), value: files)
     }
 }
 

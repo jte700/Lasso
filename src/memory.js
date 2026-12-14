@@ -9,9 +9,8 @@ import v8 from 'node:v8';
 import vm from 'node:vm';
 
 // Work that read less than this many bytes of files leaves too little garbage
-// to be worth a full collection. Compressed formats (xlsx, docx) parse into
-// many times their size on disk, so the bar is low.
-export const COLLECT_AFTER_BYTES = 64 * 1024;
+// to be worth a full synchronous V8 collection between saves.
+export const COLLECT_AFTER_BYTES = 256 * 1024;
 
 let collect;
 

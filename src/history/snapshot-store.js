@@ -56,7 +56,7 @@ SELECT DISTINCT f.project_file_id FROM snapshot_files f JOIN chain ON f.snapshot
 const CHAIN_DEPTH = `${FILE_CHAIN} SELECT MAX(depth) AS depth FROM chain`;
 
 const INSERT_FILE = `INSERT INTO snapshot_files(snapshot_id, project_file_id, path, content_hash, size, mtime_ms,
-  file_type, device, inode, metadata_json, ctime_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  file_type, device, inode, metadata_json, ctime_ms, birthtime_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
 /** The row as the snapshot it was resolved at would have stored it. */
 function asRowAt(row, snapshotId) {
@@ -83,6 +83,7 @@ export function rowToSnapshotFile(row, snapshotId = row.snapshot_id) {
     size: row.size,
     mtimeMs: row.mtime_ms,
     ctimeMs: row.ctime_ms ?? null,
+    birthtimeMs: row.birthtime_ms ?? null,
     fileType: currentFileType(row.path, row.file_type),
     device: row.device,
     inode: row.inode,
@@ -92,13 +93,21 @@ export function rowToSnapshotFile(row, snapshotId = row.snapshot_id) {
 
 function fileValues(file) {
   return [file.path, file.contentHash, file.size, file.mtimeMs, file.fileType, file.device ?? null,
-    file.inode ?? null, JSON.stringify(file.metadata ?? {}), file.ctimeMs ?? null];
+    file.inode ?? null, JSON.stringify(file.metadata ?? {}), file.ctimeMs ?? null, file.birthtimeMs ?? null];
 }
 
-function sameRecord(left, right) {
-  const a = fileValues(left);
-  const b = fileValues(right);
-  return a.every((value, index) => value === b[index]);
+function sameRowAndFile(row, file) {
+  if (row.path !== file.path || row.content_hash !== file.contentHash || row.size !== file.size
+    || row.mtime_ms !== file.mtimeMs || (row.ctime_ms ?? null) !== (file.ctimeMs ?? null)
+    || (row.birthtime_ms ?? null) !== (file.birthtimeMs ?? null)
+    || currentFileType(row.path, row.file_type) !== file.fileType
+    || (row.device ?? null) !== (file.device ?? null) || (row.inode ?? null) !== (file.inode ?? null)) {
+    return false;
+  }
+  const meta = file.metadata;
+  const emptyMeta = !meta || Object.keys(meta).length === 0;
+  if (emptyMeta && (!row.metadata_json || row.metadata_json === '{}')) return true;
+  return (row.metadata_json ?? '{}') === JSON.stringify(meta ?? {});
 }
 
 // About what one file row of a manifest takes in memory, for the cache budget.
@@ -200,9 +209,9 @@ export class SnapshotFileStore {
     const record = (file) => {
       const values = fileValues(file);
       insert.run(snapshotId, file.projectFileId, ...values);
-      const [filePath, contentHash, size, mtimeMs, fileType, device, inode, metadataJson, ctimeMs] = values;
+      const [filePath, contentHash, size, mtimeMs, fileType, device, inode, metadataJson, ctimeMs, birthtimeMs] = values;
       return { snapshot_id: snapshotId, project_file_id: file.projectFileId, path: filePath, content_hash: contentHash,
-        size, mtime_ms: mtimeMs, file_type: fileType, device, inode, metadata_json: metadataJson, ctime_ms: ctimeMs };
+        size, mtime_ms: mtimeMs, file_type: fileType, device, inode, metadata_json: metadataJson, ctime_ms: ctimeMs, birthtime_ms: birthtimeMs };
     };
     this.depths.set(snapshotId, baseSnapshotId ? this.depthOf(baseSnapshotId) + 1 : 0);
     if (!baseSnapshotId) {
@@ -215,7 +224,7 @@ export class SnapshotFileStore {
     for (const file of files) {
       present.add(file.projectFileId);
       const previous = base.byId.get(file.projectFileId);
-      if (!previous || !sameRecord(rowToSnapshotFile(previous), file)) written.push(record(file));
+      if (!previous || !sameRowAndFile(previous, file)) written.push(record(file));
     }
     const remove = this.db.prepare('INSERT INTO snapshot_file_removals(snapshot_id, project_file_id) VALUES (?, ?)');
     for (const projectFileId of base.byId.keys()) if (!present.has(projectFileId)) remove.run(snapshotId, projectFileId);

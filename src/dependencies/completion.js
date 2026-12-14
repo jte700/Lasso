@@ -56,14 +56,14 @@ function cleanLine(value) {
 // A sentence is offered once it has this much to it. A slide's title or
 // bullet is complete in a few words, so a deck's sources ask for less.
 const SENTENCE_LIMITS = Object.freeze({ minLength: 18, minWords: 4 });
+const SENTENCE_SEGMENTER = new Intl.Segmenter('en', { granularity: 'sentence' });
 
 function sourceSentences(text, { minLength, minWords } = SENTENCE_LIMITS) {
   const withoutCode = String(text ?? '').replace(/```[\s\S]*?```/g, '\n');
   const lines = withoutCode.split(/\n+/).map(cleanLine).filter(Boolean);
-  const segmenter = new Intl.Segmenter('en', { granularity: 'sentence' });
   const output = [];
   for (const line of lines) {
-    for (const part of segmenter.segment(line)) {
+    for (const part of SENTENCE_SEGMENTER.segment(line)) {
       const sentence = cleanLine(part.segment);
       const wordCount = tokens(sentence).length;
       if (sentence.length >= minLength && sentence.length <= MAX_SENTENCE_LENGTH && wordCount >= minWords

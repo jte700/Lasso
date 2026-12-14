@@ -197,8 +197,8 @@ export class IndexControlService {
     const snapshot = this.timeline.getSnapshot(project.currentSnapshotId);
     this.dependencies.ensureIndex(projectId, snapshot.id);
 
-    const objectCount = this.timeline.objectVersions.resolved(snapshot.id).rows
-      .filter((row) => row.project_id === projectId).length;
+    const objectCount = this.timeline.objectVersions.indexedCount(snapshot.id)
+      ?? this.timeline.objectVersions.count(snapshot.id);
 
     const lastEvent = this.db.prepare(`
       SELECT occurred_at, source, title FROM timeline_events

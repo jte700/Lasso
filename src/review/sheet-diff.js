@@ -129,9 +129,9 @@ function headingRow(sheet) {
  * counts: { cells, recalculated, rowsAdded, rowsRemoved }, truncated }. `pinned`
  * is a set of "sheet\0row" kept in view, for comments on rows that did not change.
  */
-export function sheetDiff({ beforeBuffer, afterBuffer, fileType, filePath, pinned = new Set() }) {
-  const before = new Map(sheetGrids(beforeBuffer, fileType, filePath).map((sheet) => [sheet.name, sheet]));
-  const after = sheetGrids(afterBuffer, fileType, filePath);
+export function sheetDiff({ beforeBuffer, afterBuffer, beforeGrids = null, afterGrids = null, fileType, filePath, pinned = new Set() }) {
+  const before = new Map((beforeGrids ?? sheetGrids(beforeBuffer, fileType, filePath)).map((sheet) => [sheet.name, sheet]));
+  const after = afterGrids ?? sheetGrids(afterBuffer, fileType, filePath);
   const afterByName = new Map(after.map((sheet) => [sheet.name, sheet]));
   const names = [...after.map((sheet) => sheet.name), ...[...before.keys()].filter((name) => !afterByName.has(name))];
   const counts = { cells: 0, recalculated: 0, rowsAdded: 0, rowsRemoved: 0 };

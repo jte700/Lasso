@@ -252,12 +252,12 @@ struct LoopReviewSheetBody: View {
                         if let heading = hunk.heading {
                             LoopReviewSheetRow(file: file, sheet: sheet.name, csv: grid.csv, number: heading.number, kind: "heading",
                                                 cells: heading.cells.map { LoopReviewFileView.Cell(value: $0) }, columns: hunk.columns,
-                                                widths: widths, model: model, composing: $composing)
+                                                widths: widths, flashed: model.flashed, composing: $composing)
                             gap
                         }
                         ForEach(Array(hunk.rows.enumerated()), id: \.offset) { _, row in
                             LoopReviewSheetRow(file: file, sheet: sheet.name, csv: grid.csv, number: row.number, kind: row.kind,
-                                                cells: row.cells, columns: hunk.columns, widths: widths, model: model, composing: $composing)
+                                                cells: row.cells, columns: hunk.columns, widths: widths, flashed: model.flashed, composing: $composing)
                             let rowKey = grid.csv ? "\(row.number)" : "\(sheet.name)\u{0}\(row.number)"
                             let here = threadsByRow[rowKey] ?? []
                             let open = composing.flatMap { place in
@@ -353,7 +353,7 @@ struct LoopReviewSheetRow: View {
     let cells: [LoopReviewFileView.Cell]
     let columns: [LoopReviewFileView.Column]
     let widths: [CGFloat]
-    @ObservedObject var model: LoopReviewModel
+    let flashed: String?
     @Binding var composing: LoopReviewPlace?
 
     static func place(file: LoopReviewFileView, sheet: String, csv: Bool, row: Int, column: Int, value: String?) -> LoopReviewPlace {
@@ -387,7 +387,7 @@ struct LoopReviewSheetRow: View {
                 let column = columns[index].index
                 let place = Self.place(file: file, sheet: csv ? file.path : sheet, csv: csv, row: number, column: column, value: cell.value)
                 LoopReviewCellView(cell: cell, width: widths[index], rowKind: kind, label: index == 0,
-                                    flashed: model.flashed == LoopReviewModel.flashKey(file.path, sheet: csv ? file.path : sheet, row: number, column: column),
+                                    flashed: flashed == LoopReviewModel.flashKey(file.path, sheet: csv ? file.path : sheet, row: number, column: column),
                                     composing: composing == place,
                                     comment: kind == "removed" || kind == "heading" ? nil : {
                                         withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) { composing = place }

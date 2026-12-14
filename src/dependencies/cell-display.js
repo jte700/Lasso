@@ -29,7 +29,7 @@ export const cellDisplayMethods = {
 
   /** A workbook's cell formats by file content, read once (spreadsheetCellFormats); empty when there are none to read. */
   cellFormats(contentHash) {
-    this.cellFormatCache ??= new BoundedCache({ maxEntries: 32, budget: this.timeline.memoryBudget,
+    this.cellFormatCache ??= new BoundedCache({ maxEntries: 256, budget: this.timeline.memoryBudget,
       bytes: (formats) => formats.size * FORMAT_ENTRY_BYTES });
     const known = this.cellFormatCache.get(contentHash);
     if (known) return known;

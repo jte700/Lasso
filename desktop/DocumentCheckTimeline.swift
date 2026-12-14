@@ -59,19 +59,29 @@ struct DocumentCheckTimeline: View {
     static let width: CGFloat = 600
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(events.enumerated()), id: \.element.id) { index, event in
-                DocumentCheckEventRow(event: event, palette: palette, last: index == events.count - 1,
-                                      open: open.contains(event.id),
-                                      toggle: { flip(event.id, in: $open) },
-                                      changeOpen: changes.contains(event.id),
-                                      toggleChange: { flip(event.id, in: $changes) })
+        if palette.scheme == .dark {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                timelineContent
             }
-            if let note {
-                Text(note).font(LoopLook.font(12)).foregroundStyle(palette.faint)
-                    .padding(.top, events.isEmpty ? 0 : 28)
-                    .padding(.leading, events.isEmpty ? 0 : DocumentCheckEventRow.textInset)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                timelineContent
             }
+        }
+    }
+
+    @ViewBuilder private var timelineContent: some View {
+        ForEach(Array(events.enumerated()), id: \.element.id) { index, event in
+            DocumentCheckEventRow(event: event, palette: palette, last: index == events.count - 1,
+                                  open: open.contains(event.id),
+                                  toggle: { flip(event.id, in: $open) },
+                                  changeOpen: changes.contains(event.id),
+                                  toggleChange: { flip(event.id, in: $changes) })
+        }
+        if let note {
+            Text(note).font(LoopLook.font(12)).foregroundStyle(palette.faint)
+                .padding(.top, events.isEmpty ? 0 : 28)
+                .padding(.leading, events.isEmpty ? 0 : DocumentCheckEventRow.textInset)
         }
     }
 

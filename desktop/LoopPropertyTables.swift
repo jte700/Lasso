@@ -47,7 +47,7 @@ struct LoopPropertyTablesView: View {
 
     var body: some View {
         ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 26) {
+            LazyVStack(alignment: .leading, spacing: 26) {
                 ForEach(tables) { LoopPropertyTableView(table: $0) }
             }
             .padding(.horizontal, 22).padding(.vertical, 20)

@@ -229,7 +229,7 @@ function popplerLayout(input) {
   return { pages, warnings: pages.length >= MAX_PAGES ? [`Only the first ${MAX_PAGES} pages were inspected; this PDF may contain additional sheets.`] : [] };
 }
 
-function remember(key, result) {
+function remember(key, result, clone = true) {
   // Avoid letting a large plan set hold an unbounded amount of process memory.
   const size = Buffer.byteLength(JSON.stringify(result));
   if (['ready', 'partial', 'ocr_required'].includes(result.status) && size <= MAX_CACHE_BYTES) {
@@ -241,20 +241,23 @@ function remember(key, result) {
     cache.set(key, { result, size });
     cacheBytes += size;
   }
-  return structuredClone(result);
+  return clone ? structuredClone(result) : result;
 }
 
 /** Local deterministic extraction. filePath is informational only: bytes supplied
  * by the caller are always the bytes parsed and hashed for the extraction cache.
  */
-export function extractDrawingDocument(buffer, { filePath: _filePath } = {}) {
+export function extractDrawingDocument(buffer, { filePath: _filePath, clone = true } = {}) {
   const base = { status: 'unsupported', method: null, warnings: [], pages: [], isDrawing: false };
   if (!Buffer.isBuffer(buffer) || !buffer.length || !buffer.subarray(0, 1024).includes(Buffer.from('%PDF-'))) {
     return { ...base, warnings: ['Drawing extraction requires a valid PDF file.'] };
   }
   if (buffer.length > MAX_BYTES) return { ...base, warnings: ['PDF exceeds the 80 MB drawing extraction limit.'] };
   const key = hash(buffer);
-  if (cache.has(key)) return structuredClone(cache.get(key).result);
+  if (cache.has(key)) {
+    const cached = cache.get(key).result;
+    return clone ? structuredClone(cached) : cached;
+  }
   let directory;
   let method;
   try {
@@ -294,19 +297,19 @@ export function extractDrawingDocument(buffer, { filePath: _filePath } = {}) {
       } catch (error) {
         runtimeWarnings.push(`PDF.js: ${error.message}`);
         layout = popplerLayout(input);
-        if (layout.unavailable) return remember(key, { ...base, status: 'error', warnings: runtimeWarnings });
+        if (layout.unavailable) return remember(key, { ...base, status: 'error', warnings: runtimeWarnings }, clone);
         method = 'poppler-layout';
       }
     }
     const pages = layout.pages.map(parseDrawingPage);
-    if (!pages.length) return remember(key, { ...base, method, status: 'error', warnings: [...runtimeWarnings, 'No readable PDF pages were found.'] });
+    if (!pages.length) return remember(key, { ...base, method, status: 'error', warnings: [...runtimeWarnings, 'No readable PDF pages were found.'] }, clone);
     const warnings = [...runtimeWarnings, ...(layout.warnings ?? [])];
     const emptyPages = pages.filter((page) => !page.words.length || page.text.trim().length < 8);
     if (emptyPages.length) warnings.push(`Pages ${emptyPages.map((page) => page.pageNumber).join(', ')} have no usable selectable text and may require OCR.`);
     return remember(key, { status: emptyPages.length === pages.length ? 'ocr_required' : warnings.length ? 'partial' : 'ready',
-      method, warnings, pageCount: layout.pageCount ?? pages.length, pages, isDrawing: pages.some((page) => page.isDrawing) });
+      method, warnings, pageCount: layout.pageCount ?? pages.length, pages, isDrawing: pages.some((page) => page.isDrawing) }, clone);
   } catch (error) {
-    return remember(key, { ...base, method: method ?? null, status: 'error', warnings: [`Drawing extraction failed: ${error.message}`] });
+    return remember(key, { ...base, method: method ?? null, status: 'error', warnings: [`Drawing extraction failed: ${error.message}`] }, clone);
   } finally {
     if (directory) fs.rmSync(directory, { recursive: true, force: true });
   }

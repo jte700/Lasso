@@ -169,8 +169,6 @@ struct LoopTreeRow<ID: Hashable, Icon: View, Trailing: View>: View {
         .contentShape(Rectangle())
         .onHover { inside in
             hovering = inside
-            guard let tree else { return }
-            if inside { tree.hover.enter(AnyHashable(id)) } else { tree.hover.leave(AnyHashable(id)) }
         }
         .onTapGesture {
             focusList()
@@ -185,16 +183,18 @@ struct LoopTreeRow<ID: Hashable, Icon: View, Trailing: View>: View {
         .modifier(LoopTreeTurnAction(open: open, turn: turn))
     }
 
-    /// Under the row: the chosen fill, the pill when the pointer is here, and
-    /// a guide line for each folder it is inside.
+    /// Under the row: the chosen fill, local hover fill (avoiding broadcasting hover
+    /// state across every mounted row in large trees), and a guide line per open folder.
     private var ground: some View {
         ZStack(alignment: .leading) {
             if chosen && well {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .fill(quiet ? LoopTreeStyle.quietFill : LoopTreeStyle.fill)
             }
-            if let tree {
-                LoopTreePill(hover: tree.hover, id: AnyHashable(id), space: tree.space)
+            if hovering {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(LoopTreeStyle.hoverFill)
+                    .transition(.opacity)
             }
             if depth > 0 {
                 LoopTreeGuides(depth: depth, entered: entered)

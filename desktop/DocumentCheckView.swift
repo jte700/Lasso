@@ -162,10 +162,19 @@ struct DocumentCheckReportView: View {
     }
 
     @ViewBuilder private var passages: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(report.passagesTitle).font(LoopLook.font(12, .semibold)).foregroundStyle(palette.faint)
-            ForEach(report.passages) { passage in
-                DocumentCheckPassageRow(passage: passage, palette: palette, now: now)
+        if palette.scheme == .dark {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                Text(report.passagesTitle).font(LoopLook.font(12, .semibold)).foregroundStyle(palette.faint)
+                ForEach(report.passages) { passage in
+                    DocumentCheckPassageRow(passage: passage, palette: palette, now: now)
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(report.passagesTitle).font(LoopLook.font(12, .semibold)).foregroundStyle(palette.faint)
+                ForEach(report.passages) { passage in
+                    DocumentCheckPassageRow(passage: passage, palette: palette, now: now)
+                }
             }
         }
     }

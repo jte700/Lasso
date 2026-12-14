@@ -503,6 +503,9 @@ struct LoopCodeView: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var shownLine: Int?
+        /// Holds the last displayed Swift `String` reference so `updateNSView` uses O(1) COW buffer equality
+        /// instead of bridging `NSString` and comparing up to 5 MB character-by-character on every store redraw.
+        var shownText: String?
         var onSelectLines: (ClosedRange<Int>?) -> Void
         var onChangeNote: (String?) -> Void = { _ in }
         var shownChanges: [LoopPassageChange] = []
@@ -543,6 +546,7 @@ struct LoopCodeView: NSViewRepresentable {
         textView.isVerticallyResizable = true
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
         Self.show(code, in: textView)
+        context.coordinator.shownText = code.text
         textView.delegate = context.coordinator
         let scroll = LoopCodeScrollView()
         scroll.hasVerticalScroller = true
@@ -561,8 +565,9 @@ struct LoopCodeView: NSViewRepresentable {
         coordinator.onSelectLines = onSelectLines
         coordinator.onChangeNote = onChangeNote
         guard let textView = scroll.documentView as? NSTextView else { return }
-        if textView.string != code.text {
+        if coordinator.shownText != code.text {
             Self.show(code, in: textView)
+            coordinator.shownText = code.text
             // New text has none of the old tints, nor their notes.
             coordinator.shownChanges = []
             coordinator.tinted = []

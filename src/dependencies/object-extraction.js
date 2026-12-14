@@ -19,6 +19,32 @@ import { applyVariableDefinitions, worksheetCoordinates } from './index-state.js
 import { freezeIndexedValue, mapObjectRow, objectDescriptor } from './object-descriptors.js';
 import { objectsFromTabular } from './tabular-objects.js';
 import { pooled } from '../worker-pool.js';
+import { extractFileOffThread } from './file-extract-pool.js';
+
+// Readers that spawn native helpers or parse large binary/XML/CAD payloads.
+// Under runSliced they run off the main thread so live typing and Loop stays responsive.
+const OFF_THREAD_READERS = new Set(['pdf', 'design', 'landxml', 'document', 'presentation']);
+
+/** Fast byte-size estimate for extracted descriptors without JSON.stringify. */
+function estimateObjectsBytes(objects) {
+  let bytes = 64;
+  for (const item of objects) {
+    bytes += 160 + (item.key?.length ?? 0) * 2 + (item.label?.length ?? 0) * 2
+      + (item.value?.length ?? 0) * 2 + (item.path?.length ?? 0) * 2
+      + (item.metadata?.textExcerpt?.length ?? 0) * 2 + (item.metadata?.rawText?.length ?? 0) * 2;
+  }
+  return bytes;
+}
+
+/** Collects cached slide readings for one presentation file so a worker can reuse unchanged slides. */
+function cachedSlidesFor(store, prefix) {
+  const cached = [];
+  if (!store?.entries) return cached;
+  for (const [key, entry] of store.entries) {
+    if (key.startsWith(prefix)) cached.push([key.slice(prefix.length), entry.value]);
+  }
+  return cached;
+}
 
 /** Where a sheet's objects are kept between readings of its file: by file, path and the sheet's part signature. */
 const sheetCacheKey = (file, signature) => `${file.projectFileId}|${file.path}|${signature}`;
@@ -49,17 +75,40 @@ export const objectExtractionMethods = {
       try {
         // Each kind of file is read by its reader (readers.js). A video is heard
         // from its file where it lies; its bytes are not read into memory.
-        objects = reader.extract === 'video' ? yield* this.videoObjectSteps(file, report)
-          : reader.extract === 'table'
-            ? yield* this.tableObjectSteps(file, this.timeline.blobs.get(file.contentHash), report)
-            : objectsFromFile(file, this.timeline.blobs.get(file.contentHash), report,
-              { slideCache: deckSlideCache(this.slideReadingCache, `${file.projectFileId}|${file.path}|`) });
+        if (reader.extract === 'video') {
+          objects = yield* this.videoObjectSteps(file, report);
+        } else if (reader.extract === 'table') {
+          objects = yield* this.tableObjectSteps(file, this.timeline.blobs.get(file.contentHash), report);
+        } else if (OFF_THREAD_READERS.has(reader.id)) {
+          const buffer = this.timeline.blobs.get(file.contentHash);
+          const slidePrefix = `${file.projectFileId}|${file.path}|`;
+          const cachedSlides = reader.id === 'presentation' ? cachedSlidesFor(this.slideReadingCache, slidePrefix) : null;
+          // Under runSliced this runs in a pooled worker; under runSync reply is undefined and falls back locally.
+          const off = yield {
+            offThread: () => extractFileOffThread(file, buffer, { cachedSlides }).catch(() => null),
+          };
+          if (off) {
+            objects = off.objects;
+            if (off.problem) report(off.problem.code, off.problem.reason);
+            if (cachedSlides && off.newSlides.length) {
+              for (const [signature, reading] of off.newSlides) {
+                this.slideReadingCache.set(`${slidePrefix}${signature}`, reading);
+              }
+            }
+          } else {
+            objects = objectsFromFile(file, buffer, report,
+              { slideCache: deckSlideCache(this.slideReadingCache, slidePrefix) });
+          }
+        } else {
+          objects = objectsFromFile(file, this.timeline.blobs.get(file.contentHash), report,
+            { slideCache: deckSlideCache(this.slideReadingCache, `${file.projectFileId}|${file.path}|`) });
+        }
       } catch (error) {
         if (!(error instanceof BlobReleasedError)) throw error;
         // Not cached: the bytes come back if the file goes back to this content.
         return { objects: [], problem: { code: 'BYTES_RELEASED', reason: error.message }, bytesReleased: true, bytes: 0 };
       }
-      extracted = { objects, problem, bytes: JSON.stringify(objects).length * 2 };
+      extracted = { objects, problem, bytes: estimateObjectsBytes(objects) };
       this.extractionCache.set(key, extracted);
     }
     return extracted;
@@ -212,10 +261,14 @@ export const objectExtractionMethods = {
   indexedObjects(projectId, snapshotId, table, descriptors) {
     const found = new Map();
     const missing = [];
+    const missingKeys = new Set();
     for (const descriptor of descriptors) {
       const cached = this.deepObjects.get(`${snapshotId}|${descriptor.key}`);
       if (cached) found.set(descriptor.key, cached);
-      else if (!missing.some((other) => other.key === descriptor.key)) missing.push({ ...descriptor, metadata: { ...descriptor.metadata } });
+      else if (!missingKeys.has(descriptor.key)) {
+        missingKeys.add(descriptor.key);
+        missing.push({ ...descriptor, metadata: { ...descriptor.metadata } });
+      }
     }
     if (missing.length) {
       applyVariableDefinitions(missing, this.dictionaryDefinitions(projectId, snapshotId));

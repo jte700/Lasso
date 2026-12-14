@@ -43,10 +43,10 @@ export async function readJson(request, limit = 25 * 1024 * 1024) {
 }
 
 export function sendJson(response, status, value) {
-  const body = JSON.stringify(value);
+  const body = Buffer.from(JSON.stringify(value));
   response.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
-    'content-length': Buffer.byteLength(body),
+    'content-length': body.byteLength,
     'cache-control': 'no-store',
   });
   response.end(body);

@@ -10,7 +10,9 @@
 // and what. Nothing is written over a file that changed on disk since Lasso
 // read it.
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { BoundedCache } from '../cache.js';
 import { HttpError } from '../history/errors.js';
 import { FolderReview, editedFiles, reviewRange, writable } from './folder-review.js';
 import { EDIT_INSTRUCTIONS, cellEdits, editRequest, lineEdits, parseAnswer, suggestedText } from './ai-edit.js';
@@ -51,6 +53,42 @@ export class ReviewService {
     this.writers = writers;
     this.records = new ReviewRecords({ db: this.db, timeline });
     this.reviews = new FolderReview({ db: this.db, timeline, records: this.records, writers });
+    this.listCache = new BoundedCache({ maxEntries: 16 });
+  }
+
+  /** Fast revision tag for GET /api/reviews so unchanged 15 s polls avoid recomputing every folder review. */
+  listTag(viewerId) {
+    const projects = this.db.prepare(`SELECT id, name, current_snapshot_id FROM projects
+      WHERE workspace_active = 1 AND current_snapshot_id IS NOT NULL ORDER BY id`).all();
+    const threads = this.db.prepare(`SELECT COUNT(*) AS n, COALESCE(MAX(created_at), '') AS c,
+      SUM(CASE WHEN resolved_at IS NOT NULL THEN 1 ELSE 0 END) AS rc, COALESCE(MAX(resolved_at), '') AS r,
+      SUM(CASE WHEN applied_at IS NOT NULL THEN 1 ELSE 0 END) AS ac, COALESCE(MAX(applied_at), '') AS a FROM review_threads`).get();
+    const comments = this.db.prepare(`SELECT COUNT(*) AS n, COALESCE(MAX(created_at), '') AS c,
+      SUM(CASE WHEN approval_id IS NOT NULL THEN 1 ELSE 0 END) AS ac FROM review_comments`).get();
+    const approvals = this.db.prepare(`SELECT COUNT(*) AS n, COALESCE(MAX(approved_at), '') AS a,
+      SUM(CASE WHEN undone_at IS NOT NULL THEN 1 ELSE 0 END) AS uc, COALESCE(MAX(undone_at), '') AS u FROM review_approvals`).get();
+    const views = this.db.prepare(`SELECT COUNT(*) AS n, COALESCE(MAX(viewed_at), '') AS v,
+      COALESCE(MAX(content_hash), '') AS h FROM review_views WHERE actor_id = ?`).get(viewerId);
+    const requests = this.db.prepare(`SELECT COUNT(*) AS n, COALESCE(MAX(created_at), '') AS c,
+      SUM(CASE WHEN approved_at IS NOT NULL THEN 1 ELSE 0 END) AS ac, COALESCE(MAX(approved_at), '') AS a,
+      COALESCE(MAX(priority), '') AS p FROM review_requests`).get();
+    const snoozes = this.db.prepare(`SELECT COUNT(*) AS n, COALESCE(MAX(snoozed_at), '') AS s,
+      COALESCE(MAX(until_at), '') AS u, SUM(CASE WHEN until_at IS NOT NULL THEN 1 ELSE 0 END) AS timed FROM review_snoozes`).get();
+    // Only advance the tag every minute when a timed snooze exists that could expire.
+    const timedBucket = (snoozes?.timed ?? 0) > 0 ? Math.floor(Date.now() / 60_000) : 0;
+    const key = JSON.stringify([viewerId, projects, threads, comments, approvals, views, requests, snoozes, timedBucket]);
+    return `"r-${crypto.createHash('sha256').update(key).digest('hex').slice(0, 16)}"`;
+  }
+
+  /** Cached serialized payload for GET /api/reviews keyed by revision tag and viewer. */
+  listJson(viewerId) {
+    const tag = this.listTag(viewerId);
+    const cached = this.listCache.get(viewerId);
+    if (cached && cached.tag === tag) return cached;
+    const json = Buffer.from(JSON.stringify({ folders: this.folders(viewerId), requests: this.requests() }));
+    const entry = { tag, json };
+    this.listCache.set(viewerId, entry);
+    return entry;
   }
 
   /**

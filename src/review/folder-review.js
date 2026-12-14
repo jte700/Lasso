@@ -361,7 +361,9 @@ export class FolderReview {
           for (const row of grid.rowNumbers.slice(0, UNEDITED_ROWS)) pinned.add(`${grid.name}\u0000${row}`);
         }
       }
-      view.sheet = sheetDiff({ beforeBuffer: beforeBytes, afterBuffer: afterBytes, fileType: file.fileType, filePath: file.path, pinned });
+      view.sheet = sheetDiff({ beforeBuffer: beforeBytes, afterBuffer: afterBytes,
+        beforeGrids: entry ? null : grids, afterGrids: grids,
+        fileType: file.fileType, filePath: file.path, pinned });
     } else if (kind === 'values') {
       if (entry) {
         const { values, count } = valueChanges(this.db, projectId, file.path, range.base.version, range.current.version);
@@ -369,7 +371,7 @@ export class FolderReview {
         view.valueCount = count;
       }
       // Every part of the file as it reads now, so a note can sit on any of them.
-      view.spots = after ? fileSpots(this.timeline.dependencies?.objectsAt(projectId) ?? [], file.path) : [];
+      view.spots = after ? fileSpots(this.timeline.dependencies?.objectsForPath(projectId, file.path) ?? [], file.path) : [];
       const parts = [
         ...(view.values ?? []).filter((value) => value.after != null)
           .map((value) => ({ objectId: value.objectId, place: value.place, label: value.label, value: value.after, spot: value.spot })),

@@ -12,7 +12,7 @@ export const isDesignFile = (file) => ['drawing', 'xml'].includes(file.fileType)
 
 export function extractDesignDocument(file, buffer) {
   const extension = path.extname(file.path).toLowerCase();
-  if (extension === '.pdf') return extractDrawingDocument(buffer, { filePath: file.path });
+  if (extension === '.pdf') return extractDrawingDocument(buffer, { filePath: file.path, clone: false });
   if (extension === '.ifc') return extractIfcDocument(buffer);
   if (extension === '.step' || extension === '.stp') return extractStepDocument(buffer);
   if (extension === '.dxf') return extractDxfDocument(buffer, { filePath: file.path });

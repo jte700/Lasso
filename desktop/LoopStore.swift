@@ -456,7 +456,7 @@ final class LoopStore: ObservableObject {
     }
 
     /// Whether the search field, its chips or the kind filter narrow the lists.
-    private var narrowing: Bool {
+    var narrowing: Bool {
         kindFilter != .all || !searchChips.isEmpty || isSearching
     }
 
@@ -966,9 +966,42 @@ final class LoopStore: ObservableObject {
         }.resume()
     }
 
+    /// Updates the visited file in place across lookups and list caches without
+    /// replacing `overview` (which would wipe every cache and re-sort all files mid-animation).
     private func applyVisit(_ visit: VisitAnswer.Visit) {
-        let next = overview.recordingVisit(fileId: visit.fileId, visits: visit.visits, at: visit.lastVisitedAt)
-        if next != overview { overview = next }
+        guard let current = sourcesByID[visit.fileId] else { return }
+        let updated = current.recordingVisit(visits: visit.visits, at: visit.lastVisitedAt)
+        guard updated != current else { return }
+        sourcesByID[visit.fileId] = updated
+        if var list = sourcesByDirectory[updated.directoryId],
+           let idx = list.firstIndex(where: { $0.id == visit.fileId }) {
+            list[idx] = updated
+            sourcesByDirectory[updated.directoryId] = list
+        }
+        // Patch the single file inside already-built order/list/row/item caches in place.
+        for key in orderCache.keys {
+            if var list = orderCache[key], let idx = list.firstIndex(where: { $0.id == visit.fileId }) {
+                list[idx] = updated
+                orderCache[key] = list
+            }
+        }
+        for key in listCache.keys {
+            if var list = listCache[key], let idx = list.firstIndex(where: { $0.id == visit.fileId }) {
+                list[idx] = updated
+                listCache[key] = list
+            }
+        }
+        let updatedRow = LoopListItem(source: updated, store: self, flagged: flaggedFiles.contains(updated.id))
+        if rowCache.rows[visit.fileId] != nil {
+            rowCache.rows[visit.fileId] = updatedRow
+        }
+        for key in itemCache.keys {
+            if var entry = itemCache[key], let idx = entry.items.firstIndex(where: { $0.id == visit.fileId }) {
+                entry.items[idx] = updatedRow
+                itemCache[key] = entry
+            }
+        }
+        objectWillChange.send()
     }
 
     /// The indexed object a share link for the whole file would pin.

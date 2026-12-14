@@ -4,8 +4,11 @@
 // name and size whose bytes are not here. macOS marks it dataless
 // (SF_DATALESS), and reading it downloads it, so Lasso never reads one while
 // indexing. It is counted instead, and downloaded only when the person asks.
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 const SF_DATALESS = 0x40000000;
 // Paths handed to one stat(1) run.
@@ -19,6 +22,19 @@ function flagsOf(paths) {
   // A path that failed prints no line, so the lines no longer line up: ask one at a time.
   if (lines.length !== paths.length) return paths.length === 1 ? [null] : paths.flatMap((one) => flagsOf([one]));
   return lines.map((line) => (/^\d+$/.test(line.trim()) ? Number(line.trim()) : null));
+}
+
+/** Async equivalent of `flagsOf` so sliced scans do not stall the event loop on stat(1). */
+async function flagsOfAsync(paths) {
+  try {
+    const { stdout } = await execFileAsync('/usr/bin/stat', ['-f', '%f', ...paths], { encoding: 'utf8' });
+    const lines = stdout.split('\n').filter(Boolean);
+    if (lines.length === paths.length) {
+      return lines.map((line) => (/^\d+$/.test(line.trim()) ? Number(line.trim()) : null));
+    }
+  } catch { /* fall through to per-path check when a path vanished mid-batch */ }
+  if (paths.length === 1) return [null];
+  return Promise.all(paths.map((one) => flagsOfAsync([one]).then((result) => result[0])));
 }
 
 export const macPlaceholders = Object.freeze({
@@ -37,6 +53,24 @@ export const macPlaceholders = Object.freeze({
       flagsOf(batch).forEach((flags, index) => {
         // eslint-disable-next-line no-bitwise
         if (flags !== null && (flags & SF_DATALESS) !== 0) found.add(batch[index]);
+      });
+    }
+    return found;
+  },
+
+  /** Async version of `find` used under `runSliced` to avoid blocking the main thread. */
+  async findAsync(files) {
+    if (process.platform !== 'darwin') return new Set();
+    const candidates = files.filter((file) => file.stat && file.stat.size > 0n && file.stat.blocks === 0n)
+      .map((file) => file.absolutePath);
+    if (!candidates.length) return new Set();
+    const found = new Set();
+    for (let start = 0; start < candidates.length; start += BATCH) {
+      const batch = candidates.slice(start, start + BATCH);
+      const flags = await flagsOfAsync(batch);
+      flags.forEach((value, index) => {
+        // eslint-disable-next-line no-bitwise
+        if (value !== null && (value & SF_DATALESS) !== 0) found.add(batch[index]);
       });
     }
     return found;

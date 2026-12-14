@@ -193,10 +193,20 @@ final class LoopPull: ObservableObject {
 
     // MARK: Frames
 
+    /// Publishes only the vertical page offset when it actually moves, so spinner rotation
+    /// during the loading hold does not re-diff the entire file list on every frame.
+    final class OffsetState: ObservableObject {
+        @Published private(set) var offset: CGFloat = 0
+        func update(_ next: CGFloat) {
+            if abs(next - offset) >= 0.25 || (next == 0 && offset != 0) { offset = next }
+        }
+    }
+    let offsetState = OffsetState()
+
     private func run() {
         guard clock == nil else { return }
         last = CACurrentMediaTime()
-        let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] _ in self?.tick() }
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(timer, forMode: .common)
         clock = timer
     }
@@ -233,9 +243,12 @@ final class LoopPull: ObservableObject {
             spinner.step(small)
         }
         spin = (spin + dt * 360 / 0.8).truncatingRemainder(dividingBy: 360)
-        frame = LoopPullFrame(offset: max(0, page.x), dropY: drop.x, dropScale: dropScale.x,
+        let pageOffset = max(0, page.x)
+        offsetState.update(pageOffset)
+        frame = LoopPullFrame(offset: pageOffset, dropY: drop.x, dropScale: dropScale.x,
                                stretch: 1 + min(0.35, abs(drop.v) / 1600), spinner: min(1, max(0, spinner.x)), spin: spin)
         if mode == .idle && page.settled && drop.settled && dropScale.settled && spinner.settled {
+            offsetState.update(0)
             clock?.invalidate()
             clock = nil
         }
@@ -258,12 +271,18 @@ final class LoopPull: ObservableObject {
 // MARK: Views
 
 /// The page's content, moved down as far as it is pulled.
+/// Observes only `pull.offsetState` so spinner ticks while loading never re-diff the file list.
 struct LoopPullOffset<Content: View>: View {
-    @ObservedObject var pull: LoopPull
-    @ViewBuilder var content: Content
+    @ObservedObject private var offsetState: LoopPull.OffsetState
+    private let content: Content
+
+    init(pull: LoopPull, @ViewBuilder content: () -> Content) {
+        self._offsetState = ObservedObject(wrappedValue: pull.offsetState)
+        self.content = content()
+    }
 
     var body: some View {
-        content.offset(y: pull.frame.offset)
+        content.offset(y: offsetState.offset)
     }
 }
 
