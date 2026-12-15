@@ -71,13 +71,19 @@ enum AccessibilityReader {
     static func focusedContextWithPrimeStatus(allowSelection: Bool = false,
                                               extending extra: Int = 0) -> (context: CaretContext?, primedAccessibility: Bool) {
         let found = focusedElement()
-        if let element = found.element, GoogleEditorText.needsBraille(element) {
-            var pid: pid_t = 0
-            AXUIElementGetPid(element, &pid)
-            return (nil, GoogleEditorBraille.shared.switchOn(pid: pid))
+        var prefetchedGoogle: (isTarget: Bool, value: String?)?
+        if let element = found.element {
+            let inspected = GoogleEditorText.inspect(element)
+            if inspected.needsBraille {
+                var pid: pid_t = 0
+                AXUIElementGetPid(element, &pid)
+                return (nil, GoogleEditorBraille.shared.switchOn(pid: pid))
+            }
+            prefetchedGoogle = (inspected.isTarget, inspected.value)
         }
         if let element = found.element,
-           let read = context(of: element, allowSelection: allowSelection, extending: extra) {
+           let read = context(of: element, allowSelection: allowSelection, extending: extra,
+                              prefetchedGoogle: prefetchedGoogle) {
             return (read, found.primed)
         }
         if let element = found.element, isExcludedField(element) {
@@ -103,14 +109,17 @@ enum AccessibilityReader {
     /// Read a known editor directly, whichever app is frontmost. Checks made
     /// after an edit use this so switching apps does not hide what landed.
     static func context(of field: AXUIElement, allowSelection: Bool = false,
-                        extending extra: Int = 0) -> CaretContext? {
+                        extending extra: Int = 0,
+                        prefetchedGoogle: (isTarget: Bool, value: String?)? = nil) -> CaretContext? {
         let reach = maxContext + max(0, extra)
         var pid: pid_t = 0
         AXUIElementGetPid(field, &pid)
         AXUIElementSetMessagingTimeout(field, 0.4)
 
         let role = attribute(field, kAXRoleAttribute as String) as? String ?? "?"
-        let app = NSRunningApplication(processIdentifier: pid)?.localizedName ?? "?"
+        let runningApp = NSRunningApplication(processIdentifier: pid)
+        let app = runningApp?.localizedName ?? "?"
+        let isNotes = runningApp?.bundleIdentifier == "com.apple.Notes"
         let subrole = attribute(field, kAXSubroleAttribute as String) as? String
         if excludedRoles.contains(role) || HostTextSafety.isSecure(role: role, subrole: subrole) {
             return nil
@@ -136,14 +145,18 @@ enum AccessibilityReader {
 
         // Docs' and Slides' hidden field numbers its caret, and gives ranges of
         // text, without the breaks between paragraphs, which would run one
-        // sentence into the next: its whole value is read instead.
-        let googleEditor = GoogleEditorText.isTextTarget(field)
-        if googleEditor, caret >= 0, let full = attribute(field, kAXValueAttribute as String) as? String {
-            let start = GoogleEditorText.caretIndex(reported: caret, in: full, of: field)
-            let end = selection.length > 0
-                ? GoogleEditorText.valueIndex(reported: caret + selection.length, in: full) : start
-            caret = start
-            selection = CFRange(location: start, length: max(0, end - start))
+        // sentence into the next: its whole value is read once and reused for slicing.
+        let googleEditor = prefetchedGoogle?.isTarget ?? GoogleEditorText.isTextTarget(field)
+        var fullValue: String? = prefetchedGoogle?.value
+        if googleEditor, caret >= 0 {
+            if fullValue == nil { fullValue = attribute(field, kAXValueAttribute as String) as? String }
+            if let full = fullValue {
+                let start = GoogleEditorText.caretIndex(reported: caret, in: full, of: field)
+                let end = selection.length > 0
+                    ? GoogleEditorText.valueIndex(reported: caret + selection.length, in: full) : start
+                caret = start
+                selection = CFRange(location: start, length: max(0, end - start))
+            }
         }
 
         var window: String?
@@ -165,8 +178,8 @@ enum AccessibilityReader {
             }
         }
 
-        // Fallback: the element's whole value, sliced around the caret.
-        if window == nil, let full = attribute(field, kAXValueAttribute as String) as? String {
+        // Fallback: the element's whole value, sliced around the caret (reusing any prefetched Docs value).
+        if window == nil, let full = fullValue ?? (attribute(field, kAXValueAttribute as String) as? String) {
             let utf16 = Array(full.utf16)
             let position = caret >= 0 ? min(caret, utf16.count) : utf16.count
             let start = max(0, position - reach)
@@ -201,7 +214,7 @@ enum AccessibilityReader {
         // Character ranges only work where the app answered with them. Web
         // content is addressed by markers instead, which carry no integer
         // offsets, so edits there fall back to synthesized keys.
-        var rect = caret >= 0 ? caretRect(for: field, caret: caret, selection: selection) : nil
+        var rect = caret >= 0 ? caretRect(for: field, caret: caret, selection: selection, isNotes: isNotes) : nil
         var addressable = caret >= 0 && window != nil
 
         // Markers answer for web content, and often give a caret rectangle even
@@ -238,7 +251,7 @@ enum AccessibilityReader {
     /// Screen rectangle of the insertion point, in Accessibility's top-left
     /// coordinate space. Falls back to the focused element's own frame so the
     /// box still lands on the text rather than the pointer.
-    private static func caretRect(for element: AXUIElement, caret: Int, selection: CFRange) -> CGRect? {
+    private static func caretRect(for element: AXUIElement, caret: Int, selection: CFRange, isNotes: Bool = false) -> CGRect? {
         func bounds(_ location: Int, _ length: Int) -> CGRect? {
             guard location >= 0 else { return nil }
             var range = CFRange(location: location, length: length)
@@ -266,9 +279,10 @@ enum AccessibilityReader {
             return bounds(location, 1)
         }
 
-        // Notes puts a collapsed range a line above the caret; the characters
-        // beside it show which line it is really on.
+        // Notes puts a collapsed range a line above the caret; only Notes needs
+        // the extra neighbour AX IPCs to check which line it is really on.
         if let rect = bounds(caret, 0) {
+            guard isNotes else { return rect }
             return CaretLine.aligned(rect, before: neighbour(caret - 1), after: neighbour(caret))
         }
         if let rect = bounds(max(0, caret - 1), 1) { return rect }
@@ -340,7 +354,10 @@ enum AccessibilityReader {
                 caret = parsed.location
             }
         }
-        if caret >= 0, let rect = caretRect(for: field, caret: caret, selection: selection) { return rect }
+        var pid: pid_t = 0
+        AXUIElementGetPid(field, &pid)
+        let isNotes = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.Notes"
+        if caret >= 0, let rect = caretRect(for: field, caret: caret, selection: selection, isNotes: isNotes) { return rect }
         if let rect = WebTextReader.caretRect(from: field) { return rect }
         if let frame = fieldFrame(field) {
             return (caret >= 0 ? measuredCaretRect(field, caret: caret, field: frame) : nil) ?? CaretLine.line(frame)

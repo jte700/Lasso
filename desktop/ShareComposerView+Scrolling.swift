@@ -30,15 +30,19 @@ extension ShareComposerView {
             scrollCanRedact = redactionSheet != nil
             let viewport = scroll.contentSize
             let rowHeader: CGFloat = 34
+            // Sample at most the first 200 rows for column widths so multi-thousand-row
+            // spreadsheets open immediately instead of measuring every cell twice.
+            let sampleRows = rows.prefix(200)
+            let fontAttrs: [NSAttributedString.Key: Any] = [.font: scrollFont]
             scrollColumnWidths = columns.indices.map { index in
-                var natural = (columns[index] as NSString).size(withAttributes: [.font: scrollFont]).width
+                var natural = (columns[index] as NSString).size(withAttributes: fontAttrs).width
                 if let headers, index < headers.count {
-                    natural = max(natural, (headers[index] as NSString).size(withAttributes: [.font: scrollFont]).width)
+                    natural = max(natural, (headers[index] as NSString).size(withAttributes: fontAttrs).width)
                 }
-                for row in rows where index < row.count {
+                for row in sampleRows where index < row.count {
                     // A sensible maximum width keeps paragraphs readable. Height
                     // grows to display every character instead of truncating it.
-                    natural = max(natural, min(260, (row[index] as NSString).size(withAttributes: [.font: scrollFont]).width))
+                    natural = max(natural, min(260, (row[index] as NSString).size(withAttributes: fontAttrs).width))
                 }
                 return min(280, max(110, natural + 18))
             }
@@ -55,10 +59,17 @@ extension ShareComposerView {
                                font: .systemFont(ofSize: 11, weight: .semibold))
                 }.max() ?? 14) + 16)
             }
+            // Fast path: skip TextKit boundingRect for short single-line cells that trivially fit in their column.
+            let cellWidths = scrollColumnWidths.map { $0 - 16 }
+            let singleLineChars = cellWidths.map { max(1, Int($0 / 7.5)) }
             scrollRowHeights = [headerHeight] + rows.map { row in
-                max(30, (columns.indices.map { index in
-                    textHeight(index < row.count ? row[index] : "", width: scrollColumnWidths[index] - 16)
-                }.max() ?? 14) + 16)
+                var tallest: CGFloat = 14
+                for index in columns.indices where index < row.count {
+                    let cell = row[index]
+                    if cell.count <= singleLineChars[index] && !cell.contains("\n") { continue }
+                    tallest = max(tallest, textHeight(cell, width: cellWidths[index]))
+                }
+                return max(30, tallest + 16)
             }
             previewCanvas.frame = NSRect(origin: .zero, size: NSSize(
                 width: max(viewport.width, rowHeader + scrollColumnWidths.reduce(0, +)),

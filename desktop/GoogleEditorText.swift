@@ -102,11 +102,24 @@ enum GoogleEditorText {
         role(element) == kAXTextAreaRole as String && isInsideTextTarget(element)
     }
 
+    /// Inspects an element once, returning whether it is a Google Docs/Slides target,
+    /// whether braille support must be enabled, and the prefetched `AXValue` so callers
+    /// never copy the full document text over AX IPC multiple times per keystroke.
+    static func inspect(_ element: AXUIElement) -> (isTarget: Bool, needsBraille: Bool, value: String?) {
+        if attribute(element, "AXDOMIdentifier") as? String == descendantID {
+            let inside = isInsideTextTarget(element)
+            return (inside, inside, nil)
+        }
+        guard isTextTarget(element) else { return (false, false, nil) }
+        let value = attribute(element, kAXValueAttribute as String) as? String ?? ""
+        let ready = readiness(value: value, screenReaderOn: { hasScreenReaderMenu(above: element) })
+        return (true, ready == .needsBraille, value)
+    }
+
     /// True when Docs or Slides has focus but its text cannot be read until
     /// braille support is on.
     static func needsBraille(_ element: AXUIElement) -> Bool {
-        if attribute(element, "AXDOMIdentifier") as? String == descendantID { return isInsideTextTarget(element) }
-        return isTextTarget(element) && readiness(of: element) == .needsBraille
+        inspect(element).needsBraille
     }
 
     private static func isInsideTextTarget(_ element: AXUIElement) -> Bool {
@@ -139,8 +152,24 @@ enum GoogleEditorText {
         return readiness(value: value, screenReaderOn: { hasScreenReaderMenu(above: element) })
     }
 
-    /// Looks for the Accessibility menu in the editor's own page.
+    private static let menuCacheLock = NSLock()
+    private static var menuCache: [pid_t: (present: Bool, at: Date)] = [:]
+    private static let menuCacheLife: TimeInterval = 20
+    private static let menuSearchBudget: CFTimeInterval = 0.04
+
+    /// Looks for the Accessibility menu in the editor's own page, caching per
+    /// browser process and bounding the walk so empty Docs fields never stall keystrokes.
     private static func hasScreenReaderMenu(above element: AXUIElement) -> Bool {
+        var pid: pid_t = 0
+        AXUIElementGetPid(element, &pid)
+        if pid > 0 {
+            menuCacheLock.lock()
+            if let cached = menuCache[pid], Date().timeIntervalSince(cached.at) < menuCacheLife {
+                menuCacheLock.unlock()
+                return cached.present
+            }
+            menuCacheLock.unlock()
+        }
         var root = element
         var current = parent(element)
         for _ in 0..<pageDepth {
@@ -148,10 +177,17 @@ enum GoogleEditorText {
             if role(node) == "AXWebArea" { root = node }
             current = parent(node)
         }
-        return FocusedTextElement.search(
+        let found = FocusedTextElement.search(
             from: root, children: { attribute($0, kAXChildrenAttribute as String) as? [AXUIElement] ?? [] },
             isFocusedText: { attribute($0, "AXDOMIdentifier") as? String == screenReaderMenuID },
-            maxVisits: menuSearchVisits) != nil
+            maxVisits: menuSearchVisits,
+            deadline: CFAbsoluteTimeGetCurrent() + menuSearchBudget) != nil
+        if pid > 0 {
+            menuCacheLock.lock()
+            menuCache[pid] = (found, Date())
+            menuCacheLock.unlock()
+        }
+        return found
     }
 
     private static func role(_ element: AXUIElement) -> String? {

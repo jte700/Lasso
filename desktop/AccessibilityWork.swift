@@ -10,7 +10,11 @@
 import Foundation
 
 enum AccessibilityWork {
-    static let queue = DispatchQueue(label: "ca.mylasso.app.accessibility", qos: .userInitiated)
+    /// High-priority serial queue for live typing, caret tracking, ghost text, and insertion.
+    static let queue = DispatchQueue(label: "ca.mylasso.app.accessibility", qos: .userInteractive)
+    /// Lower-priority serial queue for background highlighters and paste watchers so
+    /// periodic document scans never starve live keystroke predictions or Tab insertion.
+    static let backgroundQueue = DispatchQueue(label: "ca.mylasso.app.accessibility.background", qos: .utility)
 
     /// Whether this queue may read an app's windows. Never Lasso's own: macOS
     /// answers a process's reads of itself on the thread that asks, so a read

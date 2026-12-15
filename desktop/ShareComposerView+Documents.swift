@@ -161,6 +161,23 @@ extension ShareComposerView {
         pdfView.refreshMasks()
     }
 
+    /// Synthetic blurred pattern rendered once instead of running TIFF encoding and CIContext blur on every draw(_:).
+    private static let cachedBlurredMask: NSImage? = {
+        let image = NSImage(size: NSSize(width: 80, height: 50), flipped: true) { _ in
+            NSColor(calibratedWhite: 0.45, alpha: 1).setFill()
+            for index in 0..<4 {
+                NSRect(x: 8 + CGFloat(index % 2) * 7, y: 6 + CGFloat(index) * 11,
+                       width: index % 2 == 0 ? 62 : 46, height: 5).fill()
+            }
+            return true
+        }
+        guard let data = image.tiffRepresentation, let input = CIImage(data: data),
+              let output = blurContext.createCGImage(input.applyingGaussianBlur(sigma: 4).cropped(to: input.extent), from: input.extent) else {
+            return nil
+        }
+        return NSImage(cgImage: output, size: image.size)
+    }()
+
     func drawDrawingMask(_ effect: ShareRedactionEffect, in rect: NSRect) {
         NSGraphicsContext.current?.saveGraphicsState()
         NSBezierPath(rect: rect).addClip()
@@ -172,19 +189,8 @@ extension ShareComposerView {
             // pixels or text are carried in a recipient's blurred region.
             NSColor(calibratedWhite: 0.84, alpha: 1).setFill()
             rect.fill()
-            let image = NSImage(size: NSSize(width: 80, height: 50), flipped: true) { _ in
-                NSColor(calibratedWhite: 0.45, alpha: 1).setFill()
-                for index in 0..<4 {
-                    NSRect(x: 8 + CGFloat(index % 2) * 7, y: 6 + CGFloat(index) * 11,
-                           width: index % 2 == 0 ? 62 : 46, height: 5).fill()
-                }
-                return true
-            }
-            if let data = image.tiffRepresentation, let input = CIImage(data: data),
-               let output = Self.blurContext.createCGImage(input.applyingGaussianBlur(sigma: 4).cropped(to: input.extent), from: input.extent) {
-                NSImage(cgImage: output, size: image.size).draw(in: rect, from: .zero,
-                    operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-            }
+            Self.cachedBlurredMask?.draw(in: rect, from: .zero,
+                operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         }
         NSGraphicsContext.current?.restoreGraphicsState()
         accentColor.withAlphaComponent(0.8).setStroke()

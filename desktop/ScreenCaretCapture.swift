@@ -37,8 +37,10 @@ final class GoogleEditorCaret {
     }
 
     private let lock = NSLock()
+    private let captureQueue = DispatchQueue(label: "ca.mylasso.app.screencaret", qos: .userInitiated)
     private var found: Found?
     private var missed: (key: String, when: Date)?
+    private var searchingKey: String?
 
     /// The caret's rectangle in Accessibility's top-left screen coordinates.
     func locate(in element: AXUIElement) -> CGRect? {
@@ -66,14 +68,67 @@ final class GoogleEditorCaret {
             return rect
         }
         if let lastMiss, lastMiss.key == key, now.timeIntervalSince(lastMiss.when) < Self.retryAfter { return held }
-        guard let rect = search(page) else {
-            lock.lock()
-            missed = (key, now)
-            lock.unlock()
-            return held
+        // Run the multi-frame blink search asynchronously on `captureQueue` so
+        // `AccessibilityWork.queue` never blocks on `Thread.sleep` or 3x Retina captures.
+        startSearchAsync(element: element, key: key, page: page)
+        return held
+    }
+
+    @available(macOS 14.0, *)
+    private func startSearchAsync(element: AXUIElement, key: String, page: CGRect) {
+        lock.lock()
+        guard searchingKey != key else { lock.unlock(); return }
+        searchingKey = key
+        lock.unlock()
+        captureQueue.async { [weak self] in
+            guard let self else { return }
+            guard let first = ScreenShot.take(page) else {
+                self.finishSearch(element: element, key: key, page: page, rect: nil)
+                return
+            }
+            let frames = [ScreenCaret.bars(in: first.grid, scale: first.scale)]
+            self.stepSearch(element: element, key: key, page: page, first: first, frames: frames, remaining: Self.extraPictures)
         }
-        remember(element, key, page, rect: rect, seen: now, checked: now)
-        return rect
+    }
+
+    @available(macOS 14.0, *)
+    private func stepSearch(element: AXUIElement, key: String, page: CGRect,
+                            first: ScreenShot, frames: [[CaretBar]], remaining: Int) {
+        guard remaining > 0 else {
+            finishSearch(element: element, key: key, page: page, rect: nil)
+            return
+        }
+        captureQueue.asyncAfter(deadline: .now() + Self.blinkGap) { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let stillCurrent = self.searchingKey == key
+            self.lock.unlock()
+            guard stillCurrent else { return }
+            guard let next = ScreenShot.take(page), next.region == first.region else {
+                self.finishSearch(element: element, key: key, page: page, rect: nil)
+                return
+            }
+            var updated = frames
+            updated.append(ScreenCaret.bars(in: next.grid, scale: next.scale))
+            if let bar = ScreenCaret.blinking(in: updated) {
+                self.finishSearch(element: element, key: key, page: page, rect: self.rect(of: bar, in: first))
+                return
+            }
+            self.stepSearch(element: element, key: key, page: page, first: first, frames: updated, remaining: remaining - 1)
+        }
+    }
+
+    private func finishSearch(element: AXUIElement, key: String, page: CGRect, rect: CGRect?) {
+        let now = Date()
+        lock.lock()
+        if searchingKey == key { searchingKey = nil }
+        if let rect {
+            found = Found(element: element, key: key, page: page, rect: rect, seen: now, checked: now)
+            missed = nil
+        } else {
+            missed = (key, now)
+        }
+        lock.unlock()
     }
 
     private func remember(_ element: AXUIElement, _ key: String, _ page: CGRect,
@@ -95,20 +150,6 @@ final class GoogleEditorCaret {
                                 top: Int((last.minY - shot.region.minY) * shot.scale),
                                 height: Int(last.height * shot.scale))
         return ScreenCaret.follow(bars, from: previous, reach: Int(page.width * shot.scale)).map { rect(of: $0, in: shot) }
-    }
-
-    /// Up to three pictures of the whole page, a fraction of a blink apart.
-    @available(macOS 14.0, *)
-    private func search(_ page: CGRect) -> CGRect? {
-        guard let first = ScreenShot.take(page) else { return nil }
-        var frames = [ScreenCaret.bars(in: first.grid, scale: first.scale)]
-        for _ in 0..<Self.extraPictures {
-            Thread.sleep(forTimeInterval: Self.blinkGap)
-            guard let next = ScreenShot.take(page), next.region == first.region else { return nil }
-            frames.append(ScreenCaret.bars(in: next.grid, scale: next.scale))
-            if let bar = ScreenCaret.blinking(in: frames) { return rect(of: bar, in: first) }
-        }
-        return nil
     }
 
     @available(macOS 14.0, *)

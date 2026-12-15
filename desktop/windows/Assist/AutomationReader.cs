@@ -15,7 +15,9 @@ internal sealed class AutomationReader : IDisposable
     internal const int ContextLimit = 1200;
     private const int TailLimit = 160;
     private readonly BlockingCollection<Action> work = new(2);
+    private readonly BlockingCollection<Action> highlightWork = new(1);
     private readonly Thread thread;
+    private readonly Thread highlightThread;
     private bool disposed;
 
     internal sealed record Snapshot(string Before, string After, Rect CaretBounds, IntPtr Foreground,
@@ -27,16 +29,24 @@ internal sealed class AutomationReader : IDisposable
         { IsBackground = true, Name = "Lasso UI Automation" };
         thread.SetApartmentState(ApartmentState.MTA);
         thread.Start();
+        // Run periodic highlight scans on a separate MTA thread so slow third-party UIA
+        // document reads never fill `work` or drop typing CaptureAsync/InsertAsync calls.
+        highlightThread = new Thread(() => { foreach (var action in highlightWork.GetConsumingEnumerable()) action(); })
+        { IsBackground = true, Name = "Lasso UI Automation Highlights" };
+        highlightThread.SetApartmentState(ApartmentState.MTA);
+        highlightThread.Start();
     }
 
-    private Task<T?> Run<T>(Func<T?> action, CancellationToken token) where T : class
+    private Task<T?> Run<T>(Func<T?> action, CancellationToken token) where T : class => RunOn(work, action, token);
+
+    private Task<T?> RunOn<T>(BlockingCollection<Action> queue, Func<T?> action, CancellationToken token) where T : class
     {
         var result = new TaskCompletionSource<T?>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (disposed || token.IsCancellationRequested) return Task.FromResult<T?>(null);
         var added = false;
         try
         {
-            added = work.TryAdd(() =>
+            added = queue.TryAdd(() =>
             {
                 if (token.IsCancellationRequested) { result.TrySetResult(null); return; }
                 try { result.TrySetResult(action()); }
@@ -93,7 +103,7 @@ internal sealed class AutomationReader : IDisposable
 
     internal sealed record ReferenceGeometry(AcceptedReference Reference, Rect[] Bounds);
 
-    internal Task<ReferenceGeometry[]?> LocateReferencesAsync(AcceptedReference[] references, CancellationToken token) => Run(() =>
+    internal Task<ReferenceGeometry[]?> LocateReferencesAsync(AcceptedReference[] references, CancellationToken token) => RunOn(highlightWork, () =>
     {
         var foreground = AssistNative.GetForegroundWindow();
         if (foreground == IntPtr.Zero || AssistNative.IsOwnWindow(foreground)) return [];
@@ -225,7 +235,8 @@ internal sealed class AutomationReader : IDisposable
         if (disposed) return;
         disposed = true;
         work.CompleteAdding();
+        highlightWork.CompleteAdding();
         // A third-party accessibility provider may block. Never join it on the UI thread.
-        // Its background thread exits when the in-flight call returns.
+        // Its background threads exit when any in-flight calls return.
     }
 }

@@ -142,7 +142,7 @@ extension DependencyHighlighter {
     /// was made: a link whose words had left the document before then is not
     /// one the copy took. Calls back on the main thread.
     func linksCopied(in text: String, since began: Date, completion: @escaping ([CarriedReference]) -> Void) {
-        AccessibilityWork.queue.async { [reader] in
+        AccessibilityWork.backgroundQueue.async { [reader] in
             let context = reader.focusedContext()
             let document = context.flatMap { reader.adapter.documentText($0) }
             let selection = context.flatMap { reader.adapter.selectedTextRange($0.element) }
@@ -174,7 +174,7 @@ extension DependencyHighlighter {
     /// host has not shown the pasted words yet.
     func linkPasted(_ text: String, carrying carried: [CarriedReference], again: Bool = true) {
         let copied = Array(text.utf16)
-        AccessibilityWork.queue.async { [reader] in
+        AccessibilityWork.backgroundQueue.async { [reader] in
             let caret = AccessibilityReader.focusedContext(extending: copied.count + 64)
             let host = reader.focusedContext()
             DispatchQueue.main.async { [weak self] in

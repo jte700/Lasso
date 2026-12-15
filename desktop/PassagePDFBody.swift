@@ -105,6 +105,8 @@ final class PassagePDFBody: NSView, PassagePickerBody {
         request?.resume()
     }
 
+    private var selectionGeneration = 0
+
     /// Shows the PDF in place of its text, highlighted where the text was.
     func open(_ pdf: PDFDocument) {
         let carried = showingPDF ? nil : fallback.selectedRange
@@ -114,13 +116,25 @@ final class PassagePDFBody: NSView, PassagePickerBody {
         showingPDF = true
         layoutSubtreeIfNeeded()
         let wanted = carried.flatMap { $0.length > 0 ? $0 : nil } ?? pendingSelection
-        if let wanted, let selection = pdfSelection(for: wanted, in: pdf) {
-            openingText = selection.string
-            pdfView.choose(selection)
-            pdfView.go(to: selection)
-            pdfView.scrollSelectionToVisible(nil)
-        } else {
-            onSelectionChange?()
+        guard let wanted else { onSelectionChange?(); return }
+        selectionGeneration += 1
+        let token = selectionGeneration
+        let needle = document.substring(wanted).trimmingCharacters(in: .whitespacesAndNewlines)
+        let cited = document.place(at: wanted.location, kind: "page")?.number
+        // Search PDF pages off the main thread so multi-page regex scans never stall the UI.
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let selection = Self.findPDFSelection(needle: needle, citedPage: cited, in: pdf)
+            DispatchQueue.main.async {
+                guard let self, self.selectionGeneration == token else { return }
+                if let selection {
+                    self.openingText = selection.string
+                    self.pdfView.choose(selection)
+                    self.pdfView.go(to: selection)
+                    self.pdfView.scrollSelectionToVisible(nil)
+                } else {
+                    self.onSelectionChange?()
+                }
+            }
         }
     }
 
@@ -130,13 +144,11 @@ final class PassagePDFBody: NSView, PassagePickerBody {
     }
 
     /// The server's text of `range` found on its page of the PDF, whatever the spacing between its words.
-    private func pdfSelection(for range: NSRange, in pdf: PDFDocument) -> PDFSelection? {
-        let needle = document.substring(range).trimmingCharacters(in: .whitespacesAndNewlines)
+    private static func findPDFSelection(needle: String, citedPage cited: Int?, in pdf: PDFDocument) -> PDFSelection? {
         let words = needle.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
             .prefix(60).map { NSRegularExpression.escapedPattern(for: String($0)) }
         guard !words.isEmpty, let pattern = try? NSRegularExpression(pattern: words.joined(separator: "[^\\p{L}\\p{N}]+"),
                                                                     options: [.caseInsensitive]) else { return nil }
-        let cited = document.place(at: range.location, kind: "page")?.number
         let order = (0..<pdf.pageCount).sorted { (($0 + 1) == cited ? 0 : 1) < (($1 + 1) == cited ? 0 : 1) }
         for index in order {
             guard let page = pdf.page(at: index), let text = page.string else { continue }

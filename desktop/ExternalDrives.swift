@@ -55,9 +55,12 @@ final class ExternalDriveMonitor {
             })
         }
         // Reconcile after sleep, missed notifications, or a temporary failed request.
-        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.refresh() }
-        refresh()
+        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.refresh(force: false) }
+        refresh(force: true)
     }
+
+    private var lastSyncedAt: Date = .distantPast
+    private static let reconcileInterval: TimeInterval = 60
 
     func stop() {
         generation = UUID()
@@ -71,9 +74,10 @@ final class ExternalDriveMonitor {
         token = ""
         scanning = false
         refreshPending = false
+        lastSyncedAt = .distantPast
     }
 
-    private func refresh() {
+    private func refresh(force: Bool = true) {
         guard serverURL != nil else { return }
         guard !scanning, request == nil else {
             refreshPending = true
@@ -87,8 +91,9 @@ final class ExternalDriveMonitor {
                 guard let self, self.generation == current else { return }
                 self.scanning = false
                 guard let volumes else { self.finishRefresh(); return }
-                // Resend unchanged inventories too: a previous successful HTTP
-                // response may have omitted a temporarily unreadable volume.
+                let changed = volumes != self.lastAnnounced
+                let due = Date().timeIntervalSince(self.lastSyncedAt) >= Self.reconcileInterval
+                guard force || changed || due else { self.finishRefresh(); return }
                 self.sync(volumes, generation: current)
             }
         }
@@ -114,8 +119,12 @@ final class ExternalDriveMonitor {
                     let change = ExternalDriveChange(
                         added: volumes.filter { !oldIds.contains($0.id) },
                         removed: self.lastAnnounced.filter { !newIds.contains($0.id) })
+                    let firstSync = self.lastSyncedAt == .distantPast
                     self.lastAnnounced = volumes
-                    self.onInventorySynced?(change)
+                    self.lastSyncedAt = Date()
+                    if firstSync || !change.added.isEmpty || !change.removed.isEmpty {
+                        self.onInventorySynced?(change)
+                    }
                 }
                 self.finishRefresh()
             }

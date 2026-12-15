@@ -201,11 +201,19 @@ public sealed class AssistController : IDisposable
     private async Task RefreshHighlightsAsync()
     {
         if (highlightBusy || disposed || !Enabled || inserting) return;
-        highlightBusy = true;
         var project = ProjectId;
+        var projectReferences = string.IsNullOrEmpty(project)
+            ? Array.Empty<AcceptedReference>()
+            : references.Where(r => r.ProjectId == project).ToArray();
+        if (projectReferences.Length == 0)
+        {
+            highlights.Hide();
+            return;
+        }
+        highlightBusy = true;
         try
         {
-            var geometry = await reader.LocateReferencesAsync(references.Where(r => r.ProjectId == project).ToArray(),
+            var geometry = await reader.LocateReferencesAsync(projectReferences,
                 CancellationToken.None).WaitAsync(TimeSpan.FromMilliseconds(1000));
             if (Enabled && !disposed && project == ProjectId) highlights.Present(geometry ?? []);
         }

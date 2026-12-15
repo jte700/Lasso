@@ -77,6 +77,17 @@ final class AIAuthorshipHighlighter {
             self?.closeCard()
             self?.scheduleRefresh()
         }) { monitors.append(clicks) }
+        monitors.append(centre.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.timer?.invalidate()
+            self?.timer = nil
+            self?.hide()
+        })
+        monitors.append(centre.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self, self.isStarted, self.timer == nil else { return }
+            self.timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in self?.scheduleRefresh() }
+            self.timer?.tolerance = 0.3
+            self.scheduleRefresh()
+        })
         timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in self?.scheduleRefresh() }
         timer?.tolerance = 0.3
         scheduleRefresh()
@@ -89,7 +100,7 @@ final class AIAuthorshipHighlighter {
     /// Without an anchor (a field Lasso cannot read back) only the report is made.
     func recordWritten(kind: String, agentName: String, agentId: String, model: String? = nil, tool: String?,
                        prompt: String?, text: String, anchor: TextAnchor?, element: AXUIElement?) {
-        AccessibilityWork.queue.async { [reader] in
+        AccessibilityWork.backgroundQueue.async { [reader] in
             let focused = reader.focused()
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -147,7 +158,7 @@ final class AIAuthorshipHighlighter {
         reading = true
         let snippets = store.snippets
         let answers = self.answers.mapValues(\.answer)
-        AccessibilityWork.queue.async { [reader] in
+        AccessibilityWork.backgroundQueue.async { [reader] in
             let result = reader.read(snippets: snippets, answers: answers)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -304,6 +315,27 @@ final class AISnippetReader {
         return (context, Self.documentPath(of: context.element))
     }
 
+    private var cachedText: String?
+    private var cachedUnits: [UInt16] = []
+    private var cachedAnchorRanges: [TextAnchor: AnchorResolution] = [:]
+
+    private func normalizedUnits(for text: String) -> [UInt16] {
+        if cachedText == text { return cachedUnits }
+        let units = Self.normalized(Array(text.utf16))
+        cachedText = text
+        cachedUnits = units
+        cachedAnchorRanges.removeAll(keepingCapacity: true)
+        return units
+    }
+
+    private func resolveCached(_ anchor: TextAnchor, in units: [UInt16]) -> AnchorResolution {
+        if let hit = cachedAnchorRanges[anchor] { return hit }
+        let resolved = TextAnchorResolver.resolve(Self.normalized(anchor), in: units)
+        if cachedAnchorRanges.count > 512 { cachedAnchorRanges.removeAll(keepingCapacity: true) }
+        cachedAnchorRanges[anchor] = resolved
+        return resolved
+    }
+
     func read(snippets: [AISnippet], answers: [String: AIAuthorshipAnswer]) -> Reading? {
         guard let focused = focused() else { return nil }
         let context = focused.context
@@ -313,10 +345,14 @@ final class AISnippetReader {
         guard !local.isEmpty || !(answer?.spans.isEmpty ?? true) else {
             return Reading(context: context, documentPath: path, parts: [], missing: [])
         }
+        // Docs and Slides render onto a canvas; their hidden field has no text geometry to bracket.
+        if GoogleEditorText.isTextTarget(context.element) {
+            return Reading(context: context, documentPath: path, parts: [], missing: [])
+        }
         guard let text = adapter.documentText(context) else {
             return Reading(context: context, documentPath: path, parts: [], missing: [])
         }
-        let units = Self.normalized(Array(text.utf16))
+        let units = normalizedUnits(for: text)
         let snapshot = adapter.geometrySnapshot(context, text: text)
         var parts: [Part] = []
         var missing: [String] = []
@@ -330,7 +366,7 @@ final class AISnippetReader {
         // Latest first: the same words pasted again are the latest paste's,
         // and an older record of those words is let go like deleted ones.
         for snippet in local.suffix(Self.mostParts).sorted(by: { $0.createdAt > $1.createdAt }) {
-            switch TextAnchorResolver.resolve(Self.normalized(snippet.anchor), in: units) {
+            switch resolveCached(snippet.anchor, in: units) {
             case .resolved(let range):
                 if taken.contains(where: { $0.overlaps(range) }) { missing.append(snippet.id); continue }
                 let rects = measure([range])
@@ -348,7 +384,7 @@ final class AISnippetReader {
         if let answer {
             for (index, span) in answer.spans.prefix(Self.mostParts).enumerated() {
                 guard !drawnMarks.contains(span.markId), let info = answer.marks[span.markId] else { continue }
-                let ranges = Self.ranges(of: span, in: units)
+                let ranges = ranges(of: span, in: units)
                 guard let first = ranges.first, let last = ranges.last,
                       !ranges.contains(where: { range in taken.contains { $0.overlaps(range) } }) else { continue }
                 let rects = measure(ranges)
@@ -358,6 +394,18 @@ final class AISnippetReader {
             }
         }
         return Reading(context: context, documentPath: path, parts: parts, missing: missing)
+    }
+
+    private func ranges(of span: AISpan, in units: [UInt16]) -> [Range<Int>] {
+        if case .resolved(let range) = resolveCached(span.anchor, in: units) { return [range] }
+        var found: [Range<Int>] = []
+        for piece in span.pieces {
+            if case .resolved(let range) = resolveCached(piece, in: units),
+               found.last.map({ $0.upperBound <= range.lowerBound }) ?? true {
+                found.append(range)
+            }
+        }
+        return found
     }
 
     /// Where a saved file's part is in the field: whole when its text is found

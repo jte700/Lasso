@@ -283,18 +283,17 @@ final class AccessibilityTextAdapter: HostTextAdapter {
         // window title otherwise. Both change when the user moves elsewhere.
         var parts: [String] = []
         if let domId = attribute(element, "AXDOMIdentifier") as? String, !domId.isEmpty { parts.append(domId) }
-        if let title = attribute(applicationElement, kAXFocusedWindowAttribute as String),
-           CFGetTypeID(title) == AXUIElementGetTypeID(),
-           let name = attribute(title as! AXUIElement, kAXTitleAttribute as String) as? String {
-            parts.append(name)
+        var focusedWindow: AXUIElement?
+        if let rawWindow = attribute(applicationElement, kAXFocusedWindowAttribute as String),
+           CFGetTypeID(rawWindow) == AXUIElementGetTypeID() {
+            focusedWindow = (rawWindow as! AXUIElement)
+            if let name = attribute(focusedWindow!, kAXTitleAttribute as String) as? String {
+                parts.append(name)
+            }
         }
         if let role { parts.append(role) }
 
-        var frame: CGRect?
-        if let window = attribute(applicationElement, kAXFocusedWindowAttribute as String),
-           CFGetTypeID(window) == AXUIElementGetTypeID() {
-            frame = elementFrame(window as! AXUIElement)
-        }
+        let frame = focusedWindow.flatMap { elementFrame($0) }
 
         return HostContext(
             bundleIdentifier: bundle,

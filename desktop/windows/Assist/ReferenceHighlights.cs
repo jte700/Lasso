@@ -14,6 +14,7 @@ namespace Lasso.Windows.Assist;
 internal sealed class ReferenceHighlights : IDisposable
 {
     private readonly List<Highlight> windows = [];
+    private int visibleCount;
     internal event Action<AcceptedReference>? OpenRequested;
 
     internal void Present(AutomationReader.ReferenceGeometry[] geometry)
@@ -31,10 +32,16 @@ internal sealed class ReferenceHighlights : IDisposable
             }
             windows[index++].Present(item.Reference, rect);
         }
-        for (; index < windows.Count; index++) windows[index].Hide();
+        for (var i = index; i < visibleCount && i < windows.Count; i++) windows[i].Hide();
+        visibleCount = index;
     }
 
-    internal void Hide() { foreach (var window in windows) window.Hide(); }
+    internal void Hide()
+    {
+        if (visibleCount == 0) return;
+        for (var i = 0; i < visibleCount && i < windows.Count; i++) windows[i].Hide();
+        visibleCount = 0;
+    }
     public void Dispose() { foreach (var window in windows) window.Close(); windows.Clear(); }
 
     private sealed class Highlight : WpfWindow
@@ -43,6 +50,7 @@ internal sealed class ReferenceHighlights : IDisposable
             BorderBrush = SystemColors.HotTrackBrush, BorderThickness = new Thickness(0, 0, 0, 1.5) };
         private AcceptedReference? reference;
         private IntPtr hwnd;
+        private (int X, int Y, int W, int H)? lastPlacement;
         internal event Action<AcceptedReference>? OpenRequested;
         internal Highlight()
         {
@@ -71,11 +79,22 @@ internal sealed class ReferenceHighlights : IDisposable
         }
         internal void Present(AcceptedReference value, Rect rect)
         {
-            reference = value;
-            ToolTip = $"{value.Text} ({value.Path})\nClick to open source";
-            if (!IsVisible) Show();
-            AssistNative.SetWindowPos(hwnd, new IntPtr(-1), (int)Math.Floor(rect.X), (int)Math.Floor(rect.Y),
-                Math.Max(1, (int)Math.Ceiling(rect.Width)), Math.Max(1, (int)Math.Ceiling(rect.Height)), 0x0010);
+            (int X, int Y, int W, int H) placement = ((int)Math.Floor(rect.X), (int)Math.Floor(rect.Y),
+                Math.Max(1, (int)Math.Ceiling(rect.Width)), Math.Max(1, (int)Math.Ceiling(rect.Height)));
+            var sameReference = ReferenceEquals(reference, value) || (reference != null && reference.Id == value.Id && reference.Text == value.Text && reference.Path == value.Path);
+            if (!sameReference)
+            {
+                reference = value;
+                ToolTip = $"{value.Text} ({value.Path})\nClick to open source";
+            }
+            var wasVisible = IsVisible;
+            if (!wasVisible) Show();
+            if (!wasVisible || !lastPlacement.HasValue || lastPlacement.Value != placement)
+            {
+                lastPlacement = placement;
+                AssistNative.SetWindowPos(hwnd, new IntPtr(-1), placement.X, placement.Y,
+                    placement.W, placement.H, 0x0010);
+            }
         }
     }
 }

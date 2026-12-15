@@ -97,9 +97,19 @@ extension WebTextReader {
             if let canonicalPlaceholder, !canonicalPlaceholder.isEmpty, canonicalLeaves == canonicalPlaceholder {
                 return .empty
             }
-            let allLeavesInValue = leafTexts.allSatisfy { leaf in
+            // Walk an advancing cursor through `canonicalValue` (O(N) for DOM-ordered leaves)
+            // and fall back to full `.contains` only when a leaf appears out of order.
+            var cursor = canonicalValue.startIndex
+            var allLeavesInValue = true
+            for leaf in leafTexts {
                 let piece = canonicalWebText(leaf)
-                return piece.isEmpty || canonicalValue.contains(piece)
+                if piece.isEmpty { continue }
+                if let match = canonicalValue.range(of: piece, range: cursor..<canonicalValue.endIndex) {
+                    cursor = match.upperBound
+                } else if !canonicalValue.contains(piece) {
+                    allLeavesInValue = false
+                    break
+                }
             }
             if !allLeavesInValue {
                 return .stale(liveText: joinedLeaves)

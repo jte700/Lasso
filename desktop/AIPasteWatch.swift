@@ -53,7 +53,7 @@ final class AIPasteWatch {
             remember(source, change: change)
         } else if AISource.browsers.contains(bundle) {
             let pid = front.processIdentifier
-            AccessibilityWork.queue.async {
+            AccessibilityWork.backgroundQueue.async {
                 let source = Self.pageURL(pid: pid).flatMap { AISource.site($0, browser: bundle) }
                 DispatchQueue.main.async { [weak self] in
                     if let source { self?.remember(source, change: change) }
@@ -110,7 +110,7 @@ final class AIPasteWatch {
               AccessibilityWork.mayRead(pid: front.processIdentifier) else { return }
         // The host inserts the words after the key; read them once it has.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-            AccessibilityWork.queue.async {
+            AccessibilityWork.backgroundQueue.async {
                 let context = AccessibilityReader.focusedContext(extending: copied.text.utf16.count + 64)
                 let anchor = context.flatMap { Self.anchor(of: copied.text, before: $0) }
                 DispatchQueue.main.async {

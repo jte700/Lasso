@@ -95,7 +95,8 @@ final class ShareInteractivePDFView: PDFView {
         overlay.pdfView = self
         overlay.autoresizingMask = [.width, .height]
         addSubview(overlay, positioned: .above, relativeTo: nil)
-        scrollObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: nil, queue: .main) { [weak self] notification in
+        let observedClip = documentView?.enclosingScrollView?.contentView
+        scrollObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: observedClip, queue: .main) { [weak self] notification in
             guard let self, let view = notification.object as? NSView, view.isDescendant(of: self) else { return }
             self.maskOverlay.needsDisplay = true
         }
@@ -119,8 +120,8 @@ final class ShareInteractivePDFView: PDFView {
                 annotation.drawMask(in: convert(annotation.bounds, from: page), context: context)
             }
         }
-        if let draft, let page = start?.page {
-            let rect = convert(draft.bounds, from: page)
+        if let draftArea, let page = start?.page {
+            let rect = convert(draftArea, from: page)
             context.setFillColor(NSColor.systemBlue.withAlphaComponent(0.18).cgColor)
             context.fill(rect)
             context.setStrokeColor(NSColor.systemBlue.cgColor)
@@ -158,11 +159,12 @@ final class ShareInteractivePDFView: PDFView {
         didSet { if draftMark != oldValue { refreshMasks() } }
     }
     private var start: (page: PDFPage, point: NSPoint, viewPoint: NSPoint)?
-    private var draft: PDFAnnotation?
+    /// Live area-redaction rectangle drawn purely in `SharePDFMaskOverlay` so
+    /// dragging does not mutate PDF annotations and re-rasterize the PDF page at 60-120 Hz.
+    private var draftArea: NSRect?
 
     func cancelInteraction() {
-        if let draft, let page = start?.page { page.removeAnnotation(draft); annotationsChanged(on: page) }
-        draft = nil
+        draftArea = nil
         start = nil
         draftMark = nil
         clearSelection()
@@ -224,15 +226,8 @@ final class ShareInteractivePDFView: PDFView {
             let area = NSRect(x: min(start.point.x, end.x), y: min(start.point.y, end.y),
                               width: abs(end.x - start.point.x), height: abs(end.y - start.point.y))
                 .intersection(start.page.bounds(for: .cropBox))
-            if let draft { start.page.removeAnnotation(draft) }
-            let annotation = PDFAnnotation(bounds: area, forType: .square, withProperties: nil)
-            annotation.color = .systemBlue
-            annotation.interiorColor = NSColor.systemBlue.withAlphaComponent(0.18)
-            start.page.addAnnotation(annotation)
-            annotationsChanged(on: start.page)
-            draft = annotation
+            draftArea = area
             refreshMasks()
-            needsDisplay = true
         }
     }
 
@@ -244,11 +239,8 @@ final class ShareInteractivePDFView: PDFView {
             onMarkEnd?()
             return
         }
-        if let draft {
-            let rect = draft.bounds
-            start.page.removeAnnotation(draft)
-            annotationsChanged(on: start.page)
-            self.draft = nil
+        if let rect = draftArea {
+            draftArea = nil
             refreshMasks()
             let visible = convert(rect, from: start.page)
             if visible.width >= 3, visible.height >= 3 { onAreaSelection?(start.page, rect) }

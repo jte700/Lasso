@@ -11,7 +11,9 @@ enum AIDocumentLocator {
     static let apps: Set<String> = ["com.microsoft.Word"]
 
     private static var known: [String: (path: String?, at: Date)] = [:]
+    private static var inFlight: Set<String> = []
     private static let lock = NSLock()
+    private static let searchQueue = DispatchQueue(label: "ca.mylasso.app.spotlight", qos: .utility)
     /// A title's answer is kept this long; a document saved under a new name is found after it.
     private static let life: TimeInterval = 20
 
@@ -26,18 +28,29 @@ enum AIDocumentLocator {
     }
 
     /// The document a window titled `title` most likely shows, or nil.
+    /// Returns the cached path immediately and refreshes stale/missing titles on a
+    /// dedicated Spotlight queue so synchronous MDQuery never blocks Accessibility reads.
     static func path(forTitle title: String) -> String? {
         let names = names(forTitle: title)
         guard let key = names.first else { return nil }
+        let now = Date()
         lock.lock()
-        if let hit = known[key], Date().timeIntervalSince(hit.at) < life { lock.unlock(); return hit.path }
+        let hit = known[key]
+        let fresh = hit.map { now.timeIntervalSince($0.at) < life } ?? false
+        let shouldSearch = !fresh && !inFlight.contains(key)
+        if shouldSearch { inFlight.insert(key) }
         lock.unlock()
-        let found = search(names)
-        lock.lock()
-        known[key] = (found, Date())
-        if known.count > 64, let oldest = known.min(by: { $0.value.at < $1.value.at })?.key { known.removeValue(forKey: oldest) }
-        lock.unlock()
-        return found
+        if shouldSearch {
+            searchQueue.async {
+                let found = search(names)
+                lock.lock()
+                inFlight.remove(key)
+                known[key] = (found, Date())
+                if known.count > 64, let oldest = known.min(by: { $0.value.at < $1.value.at })?.key { known.removeValue(forKey: oldest) }
+                lock.unlock()
+            }
+        }
+        return hit?.path
     }
 
     private static func search(_ names: [String]) -> String? {

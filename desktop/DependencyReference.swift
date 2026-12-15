@@ -13,7 +13,7 @@ import Foundation
 
 // MARK: - Anchoring
 
-struct TextAnchor: Codable, Equatable {
+struct TextAnchor: Codable, Equatable, Hashable {
     /// The linked phrase exactly as inserted.
     let text: String
     /// Text immediately before and after it, used to disambiguate repeats.

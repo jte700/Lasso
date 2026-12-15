@@ -166,7 +166,7 @@ final class DependencyHighlighter {
     private func releaseReader() {
         guard readerHoldsHost else { return }
         readerHoldsHost = false
-        AccessibilityWork.queue.async { [reader] in reader.release() }
+        AccessibilityWork.backgroundQueue.async { [reader] in reader.release() }
     }
 
     /// Stage B. Records a reference from an already-verified range: the caller
@@ -187,7 +187,7 @@ final class DependencyHighlighter {
         guard let anchor = TextAnchor.make(in: document, range: range,
                                            documentOffset: documentOffset) else { return nil }
         let id = "ref_" + UUID().uuidString.prefix(8)
-        AccessibilityWork.queue.async { [reader] in
+        AccessibilityWork.backgroundQueue.async { [reader] in
             let context = reader.focusedContext()
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -391,7 +391,7 @@ final class DependencyHighlighter {
         let resolvedIn = lastResolvedElement
         let token = readGeneration
         let owner = Unmanaged.passUnretained(self).toOpaque()
-        AccessibilityWork.queue.async { [reader] in
+        AccessibilityWork.backgroundQueue.async { [reader] in
             let reading = reader.read(candidates: candidates, resolvedIn: resolvedIn, owner: owner)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }

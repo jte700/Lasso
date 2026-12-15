@@ -14,10 +14,11 @@ enum FocusedTextElement {
 
     /// Breadth first, so the nearest focused text wins.
     static func search<Node>(from root: Node, children: (Node) -> [Node], isFocusedText: (Node) -> Bool,
-                             maxVisits: Int = maxVisits) -> Node? {
+                             maxVisits: Int = maxVisits, deadline: CFAbsoluteTime? = nil) -> Node? {
         var queue = [root]
         var index = 0
         while index < queue.count, index < maxVisits {
+            if let deadline, index & 15 == 15, CFAbsoluteTimeGetCurrent() >= deadline { return nil }
             let node = queue[index]
             if isFocusedText(node) { return node }
             queue += children(node)
