@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { HttpError } from '../history/errors.js';
+import { openSecretJson, sealSecretJson } from '../secrets.js';
 
 const MAX_BODY = 4_000_000;
 
@@ -77,9 +78,12 @@ export class HostedSharePublisher {
     const body = await shareBundle(this.handler, share);
     const origin = this.config.shareBaseUrl;
     const secret = crypto.randomBytes(32).toString('base64url');
+    const storedSecret = this.config?.dataDir
+      ? sealSecretJson(this.config.dataDir, { secret })
+      : secret;
     // Save before sending, so an interrupted request remains revocable after restart.
     this.db.prepare('INSERT INTO object_share_publications(share_id, origin, revoke_secret) VALUES (?, ?, ?)')
-      .run(share.id, origin, secret);
+      .run(share.id, origin, storedSecret);
     const accountToken = this.account?.token?.() ?? null;
     const headers = { 'content-type': 'application/json', authorization: `Bearer ${secret}` };
     if (accountToken) headers['x-lasso-account'] = accountToken;
@@ -88,16 +92,26 @@ export class HostedSharePublisher {
     try { result = await response.json(); } catch { throw new HttpError(502, 'Hosted sharing returned an invalid response.'); }
     if (result.token !== share.token) throw new HttpError(502, 'Hosted sharing returned an invalid response.');
     if (this.db.prepare('SELECT revoked_at FROM object_share_grants WHERE id = ?').get(share.id)?.revoked_at) {
-      await this.revoke(share.token, { origin, revoke_secret: secret });
+      await this.revoke(share.token, { origin, revoke_secret: storedSecret });
       throw new HttpError(409, 'This share was stopped while it was being published.');
     }
     this.db.prepare('UPDATE object_share_publications SET published_at = ? WHERE share_id = ?').run(new Date().toISOString(), share.id);
     return { ...share, url: `${origin}/d/${share.token}`, hosted: true };
   }
 
+  unsealSecret(raw) {
+    if (typeof raw !== 'string') return '';
+    if (this.config?.dataDir && raw.trimStart().startsWith('{')) {
+      const opened = openSecretJson(this.config.dataDir, raw);
+      if (typeof opened?.secret === 'string') return opened.secret;
+    }
+    return raw;
+  }
+
   async revoke(token, publication) {
+    const secret = this.unsealSecret(publication.revoke_secret);
     await this.request(publication.origin, `/api/shares?token=${encodeURIComponent(token)}`, {
-      method: 'DELETE', headers: { authorization: `Bearer ${publication.revoke_secret}` },
+      method: 'DELETE', headers: { authorization: `Bearer ${secret}` },
     });
   }
 }

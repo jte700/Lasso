@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { readZip } from '../dependencies/zip-archive.js';
-import { isPresentationPath, slideParts } from '../dependencies/presentation-extraction.js';
+import { isPresentationPath, readPresentation, slideParts } from '../dependencies/presentation-extraction.js';
 import { singleSlidePresentation } from './slide-export.js';
 import { checkedPdf } from './pdf-share.js';
 import { execute, renderCache, swiftHelper } from './swift-helper.js';
@@ -159,11 +159,15 @@ export function slidePicture(content, number, contentHash = null) {
   return slidePictures(`${key}:${number}`, () => Promise.reject(new Error(`Slide ${number} couldn’t be drawn.`)));
 }
 
-/** Every slide as a page, made of the same pictures the card and composer show. */
+/** Every visible slide as a page, made of the same pictures the card and composer show (skips hidden slides). */
 function slidePages(content, contentHash = null) {
   const count = Math.min(deckOf(content, contentHash).count, MAX_SLIDES);
   if (!count) throw new Error('The presentation has no slides to show.');
-  const numbers = Array.from({ length: count }, (_, index) => index + 1);
+  const hiddenSlides = new Set(
+    (readPresentation(content)?.slides ?? []).filter((slide) => slide.hidden).map((slide) => slide.number),
+  );
+  const numbers = Array.from({ length: count }, (_, index) => index + 1).filter((number) => !hiddenSlides.has(number));
+  if (!numbers.length) throw new Error('The presentation has no visible slides to show.');
   drawUnkept(content, numbers, contentHash);
   return withTemporary(async (temporary) => {
     const pictures = await Promise.all(numbers.map((number) => slidePicture(content, number, contentHash).catch(() => null)));

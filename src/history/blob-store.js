@@ -129,7 +129,8 @@ export class BlobStore {
     // Folders whose leftovers this store has cleared. Each is cleared the
     // first time the store writes there, so startup reads no folder but the root.
     this.clearedFolders = new Set();
-    fs.mkdirSync(root, { recursive: true });
+    fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+    try { fs.chmodSync(root, 0o700); } catch { /* ignore */ }
     this.clearStaleTemporaries(root, (name) => name.startsWith(INCOMING_PREFIX));
   }
 
@@ -495,13 +496,13 @@ export class BlobStore {
   writeAtomically(destination, buffer) {
     this.prepareFolder(path.dirname(destination));
     const temporary = `${destination}.${process.pid}.${crypto.randomUUID()}.tmp`;
-    fs.writeFileSync(temporary, buffer, { flag: 'wx' });
+    fs.writeFileSync(temporary, buffer, { flag: 'wx', mode: 0o600 });
     moveIntoPlace(temporary, destination);
   }
 
   /** Makes a folder to write into, clearing what a stopped store left there the first time. */
   prepareFolder(folder) {
-    fs.mkdirSync(folder, { recursive: true });
+    fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
     if (this.clearedFolders.has(folder)) return;
     this.clearedFolders.add(folder);
     this.clearFolderLeftovers(folder);

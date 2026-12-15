@@ -793,6 +793,7 @@ function spreadsheetRows(source = '', sharedStrings = [], rowNumbers = null, for
     const row = [];
     const shownRow = [];
     const rowNumber = Number(spreadsheetAttribute(rowElement.attributes, 'r') || fallbackRow);
+    const rowHidden = /^(?:1|true)$/i.test(spreadsheetAttribute(rowElement.attributes, 'hidden'));
     fallbackRow = rowNumber + 1;
     let fallbackColumn = 0;
     for (const cell of spreadsheetElements(rowElement.content, 'c')) {
@@ -822,6 +823,7 @@ function spreadsheetRows(source = '', sharedStrings = [], rowNumbers = null, for
       fallbackColumn = column + 1;
     }
     if (row.some((value) => String(value ?? '').trim())) {
+      if (rowHidden && state.hiddenRows) state.hiddenRows.add(rows.length);
       rowNumbers?.push(rowNumber);
       rows.push(row);
       displayRows?.push(shownRow);
@@ -1043,6 +1045,7 @@ function extractBiffWorkbookStream(stream) {
   const sharedStrings = biffSharedStrings(records);
   const sheets = records.filter((record) => record.id === 0x0085 && record.data.length >= 8).map((record, index) => ({
     offset: record.data.readUInt32LE(0),
+    hidden: Boolean(record.data[4] & 0x03),
     name: biffShortString(record.data, 7, record.data[6]) || `Sheet ${index + 1}`,
   }));
   const output = [];
@@ -1086,8 +1089,8 @@ function extractBiffWorkbookStream(stream) {
     const values = [...rows.entries()].sort((left, right) => left[0] - right[0]).map((entry) => entry[1]);
     if (!values.length) continue;
     // Presentation only, as a newer workbook's sheet has it: kept out of the sheet's data and JSON.
-    output.push(Object.defineProperty({ name: sheet.name, rows: values, rowNumbers: [...rows.keys()].sort((a,b)=>a-b).map(row=>row+1), merges },
-      'formulas', { value: formulas }));
+    output.push(Object.defineProperties({ name: sheet.name, rows: values, rowNumbers: [...rows.keys()].sort((a,b)=>a-b).map(row=>row+1), merges },
+      { formulas: { value: formulas }, hidden: { value: Boolean(sheet.hidden) } }));
   }
   return output;
 }
@@ -1110,7 +1113,15 @@ function spreadsheetSheet(buffer, descriptor, shared, relationships, formats) {
   const rowNumbers = [];
   const displayRows = [];
   const formulas = new Map();
-  const rows = spreadsheetRows(source, shared, rowNumbers, formats, displayRows, { fallbackRow: 1, formulas });
+  const hiddenRows = new Set();
+  const hiddenColumns = new Set();
+  for (const col of spreadsheetElements(source, 'col')) {
+    if (!/^(?:1|true)$/i.test(attribute(col.attributes, 'hidden'))) continue;
+    const minCol = Math.max(1, Number(attribute(col.attributes, 'min') || 0));
+    const maxCol = Math.min(16384, Number(attribute(col.attributes, 'max') || minCol));
+    for (let c = minCol; c <= maxCol; c += 1) hiddenColumns.add(c - 1);
+  }
+  const rows = spreadsheetRows(source, shared, rowNumbers, formats, displayRows, { fallbackRow: 1, formulas, hiddenRows });
   const merges = spreadsheetElements(source, 'mergeCell')
     .map(({ attributes }) => spreadsheetRange(attribute(attributes, 'ref'))).filter(Boolean);
   const directory = path.posix.dirname(descriptor.entry);
@@ -1128,7 +1139,13 @@ function spreadsheetSheet(buffer, descriptor, shared, relationships, formats) {
   if (!rows.length) return null;
   // Presentation only, like `skipped`: kept out of the sheet's data and JSON.
   return Object.defineProperties({ name:descriptor.name, rows, rowNumbers, merges, tables },
-    { displayRows: { value: displayRows }, formulas: { value: formulas } });
+    {
+      displayRows: { value: displayRows },
+      formulas: { value: formulas },
+      hidden: { value: Boolean(descriptor.hidden) },
+      hiddenRows: { value: hiddenRows },
+      hiddenColumns: { value: hiddenColumns },
+    });
 }
 
 const spreadsheetRelationships = (xml) => spreadsheetElements(xml, 'Relationship')
@@ -1144,7 +1161,12 @@ export function workbookSheetList(workbookXml = '', relsXml = '') {
   const workbookRels = spreadsheetRelationships(relsXml);
   return spreadsheetElements(workbookXml, 'sheet').map(({ attributes }, index) => {
     const target = workbookRels.find(r => r.id === attribute(attributes, 'r:id'))?.target;
-    return { name: attribute(attributes, 'name') || `Sheet ${index+1}`, entry: target ? path.posix.normalize(target.startsWith('/') ? target.slice(1) : `xl/${target}`) : `xl/worksheets/sheet${index+1}.xml` };
+    const state = attribute(attributes, 'state');
+    return {
+      name: attribute(attributes, 'name') || `Sheet ${index+1}`,
+      entry: target ? path.posix.normalize(target.startsWith('/') ? target.slice(1) : `xl/${target}`) : `xl/worksheets/sheet${index+1}.xml`,
+      hidden: /^(?:hidden|veryhidden)$/i.test(state),
+    };
   });
 }
 
@@ -1191,6 +1213,8 @@ export function isLargeSpreadsheet(buffer) {
 
 // The largest shared-strings or other workbook part a streamed read holds in memory.
 const MAX_STREAMED_PART_BYTES = 512 * 1024 * 1024;
+const MAX_STREAMED_SHEET_BYTES = 256 * 1024 * 1024;
+const MAX_PENDING_ROW_CHARS = 8 * 1024 * 1024;
 const STREAM_PIECE_BYTES = 1024 * 1024;
 
 /**
@@ -1222,16 +1246,23 @@ export async function streamSpreadsheetRows(buffer, { onSheet, onRows, onSheetEn
       onSheet(descriptor.name);
       const state = { fallbackRow: 1, formulas: new Map() };
       let pending = '';
+      let sheetBytes = 0;
       const advance = (bytes) => {
+        sheetBytes += bytes;
+        if (sheetBytes > MAX_STREAMED_SHEET_BYTES) throw new Error('Worksheet decompressed size exceeds safety limit.');
         consumed += bytes;
         onProgress(Math.min(1, consumed / total));
       };
       const take = (text) => {
         pending += text;
         const end = pending.lastIndexOf('</row>');
-        if (end < 0) return;
+        if (end < 0) {
+          if (pending.length > MAX_PENDING_ROW_CHARS) throw new Error('Worksheet row buffer exceeds safety limit.');
+          return;
+        }
         const complete = pending.slice(0, end + 6);
         pending = pending.slice(end + 6);
+        if (pending.length > MAX_PENDING_ROW_CHARS) throw new Error('Worksheet row buffer exceeds safety limit.');
         const rowNumbers = [];
         const displayRows = [];
         const rows = spreadsheetRows(complete, parts.shared, rowNumbers, parts.formats, displayRows, state);
@@ -1246,14 +1277,19 @@ export async function streamSpreadsheetRows(buffer, { onSheet, onRows, onSheetEn
       const decoder = new StringDecoder('utf8');
       if (data.method === 0) {
         for (const piece of pieces()) {
-          take(decoder.write(piece));
           advance(piece.length);
+          take(decoder.write(piece));
         }
       } else {
         const inflate = Readable.from(pieces(), { objectMode: false }).pipe(createInflateRaw());
-        for await (const chunk of inflate) {
-          take(decoder.write(chunk));
-          advance(chunk.length);
+        try {
+          for await (const chunk of inflate) {
+            advance(chunk.length);
+            take(decoder.write(chunk));
+          }
+        } catch (error) {
+          inflate.destroy();
+          throw error;
         }
       }
       take(decoder.end());

@@ -21,6 +21,18 @@ function fakeServices() {
     HINCRBY: (k, f, by) => { const n = Number(hash(k).get(f) ?? 0) + by; hash(k).set(f, String(n)); return n; },
     ZADD: (k, score, v) => { (zsets.get(k) ?? zsets.set(k, new Map()).get(k)).set(v, score); return 1; },
     ZREM: (k, v) => Number(zsets.get(k)?.delete(v) ?? 0),
+    EVAL: (_script, _numKeys, hashKey, idemKey, expectedOwner, email) => {
+      const owner = hashes.get(hashKey)?.get('key') ?? null;
+      if (!owner || owner !== expectedOwner) return 0;
+      const platform = hashes.get(hashKey)?.get('platform') || 'mac-arm';
+      sets.get('waitlist:emails')?.delete(email);
+      zsets.get('waitlist:joined')?.delete(email);
+      hashes.delete(hashKey);
+      strings.delete(idemKey);
+      const next = Math.max(0, Number(hash('waitlist:platforms').get(platform) ?? 0) - 1);
+      hash('waitlist:platforms').set(platform, String(next));
+      return 1;
+    },
   };
   const fetch = async (url, init) => {
     if (url === 'https://api.resend.com/emails') { emails.push(JSON.parse(init.body)); return Response.json({ id: 'sent' }, { status: resend.status }); }
@@ -53,7 +65,7 @@ test('A signup is stored once and counted once, with or without an email sender'
 
   let res = await join({ email: ' Sam@Example.com ', name: 'Sam', platform: 'windows', source: 'top', page: '/' }, { 'x-vercel-ip-country': 'CA', 'idempotency-key': 'key-sam-0001' });
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { ok: true, already: false, verify: false });
+  assert.deepEqual(await res.json(), { ok: true, verify: false });
   const row = db.hashes.get('waitlist:sam@example.com');
   assert.equal(row.get('name'), 'Sam');
   assert.equal(row.get('platform'), 'windows');
@@ -61,7 +73,7 @@ test('A signup is stored once and counted once, with or without an email sender'
   assert.ok(db.zsets.get('waitlist:joined').has('sam@example.com'));
 
   res = await join({ email: 'sam@example.com', platform: 'mac-arm' });
-  assert.deepEqual(await res.json(), { ok: true, already: true, verify: false });
+  assert.deepEqual(await res.json(), { ok: true, verify: false });
   assert.equal(db.hashes.get('waitlist:platforms').get('windows'), '1');
   assert.equal(db.hashes.get('waitlist:platforms').get('mac-arm'), undefined, 'a repeat signup is not counted again');
 
@@ -94,7 +106,7 @@ test('Undo removes a signup only with the key that made it', async (t) => {
 test('Joining sends one welcome email, with no code to enter', async (t) => {
   const db = connect(t, { RESEND_API_KEY: 'resend-test', WAITLIST_FROM: 'Lasso <list@example.com>' });
   const res = await join({ email: 'kim@example.com', name: '<b>Kim</b>', platform: 'mac-intel' });
-  assert.deepEqual(await res.json(), { ok: true, already: false, verify: false });
+  assert.deepEqual(await res.json(), { ok: true, verify: false });
 
   assert.equal(db.emails.length, 1);
   const [{ from, to, subject, text, html }] = db.emails;
@@ -131,7 +143,7 @@ test('A signup stands when its email cannot be sent', async (t) => {
   db.resend.status = 500;
   const res = await join({ email: 'kim@example.com', name: 'Kim' });
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { ok: true, already: false, verify: false });
+  assert.deepEqual(await res.json(), { ok: true, verify: false });
   assert.ok(db.sets.get('waitlist:emails').has('kim@example.com'));
 });
 

@@ -10,8 +10,13 @@ const WAL_SIZE_LIMIT_BYTES = 64 * 1024 * 1024;
 const FIRST_UNORDERED_MIGRATION = 27;
 
 export function openDatabase(config) {
-  fs.mkdirSync(path.dirname(config.databasePath), { recursive: true });
+  const dir = path.dirname(config.databasePath);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try { fs.chmodSync(dir, 0o700); } catch { /* Windows or restricted fs */ }
   const db = new DatabaseSync(config.databasePath);
+  for (const suffix of ['', '-wal', '-shm']) {
+    try { fs.chmodSync(`${config.databasePath}${suffix}`, 0o600); } catch { /* not created yet */ }
+  }
   // Wait briefly for a lock instead of failing at once if another connection
   // (such as a server that has not finished shutting down) is still writing.
   // A large index write grows the write-ahead log, and SQLite keeps the file

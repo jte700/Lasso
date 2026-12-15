@@ -61,19 +61,24 @@ fetch() {
 sha256_of() { shasum -a 256 "$1" | awk '{ print $1 }'; }
 
 echo "==> Fetching Node.js $NODE_VERSION for Apple silicon and Intel"
-SUMS="$CACHE/node-$NODE_VERSION-SHASUMS256.txt"
-[ -s "$SUMS" ] || fetch "https://nodejs.org/dist/$NODE_VERSION/SHASUMS256.txt" "$SUMS"
+LOCK_FILE="$ROOT/desktop/windows/runtime-lock.json"
 SLICES=()
 for arch in arm64 x64; do
   name="node-$NODE_VERSION-darwin-$arch"
   archive="$CACHE/$name.tar.gz"
-  expected="$(awk -v file="$name.tar.gz" '$2 == file { print $1 }' "$SUMS")"
-  [ -n "$expected" ] || fail "nodejs.org lists no $name.tar.gz."
+  # Verify strictly against the repository-pinned SHA-256 hash in runtime-lock.json.
+  expected="$(node -e '
+    const fs = require("fs");
+    const lock = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    const entry = lock.archives?.["darwin-" + process.argv[2]];
+    if (!entry || entry.file !== process.argv[3] || !/^[0-9a-f]{64}$/i.test(entry.sha256 || "")) process.exit(1);
+    process.stdout.write(entry.sha256.toLowerCase());
+  ' "$LOCK_FILE" "$arch" "$name.tar.gz")" || fail "runtime-lock.json has no pinned SHA-256 for $name.tar.gz."
   if [ ! -f "$archive" ] || [ "$(sha256_of "$archive")" != "$expected" ]; then
     fetch "https://nodejs.org/dist/$NODE_VERSION/$name.tar.gz" "$archive.part"
     mv "$archive.part" "$archive"
   fi
-  [ "$(sha256_of "$archive")" = "$expected" ] || fail "$name.tar.gz does not match nodejs.org's checksum."
+  [ "$(sha256_of "$archive")" = "$expected" ] || fail "$name.tar.gz does not match runtime-lock.json's pinned SHA-256."
   tar -xzf "$archive" -C "$WORK" "$name/bin/node" "$name/LICENSE"
   SLICES+=("$WORK/$name/bin/node")
 done

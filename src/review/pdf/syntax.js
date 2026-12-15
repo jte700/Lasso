@@ -70,7 +70,8 @@ export class Lexer {
   }
 
   /** The next value, or an operator as { op } (in content streams and after `obj`). */
-  value() {
+  value(depth = 0) {
+    if (depth > 64) throw unreadable('PDF structure is nested too deeply.');
     this.skip();
     const byte = this.bytes[this.at];
     if (byte === undefined) return null;
@@ -81,10 +82,11 @@ export class Lexer {
       const dict = new Map();
       for (;;) {
         this.skip();
+        if (this.bytes[this.at] === undefined) throw unreadable();
         if (this.bytes[this.at] === 62) { this.at += 2; break; }
-        const key = this.value();
+        const key = this.value(depth + 1);
         if (!key?.name && key?.name !== '') throw unreadable();
-        dict.set(key.name, this.value());
+        dict.set(key.name, this.value(depth + 1));
       }
       return { dict };
     }
@@ -94,8 +96,9 @@ export class Lexer {
       const list = [];
       for (;;) {
         this.skip();
+        if (this.bytes[this.at] === undefined) throw unreadable();
         if (this.bytes[this.at] === 93) { this.at += 1; return list; }
-        const item = this.value();
+        const item = this.value(depth + 1);
         if (item === null) throw unreadable();
         list.push(item);
       }
@@ -129,6 +132,8 @@ export class Lexer {
 export function streamData(pdf, stream) {
   const filter = pdf.resolve(stream.dict.get('Filter'));
   const filters = (Array.isArray(filter) ? filter : filter ? [filter] : []).map((item) => pdf.resolve(item)?.name);
+  if (filters.length > 4) throw unreadable('PDF stream chains too many filters.');
+  const MAX_STREAM = 32 * 1024 * 1024;
   const parmsOf = (index) => {
     const parms = pdf.resolve(stream.dict.get('DecodeParms'));
     const one = Array.isArray(parms) ? pdf.resolve(parms[index]) : parms;
@@ -137,12 +142,13 @@ export function streamData(pdf, stream) {
   let data = stream.data;
   filters.forEach((name, index) => {
     const parms = parmsOf(index);
-    if (name === 'FlateDecode' || name === 'Fl') data = zlib.inflateSync(data, { finishFlush: zlib.constants.Z_SYNC_FLUSH });
-    else if (name === 'LZWDecode' || name === 'LZW') data = lzw(data, pdf.resolve(parms.get('EarlyChange')) ?? 1);
-    else if (name === 'ASCII85Decode' || name === 'A85') data = ascii85(data);
-    else if (name === 'ASCIIHexDecode' || name === 'AHx') data = asciiHex(data);
-    else if (name === 'RunLengthDecode' || name === 'RL') data = runLength(data);
+    if (name === 'FlateDecode' || name === 'Fl') data = zlib.inflateSync(data, { finishFlush: zlib.constants.Z_SYNC_FLUSH, maxOutputLength: MAX_STREAM });
+    else if (name === 'LZWDecode' || name === 'LZW') data = lzw(data, pdf.resolve(parms.get('EarlyChange')) ?? 1, MAX_STREAM);
+    else if (name === 'ASCII85Decode' || name === 'A85') data = ascii85(data, MAX_STREAM);
+    else if (name === 'ASCIIHexDecode' || name === 'AHx') data = asciiHex(data, MAX_STREAM);
+    else if (name === 'RunLengthDecode' || name === 'RL') data = runLength(data, MAX_STREAM);
     else throw unreadable(`Lasso doesn\u2019t write PDFs whose pages are packed with ${name}.`);
+    if (data.length > MAX_STREAM) throw unreadable('PDF stream exceeds maximum decoded size.');
     const predictor = pdf.resolve(parms.get('Predictor'));
     if (predictor && predictor >= 10) data = unpredict(data, pdf.resolve(parms.get('Columns')) ?? 1);
   });
@@ -197,11 +203,16 @@ export class PdfFile {
     lexer.skip();
     if (this.bytes.toString('latin1', lexer.at, lexer.at + 4) === 'xref') {
       lexer.at += 4;
+      let seenEntries = 0;
       for (;;) {
         lexer.skip();
         const first = lexer.value();
         if (first?.op === 'trailer') return lexer.value().dict;
         const count = lexer.value();
+        if (!Number.isInteger(first) || !Number.isInteger(count) || count < 0 || seenEntries + count > 1_000_000) {
+          throw unreadable('PDF cross-reference table is invalid or too large.');
+        }
+        seenEntries += count;
         for (let index = 0; index < count; index += 1) {
           lexer.skip();
           const [offset, generation, kind] = this.bytes.toString('latin1', lexer.at, lexer.at + 18).trim().split(/\s+/);

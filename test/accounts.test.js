@@ -121,11 +121,11 @@ test('A code allows five tries and lasts ten minutes', async () => {
   const code = lastCode('sam@example.com');
   const wrongCode = code === '000000' ? '111111' : '000000';
   for (let i = 0; i < 5; i += 1) assert.equal((await call('POST', 'verify', { email: 'sam@example.com', code: wrongCode })).body.error, 'bad_code');
-  assert.equal((await call('POST', 'verify', { email: 'sam@example.com', code })).body.error, 'expired');
+  assert.equal((await call('POST', 'verify', { email: 'sam@example.com', code })).body.error, 'bad_code');
 
   await call('POST', 'resend', { email: 'sam@example.com' });
   tick(10 * 60_000 + 1);
-  assert.equal((await call('POST', 'verify', { email: 'sam@example.com', code: lastCode('sam@example.com') })).body.error, 'expired');
+  assert.equal((await call('POST', 'verify', { email: 'sam@example.com', code: lastCode('sam@example.com') })).body.error, 'bad_code');
 });
 
 test('A reset code sets a new password and signs the account out everywhere else', async () => {

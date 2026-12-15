@@ -23,8 +23,9 @@ export const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const CODE = /^\d{6}$/;
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
 const STATE = /^[A-Za-z0-9._~-]{16,128}$/;
-// RFC 8252 §7.3: a native app listens on a loopback port of its own choosing.
-const LOOPBACK = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(\d{2,5})\/account\/callback$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// RFC 8252 §7.3: a native app listens on an unprivileged loopback port of its own choosing.
+const LOOPBACK = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(\d{4,5})\/account\/callback$/;
 
 /** The apps that may sign in through the browser, and the name a person sees for each. */
 export const CLIENTS = Object.freeze({
@@ -49,10 +50,14 @@ const RATES = {
   signup: [10, 3600],
   signin: [60, 3600],
   signinFailures: [10, 900],
+  signinFailuresGlobal: [50, 900],
   codeCheck: [30, 3600],
   mail: [5, 3600],
   token: [30, 3600],
+  write: [60, 3600],
 };
+
+const ipKey = (ip) => sha256(String(ip || 'unknown')).slice(0, 32);
 
 const clip = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
 export const normalEmail = (value) => clip(value, 254).toLowerCase();
@@ -120,14 +125,16 @@ export function createAccounts({ db, mail = null, now = () => new Date(), passwo
   }
 
   // A code is spent by a right guess or by running out of tries, whichever comes first.
+  // Returns the exact same error code whether no active code exists or the code mismatches,
+  // preventing deterministic account-existence enumeration.
   async function takeCode(email, purpose, code) {
     if (!CODE.test(clip(code, 6))) throw new AccountError(400, 'bad_code');
     const row = await one(`UPDATE email_codes SET attempts_left = attempts_left - 1
       WHERE email = $1 AND purpose = $2 AND expires_at > $3 AND attempts_left > 0 RETURNING code_hash`, [email, purpose, at()]);
-    if (!row) throw new AccountError(410, 'expired');
+    if (!row) throw new AccountError(400, 'bad_code');
     if (!sameText(row.code_hash, codeHash(email, purpose, clip(code, 6)))) throw new AccountError(400, 'bad_code');
     const taken = await one('DELETE FROM email_codes WHERE email = $1 AND purpose = $2 AND code_hash = $3 RETURNING 1', [email, purpose, row.code_hash]);
-    if (!taken) throw new AccountError(410, 'expired');
+    if (!taken) throw new AccountError(400, 'bad_code');
   }
 
   async function openSession(user, { kind, clientId = null, deviceName = null, country = null }) {
@@ -145,10 +152,14 @@ export function createAccounts({ db, mail = null, now = () => new Date(), passwo
       const email = normalEmail(given);
       checkEmail(email);
       checkPassword(password);
-      await limit('signup', ip);
+      const ipHash = ipKey(ip);
+      await limit('signup', ipHash);
       await limit('mail', email);
+      await limit('mail', `ip:${ipHash}`);
       const existing = await userByEmail(email);
       if (existing?.email_verified_at) {
+        // Equalize timing with new signups so verified addresses cannot be distinguished by scrypt latency.
+        await hashPassword(password, passwordCost);
         await mail({ to: email, kind: 'exists', name: existing.name });
         return { verify: true };
       }
@@ -168,7 +179,7 @@ export function createAccounts({ db, mail = null, now = () => new Date(), passwo
       const email = normalEmail(given);
       checkEmail(email);
       await limit('mail', email);
-      await limit('mail', `ip:${ip}`);
+      await limit('mail', `ip:${ipKey(ip)}`);
       const user = await userByEmail(email);
       if (user && !user.email_verified_at) await sendCode(user, 'verify');
       return { sent: true };
@@ -177,10 +188,10 @@ export function createAccounts({ db, mail = null, now = () => new Date(), passwo
     async verifyEmail({ email: given, code, ip = 'unknown', country = null }) {
       const email = normalEmail(given);
       checkEmail(email);
-      await limit('codeCheck', ip);
+      await limit('codeCheck', ipKey(ip));
       await takeCode(email, 'verify', code);
       const user = await one('UPDATE users SET email_verified_at = COALESCE(email_verified_at, $2), updated_at = $2 WHERE email = $1 RETURNING *', [email, at()]);
-      if (!user) throw new AccountError(410, 'expired');
+      if (!user) throw new AccountError(400, 'bad_code');
       const session = await openSession(user, { kind: 'web', country });
       await event(user.id, 'verified', { sessionId: session.id, country });
       return { user: publicUser(user), session };
@@ -190,14 +201,22 @@ export function createAccounts({ db, mail = null, now = () => new Date(), passwo
       const email = normalEmail(given);
       checkEmail(email);
       if (typeof password !== 'string' || !password || password.length > PASSWORD.max) throw new AccountError(401, 'wrong_credentials');
-      await limit('signin', ip);
-      const failures = `signinFailures:${email}`;
-      if (await hits(failures, RATES.signinFailures) >= RATES.signinFailures[0]) throw new AccountError(429, 'too_many_attempts');
+      const ipHash = ipKey(ip);
+      await limit('signin', ipHash);
+      // Key lockouts by (email, ip) so a single attacker IP cannot lock out the account owner from another IP,
+      // while a higher global per-email cap still defends against distributed credential stuffing.
+      const pairFailures = `signinFailures:${email}:${ipHash}`;
+      const globalFailures = `signinFailuresGlobal:${email}`;
+      if (await hits(pairFailures, RATES.signinFailures) >= RATES.signinFailures[0]
+          || await hits(globalFailures, RATES.signinFailuresGlobal) >= RATES.signinFailuresGlobal[0]) {
+        throw new AccountError(429, 'too_many_attempts');
+      }
       const user = await userByEmail(email);
       // An unknown address costs the same time as a wrong password.
       const right = user?.password_hash ? await verifyPassword(password, user.password_hash) : (await hashPassword(password, passwordCost), false);
       if (!right) {
-        await hit(failures, RATES.signinFailures);
+        await hit(pairFailures, RATES.signinFailures);
+        await hit(globalFailures, RATES.signinFailuresGlobal);
         if (user) await event(user.id, 'signin_failed', { country });
         throw new AccountError(401, 'wrong_credentials');
       }
@@ -253,27 +272,41 @@ export function createAccounts({ db, mail = null, now = () => new Date(), passwo
     },
 
     async revokeSession(who, id) {
-      if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id)) throw new AccountError(404, 'not_found');
+      await limit('write', who.userId);
+      if (typeof id !== 'string' || !UUID.test(id)) throw new AccountError(404, 'not_found');
       const gone = await one('DELETE FROM sessions WHERE id = $1 AND user_id = $2 RETURNING id', [id, who.userId]);
       if (!gone) throw new AccountError(404, 'not_found');
       await event(who.userId, 'session_revoked', { sessionId: id });
     },
 
     async revokeOtherSessions(who) {
+      await limit('write', who.userId);
       await db.query('DELETE FROM sessions WHERE user_id = $1 AND id <> $2', [who.userId, who.session.id]);
       await event(who.userId, 'sessions_revoked', { sessionId: who.session.id });
     },
 
     async rename(who, name) {
+      await limit('write', who.userId);
       const row = await one('UPDATE users SET name = $2, updated_at = $3 WHERE id = $1 RETURNING *', [who.userId, clip(name, 80), at()]);
       return publicUser(row);
     },
 
-    async changePassword(who, { current, password }) {
+    async changePassword(who, { current, password }, { ip = 'unknown' } = {}) {
+      await limit('write', who.userId);
       checkPassword(password);
       const user = await one('SELECT * FROM users WHERE id = $1', [who.userId]);
-      if (user.password_hash && !(typeof current === 'string' && await verifyPassword(current, user.password_hash))) {
-        await hit(`signinFailures:${user.email}`, RATES.signinFailures);
+      if (!user) throw new AccountError(401, 'signed_out');
+      if (!user.password_hash) throw new AccountError(403, 'password_reset_required');
+      const failures = `signinFailures:${user.email}:${ipKey(ip)}`;
+      const userFailures = `passwordFailures:${user.id}`;
+      if (await hits(failures, RATES.signinFailures) >= RATES.signinFailures[0]
+          || await hits(userFailures, RATES.signinFailures) >= RATES.signinFailures[0]) {
+        throw new AccountError(429, 'too_many_attempts');
+      }
+      if (typeof current !== 'string' || !current || current.length > PASSWORD.max
+          || !await verifyPassword(current, user.password_hash)) {
+        await hit(failures, RATES.signinFailures);
+        await hit(userFailures, RATES.signinFailures);
         throw new AccountError(401, 'wrong_credentials');
       }
       await db.query('UPDATE users SET password_hash = $2, updated_at = $3 WHERE id = $1', [user.id, await hashPassword(password, passwordCost), at()]);
@@ -286,7 +319,7 @@ export function createAccounts({ db, mail = null, now = () => new Date(), passwo
       const email = normalEmail(given);
       checkEmail(email);
       await limit('mail', email);
-      await limit('mail', `ip:${ip}`);
+      await limit('mail', `ip:${ipKey(ip)}`);
       const user = await userByEmail(email);
       if (user) await sendCode(user, 'reset');
       return { sent: true };
@@ -296,21 +329,33 @@ export function createAccounts({ db, mail = null, now = () => new Date(), passwo
       const email = normalEmail(given);
       checkEmail(email);
       checkPassword(password);
-      await limit('codeCheck', ip);
+      await limit('codeCheck', ipKey(ip));
       await takeCode(email, 'reset', code);
       // The code proves the address too, so an account never confirmed is confirmed now.
       const user = await one(`UPDATE users SET password_hash = $2, email_verified_at = COALESCE(email_verified_at, $3), updated_at = $3
         WHERE email = $1 RETURNING *`, [email, await hashPassword(password, passwordCost), at()]);
-      if (!user) throw new AccountError(410, 'expired');
+      if (!user) throw new AccountError(400, 'bad_code');
       await db.query('DELETE FROM sessions WHERE user_id = $1', [user.id]);
       const session = await openSession(user, { kind: 'web', country });
       await event(user.id, 'password_reset', { sessionId: session.id, country });
       return { user: publicUser(user), session };
     },
 
-    async deleteAccount(who, { password }) {
+    async deleteAccount(who, { password }, { ip = 'unknown' } = {}) {
+      await limit('write', who.userId);
       const user = await one('SELECT * FROM users WHERE id = $1', [who.userId]);
-      if (user.password_hash && !(typeof password === 'string' && await verifyPassword(password, user.password_hash))) {
+      if (!user) throw new AccountError(401, 'signed_out');
+      if (!user.password_hash) throw new AccountError(403, 'password_reset_required');
+      const failures = `signinFailures:${user.email}:${ipKey(ip)}`;
+      const userFailures = `passwordFailures:${user.id}`;
+      if (await hits(failures, RATES.signinFailures) >= RATES.signinFailures[0]
+          || await hits(userFailures, RATES.signinFailures) >= RATES.signinFailures[0]) {
+        throw new AccountError(429, 'too_many_attempts');
+      }
+      if (typeof password !== 'string' || !password || password.length > PASSWORD.max
+          || !await verifyPassword(password, user.password_hash)) {
+        await hit(failures, RATES.signinFailures);
+        await hit(userFailures, RATES.signinFailures);
         throw new AccountError(401, 'wrong_credentials');
       }
       await db.query('DELETE FROM users WHERE id = $1', [user.id]);
@@ -318,14 +363,18 @@ export function createAccounts({ db, mail = null, now = () => new Date(), passwo
 
     /** Step one of a desktop sign-in: the signed-in browser hands the app's loopback address a one-time code. */
     async authorizeApp(who, { clientId, redirectUri, codeChallenge, codeChallengeMethod, state }) {
+      await limit('write', who.userId);
       if (!Object.hasOwn(CLIENTS, clientId ?? '')) throw new AccountError(400, 'unknown_client');
-      if (!LOOPBACK.test(redirectUri ?? '')) throw new AccountError(400, 'bad_redirect');
+      const match = typeof redirectUri === 'string' ? LOOPBACK.exec(redirectUri) : null;
+      const port = match ? Number(match[1]) : 0;
+      if (!match || !Number.isInteger(port) || port < 1024 || port > 65535) throw new AccountError(400, 'bad_redirect');
       if (codeChallengeMethod !== 'S256' || !CHALLENGE.test(codeChallenge ?? '')) throw new AccountError(400, 'bad_challenge');
       if (!STATE.test(state ?? '')) throw new AccountError(400, 'bad_state');
+      let redirect;
+      try { redirect = new URL(redirectUri); } catch { throw new AccountError(400, 'bad_redirect'); }
       const code = newToken();
       await db.query(`INSERT INTO app_grants (code_hash, user_id, client_id, redirect_uri, code_challenge, expires_at, created_at)
         VALUES ($1, $2, $3, $4, $5, $6, $7)`, [sha256(code), who.userId, clientId, redirectUri, codeChallenge, later(LIFETIMES.grant), at()]);
-      const redirect = new URL(redirectUri);
       redirect.searchParams.set('code', code);
       redirect.searchParams.set('state', state);
       return { redirect: redirect.toString(), app: CLIENTS[clientId] };
@@ -333,7 +382,7 @@ export function createAccounts({ db, mail = null, now = () => new Date(), passwo
 
     /** Step two: the app trades the code and its PKCE verifier for a session of its own. */
     async exchangeAppCode({ code, codeVerifier, clientId, redirectUri, deviceName, ip = 'unknown', country = null }) {
-      await limit('token', ip);
+      await limit('token', ipKey(ip));
       if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(code)) throw new AccountError(400, 'invalid_grant');
       const grant = await one('DELETE FROM app_grants WHERE code_hash = $1 RETURNING *', [sha256(code)]);
       const fits = grant && new Date(grant.expires_at) > at() && grant.client_id === clientId && grant.redirect_uri === redirectUri
@@ -353,7 +402,8 @@ export function createAccounts({ db, mail = null, now = () => new Date(), passwo
       await db.query('DELETE FROM sessions WHERE expires_at <= $1', [t]);
       await db.query('DELETE FROM email_codes WHERE expires_at <= $1', [t]);
       await db.query('DELETE FROM app_grants WHERE expires_at <= $1', [t]);
-      await db.query('DELETE FROM rate_limits WHERE window_start < $1', [new Date(t.getTime() - 86_400_000)]);
+      await db.query('DELETE FROM rate_limits WHERE window_start < $1', [new Date(t.getTime() - 3_600_000)]);
+      await db.query('DELETE FROM account_events WHERE at < $1', [new Date(t.getTime() - 90 * 86_400_000)]);
     },
   };
 }

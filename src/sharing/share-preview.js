@@ -528,7 +528,7 @@ function fullTextBlocks(value) {
  * A complete logical rendering of the pinned source used by selective sharing.
  * Unlike buildSharePreview, this never crops around the indexed object.
  */
-export function buildFullShareDocument(file, { visualPdf = false, structuredLayout = true, detectCsvDelimiter = true } = {}) {
+export function buildFullShareDocument(file, { visualPdf = false, structuredLayout = true, detectCsvDelimiter = true, excludeHidden = true } = {}) {
   if (!file?.content || !file?.path) return null;
   const extension = path.extname(file.path).toLowerCase();
   const layout = structuredLayout ? fullTextLayout(file.path) : null;
@@ -564,21 +564,43 @@ export function buildFullShareDocument(file, { visualPdf = false, structuredLayo
       return blocks.some(Boolean) ? { kind: 'text', format: 'lines', layout: CODE_LAYOUT, blocks } : null;
     }
     if (['.xlsx', '.xls'].includes(extension)) {
-      const sheets = extractSpreadsheetTables(file.content).map((sheet) => ({
-        name: sheet.name,
-        rows: sheet.rows.map((row) => Array.from(
-          { length: row?.length ?? 0 }, (_, column) => String(row?.[column] ?? ''))),
-      }));
+      // Match normalizeRedactions bounds (100 sheets, 10,000 rows, 1,000 columns) so selective/redacted
+      // exports never leak hidden worksheets, hidden rows/columns, or unredactable excess cells.
+      const MAX_SHARE_SHEETS = 100;
+      const MAX_SHARE_ROWS = 10_000;
+      const MAX_SHARE_COLUMNS = 1_000;
+      const rawSheets = extractSpreadsheetTables(file.content);
+      const visibleSheets = excludeHidden ? rawSheets.filter((sheet) => !sheet.hidden) : rawSheets;
+      const sheets = visibleSheets.slice(0, MAX_SHARE_SHEETS).map((sheet) => {
+        const hiddenRows = excludeHidden ? (sheet.hiddenRows ?? null) : null;
+        const hiddenColumns = excludeHidden ? (sheet.hiddenColumns ?? null) : null;
+        const rows = [];
+        for (let rowIndex = 0; rowIndex < sheet.rows.length && rows.length < MAX_SHARE_ROWS; rowIndex += 1) {
+          if (hiddenRows?.has(rowIndex)) continue;
+          const row = sheet.rows[rowIndex];
+          const rawWidth = Math.min(row?.length ?? 0, MAX_SHARE_COLUMNS);
+          const cells = [];
+          for (let col = 0; col < rawWidth; col += 1) {
+            if (hiddenColumns?.has(col)) continue;
+            cells.push(String(row?.[col] ?? ''));
+          }
+          rows.push(cells);
+        }
+        return { name: sheet.name, rows };
+      }).filter((sheet) => sheet.rows.length > 0);
       return sheets.length ? { kind: 'table', sheets } : null;
     }
     if (['.csv', '.tsv'].includes(extension)) {
+      const MAX_SHARE_ROWS = 10_000;
+      const MAX_SHARE_COLUMNS = 1_000;
       const delimiter = extension === '.tsv' ? '\t' : ',';
       return {
         kind: 'table',
         sheets: [{
           name: path.basename(file.path, extension),
           rows: parseDelimited(file.content.toString('utf8'), delimiter, { detect: detectCsvDelimiter })
-            .map((row) => row.map((cell) => String(cell ?? ''))),
+            .slice(0, MAX_SHARE_ROWS)
+            .map((row) => row.slice(0, MAX_SHARE_COLUMNS).map((cell) => String(cell ?? ''))),
         }],
       };
     }

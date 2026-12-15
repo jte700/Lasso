@@ -69,10 +69,14 @@ function siteOrigin(request) {
   return `${proto}://${host}`;
 }
 
-/** A browser's write must come from this site. A request with no Origin is not a browser's. */
+/** A browser's write must come from this site. Cookie-authenticated writes require a matching Origin. */
 function fromThisSite(request) {
+  const fetchSite = request.headers.get('sec-fetch-site');
+  if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') return false;
   const origin = request.headers.get('origin');
-  return origin === null || origin === siteOrigin(request);
+  const hasCookie = Boolean(cookieToken(request));
+  if (origin === null) return !hasCookie;
+  return origin === siteOrigin(request);
 }
 
 async function readJson(request) {
@@ -100,11 +104,15 @@ function routeOf(request) {
 export function createAccountHandlers({ accounts, random = Math.random } = {}) {
   const service = async () => (typeof accounts === 'function' ? accounts() : accounts);
 
-  async function signedIn(request, svc) {
+  async function signedIn(request, svc, { browserOnly = false } = {}) {
     const bearer = bearerToken(request);
     const who = await svc.authenticate(bearer ?? cookieToken(request));
     if (!who) throw new AccountError(401, 'signed_out');
     who.viaCookie = !bearer;
+    // Desktop app tokens (365-day lifetime) are restricted to GET me and POST signout.
+    if (browserOnly && (!who.viaCookie || who.session.kind !== 'web')) {
+      throw new AccountError(403, 'browser_only');
+    }
     return who;
   }
 
@@ -133,27 +141,25 @@ export function createAccountHandlers({ accounts, random = Math.random } = {}) {
       const who = await signedIn(request, svc);
       return json(200, { user: who.user, session: { id: who.session.id, kind: who.session.kind, expiresAt: who.session.expiresAt }, hasPassword: who.hasPassword });
     },
-    'PATCH me': async (svc, request, body) => json(200, { user: await svc.rename(await signedIn(request, svc), body.name) }),
+    'PATCH me': async (svc, request, body) => json(200, { user: await svc.rename(await signedIn(request, svc, { browserOnly: true }), body.name) }),
     'DELETE me': async (svc, request, body) => {
-      await svc.deleteAccount(await signedIn(request, svc), body);
+      await svc.deleteAccount(await signedIn(request, svc, { browserOnly: true }), body, { ip: clientIp(request) });
       return json(200, { ok: true }, sessionCookie(null));
     },
     'POST password': async (svc, request, body) => {
-      await svc.changePassword(await signedIn(request, svc), body);
+      await svc.changePassword(await signedIn(request, svc, { browserOnly: true }), body, { ip: clientIp(request) });
       return json(200, { ok: true });
     },
-    'GET sessions': async (svc, request) => json(200, { sessions: await svc.sessions(await signedIn(request, svc)) }),
+    'GET sessions': async (svc, request) => json(200, { sessions: await svc.sessions(await signedIn(request, svc, { browserOnly: true })) }),
     'DELETE sessions': async (svc, request) => {
-      const who = await signedIn(request, svc);
+      const who = await signedIn(request, svc, { browserOnly: true });
       const id = new URL(request.url).searchParams.get('id');
       if (id) await svc.revokeSession(who, id);
       else await svc.revokeOtherSessions(who);
       return json(200, { ok: true });
     },
     'POST authorize': async (svc, request, body) => {
-      const who = await signedIn(request, svc);
-      // Only the signed-in browser itself may hand out an app's code.
-      if (!who.viaCookie) throw new AccountError(403, 'browser_only');
+      const who = await signedIn(request, svc, { browserOnly: true });
       return json(200, await svc.authorizeApp(who, body));
     },
     'POST token': async (svc, request, body) => {

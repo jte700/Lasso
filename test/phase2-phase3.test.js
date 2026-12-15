@@ -312,7 +312,13 @@ test('waitlist store caps body size and trusts x-vercel-forwarded-for, and Prove
     headers: { 'x-forwarded-for': '1.2.3.4', 'x-vercel-forwarded-for': '9.8.7.6' },
   });
   assert.equal(await withinRateLimit(fakeRun, req), true);
-  assert.equal(rateKey, 'waitlist:rl:9.8.7.6');
+  assert.match(rateKey, /^waitlist:rl:[0-9a-f]{32}$/);
+  assert.equal(rateKey.includes('9.8.7.6'), false, 'IP address is hashed before storing in Redis');
+  let otherKey = null;
+  await withinRateLimit(async (cmds) => { otherKey = cmds[0][1]; return [1, 1]; }, new Request('https://mylasso.ca/api/waitlist', {
+    headers: { 'x-forwarded-for': '9.9.9.9', 'x-vercel-forwarded-for': '9.8.7.6' },
+  }));
+  assert.equal(otherKey, rateKey, 'rate key uses x-vercel-forwarded-for, ignoring spoofable x-forwarded-for');
 
   const tmp = makeTempDir(t);
   const app = createApplication({ dataDir: path.join(tmp, 'data'), watchProjects: false, port: 0 });

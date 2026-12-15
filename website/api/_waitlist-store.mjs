@@ -10,6 +10,7 @@
 //   waitlist:mailed:<email>  set once the welcome email goes out (1 hour), so joining, undoing and joining again sends one
 //   waitlist:rl:<ip>         requests from one address this hour (rate limit)
 
+import { createHash } from 'node:crypto';
 import { letter } from './_lib/accounts/mail.mjs';
 
 // Each platform, as the form and the email name it.
@@ -59,7 +60,8 @@ export async function withinRateLimit(run, request) {
   const realIp = (request.headers.get('x-real-ip') || '').trim();
   const forwarded = (request.headers.get('x-forwarded-for') || '').split(',').map((s) => s.trim()).filter(Boolean).at(-1) || '';
   const ip = vercelIp || realIp || forwarded || 'unknown';
-  const [hits] = await run([['INCR', `waitlist:rl:${ip}`], ['EXPIRE', `waitlist:rl:${ip}`, 3600, 'NX']]);
+  const ipHash = createHash('sha256').update(ip).digest('hex').slice(0, 32);
+  const [hits] = await run([['INCR', `waitlist:rl:${ipHash}`], ['EXPIRE', `waitlist:rl:${ipHash}`, 3600, 'NX']]);
   return hits <= REQUESTS_PER_HOUR;
 }
 
