@@ -1,6 +1,7 @@
 // The Loop's look, shared with the website rework: a near-black page, warm
 // white type in Figtree set medium with tight tracking, soft rounded panels
-// and the mascot's own colours. The window is dark whatever the Mac is set to.
+// and the mascot's own colours. The Loop's window is dark whatever the Mac is
+// set to; Settings, drawn with the same neutrals, follows the Appearance choice.
 
 import Cocoa
 import CoreText
@@ -9,18 +10,20 @@ import SwiftUI
 enum LoopLook {
     // MARK: Colours, as the website names them
 
-    static let page = rgb(0x0B0B0A)
-    static let panel = rgb(0x151513)
-    static let raise = rgb(0x1F1F1C)
-    static let lift = rgb(0x2A2A26)
-    static let ink = rgb(0xF6F4EC)
-    static let ink2 = rgb(0xF6F4EC, 0.64)
-    static let ink3 = rgb(0xF6F4EC, 0.42)
-    static let line = rgb(0xF6F4EC, 0.11)
-    static let line2 = rgb(0xF6F4EC, 0.065)
-    static let track = rgb(0xF6F4EC, 0.1)
+    // The neutrals follow the window's appearance: The Loop and Document Check
+    // pin theirs to dark, Settings follows the Appearance choice.
+    static let page = adaptive(dark: 0x0B0B0A, light: 0xF4F3EE)
+    static let panel = adaptive(dark: 0x151513, light: 0xFFFFFF)
+    static let raise = adaptive(dark: 0x1F1F1C, light: 0xECEBE5)
+    static let lift = adaptive(dark: 0x2A2A26, light: 0xE1DFD7)
+    static let ink = adaptive(dark: 0xF6F4EC, light: 0x161614)
+    static let ink2 = adaptive(dark: 0xF6F4EC, light: 0x161614, alpha: 0.64)
+    static let ink3 = adaptive(dark: 0xF6F4EC, light: 0x161614, alpha: 0.42)
+    static let line = adaptive(dark: 0xF6F4EC, light: 0x161614, alpha: 0.11)
+    static let line2 = adaptive(dark: 0xF6F4EC, light: 0x161614, alpha: 0.08, darkAlpha: 0.065)
+    static let track = adaptive(dark: 0xF6F4EC, light: 0x161614, alpha: 0.1)
     /// What is written on a button filled with `ink`.
-    static let onInk = rgb(0x0B0B0A)
+    static let onInk = adaptive(dark: 0x0B0B0A, light: 0xF6F4EC)
 
     // The mascot's palette.
     static let sky = rgb(0x8EC5F4)
@@ -37,7 +40,26 @@ enum LoopLook {
     static let sageSoft = rgb(0xB4C7A8)
     static let terracottaSoft = rgb(0xE5B19C)
 
-    static let nsPage = NSColor(srgbRed: 0x0B / 255, green: 0x0B / 255, blue: 0x0A / 255, alpha: 1)
+    static let nsPage = nsAdaptive(dark: 0x0B0B0A, light: 0xF4F3EE)
+
+    /// A colour drawn as `dark` in a dark appearance and `light` in a light one.
+    /// `darkAlpha` stands in for `alpha` on dark when the two differ.
+    static func adaptive(dark: Int, light: Int, alpha: Double = 1, darkAlpha: Double? = nil) -> Color {
+        Color(nsColor: nsAdaptive(dark: dark, light: light, alpha: alpha, darkAlpha: darkAlpha))
+    }
+
+    static func nsAdaptive(dark: Int, light: Int, alpha: Double = 1, darkAlpha: Double? = nil) -> NSColor {
+        let darkColor = srgb(dark, darkAlpha ?? alpha)
+        let lightColor = srgb(light, alpha)
+        return NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? darkColor : lightColor
+        }
+    }
+
+    private static func srgb(_ hex: Int, _ alpha: Double) -> NSColor {
+        NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255, alpha: CGFloat(alpha))
+    }
 
     static func rgb(_ hex: Int, _ alpha: Double = 1) -> Color {
         Color(.sRGB, red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255,

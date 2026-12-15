@@ -21,8 +21,8 @@ enum SettingsStyle {
 
     static let groupFill = LoopLook.panel
     static let groupEdge = LoopLook.line2
-    static let rowHover = LoopLook.rgb(0xF6F4EC, 0.045)
-    static let rowPress = LoopLook.rgb(0xF6F4EC, 0.08)
+    static let rowHover = LoopLook.adaptive(dark: 0xF6F4EC, light: 0x161614, alpha: 0.045)
+    static let rowPress = LoopLook.adaptive(dark: 0xF6F4EC, light: 0x161614, alpha: 0.08)
 
     static let titleFont = LoopLook.font(13.5, .medium)
     static let valueFont = LoopLook.font(13)

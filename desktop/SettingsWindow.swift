@@ -67,7 +67,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.backgroundColor = LoopLook.nsPage
-        window.appearance = NSAppearance(named: .darkAqua)
+        // No appearance of its own: the window follows the app's, which the
+        // Appearance choice sets (AppearancePreference.apply).
         window.isReleasedWhenClosed = false
         // An empty unified toolbar sets the window's buttons level with the
         // page's title, as The Loop's are.
@@ -136,7 +137,6 @@ struct SettingsRoot: View {
         .background(LoopLook.page)
         .background(SettingsBackKeys(back: model.back))
         .modifier(SettingsNoFocusRings())
-        .loopDark()
         .ignoresSafeArea()
     }
 }

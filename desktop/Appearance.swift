@@ -1,7 +1,7 @@
 import Cocoa
 
-/// Light or dark for Lasso's own menu, suggestions and windows, chosen in
-/// Settings. System follows macOS.
+/// Light or dark for Lasso's menu, suggestions and Settings, chosen in
+/// Settings. System follows macOS. The Loop and Document Check stay dark.
 enum AppearancePreference: String, CaseIterable {
     case system, light, dark
 

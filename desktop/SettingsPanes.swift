@@ -94,7 +94,7 @@ struct SettingsGeneralPage: View {
                     .help(model.insertion.explanation)
             }
             SettingsGroup(footer: "For folders without a colour of their own.") {
-                SettingsInfoRow(title: "Folder Colour") { SettingsSwatches(model: model) }
+                SettingsInfoRow(title: "Default Folder Colour") { SettingsSwatches(model: model) }
             }
         }
     }
