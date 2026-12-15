@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { MemoryBudget } from '../src/cache.js';
 import { TableIndex, writeTable } from '../src/dependencies/table-index.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 // More tables than a keystroke in a large research folder touches (66 there).
 const TABLES = 80;
@@ -12,7 +13,7 @@ const ROWS = 200;
 
 function sandbox(t) {
   const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-table-map-cache-')));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  removeAtExit(directory);
   return directory;
 }
 

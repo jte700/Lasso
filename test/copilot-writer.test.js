@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { commandFor } from '../src/writing/cli-writer.js';
 import { findCopilot } from '../src/writing/copilot.js';
-import { hangUp, launcher, logged, writerLibrary, written as writtenBy } from './fixtures/writer-library.js';
+import { hangUp, launcher, logged, wasStopped, writerLibrary, written as writtenBy } from './fixtures/writer-library.js';
 
 const FAKE_COPILOT = fileURLToPath(new URL('./fixtures/fake-copilot.mjs', import.meta.url));
 
@@ -85,7 +85,7 @@ test('a Copilot run that fails says why, in Copilot\'s name', async (t) => {
 
 test('closing the connection stops Copilot', async (t) => {
   const { base, runs } = await library(t);
-  assert.ok(await hangUp(base, 'copilot', () => runs().some((entry) => entry.stopped)), 'the run was stopped');
+  assert.ok(await hangUp(base, 'copilot', () => wasStopped(runs())), 'the run was stopped');
 });
 
 test('a tool npm installed as a Node script runs on Lasso\'s own Node', () => {
@@ -96,7 +96,8 @@ test('a tool npm installed as a Node script runs on Lasso\'s own Node', () => {
     const linked = path.join(directory, 'copilot');
     fs.symlinkSync(script, linked);
     assert.deepEqual(commandFor(linked), { command: process.execPath, prefix: [fs.realpathSync(script)] });
-    const shell = launcher(directory, FAKE_COPILOT, 'other');
+    const shell = path.join(directory, 'other');
+    fs.writeFileSync(shell, '#!/bin/sh\n', { mode: 0o755 });
     assert.deepEqual(commandFor(shell), { command: shell, prefix: [] });
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });

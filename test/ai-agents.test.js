@@ -16,6 +16,7 @@ import { appendToSpool, hookReply, spoolLines } from '../src/cli/ai-hook.js';
 import { HOOK_TARGETS, runHooksCommand } from '../src/cli/ai-hooks-install.js';
 import { agentForModel } from '../src/provenance/ai-agents.js';
 import { agentActor } from '../src/provenance/marks.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 const BEFORE = '# Pump trial\n\nThe pump ran for six hours.\n';
 const AFTER = `${BEFORE}The flow rate held at 4.2 L/min throughout.\n`;
@@ -186,7 +187,7 @@ test('Lasso\'s hook answers each tool the way it lets the action go on unchanged
 /** A home folder holding the settings folders of the tools named. */
 function home(t, tools) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-home-'));
-  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  removeAtExit(folder);
   for (const tool of tools) fs.mkdirSync(path.join(folder, tool), { recursive: true });
   return folder;
 }

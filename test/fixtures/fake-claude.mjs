@@ -31,7 +31,7 @@ if (process.env.FAKE_CLAUDE_REJECT_FLAGS && argv.includes('--effort')) {
   process.exit(1);
 }
 const option = (name) => argv[argv.indexOf(name) + 1];
-log({ args: argv });
+log({ args: argv, pid: process.pid });
 process.on('SIGTERM', () => { log({ stopped: true }); process.exit(143); });
 
 let prompt = '';

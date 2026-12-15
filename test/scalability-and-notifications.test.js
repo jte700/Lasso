@@ -9,6 +9,7 @@ import { openDatabase } from '../src/db.js';
 import { fairDirectoryBudgets, MAX_LOOP_REVIEW } from '../src/loop/service.js';
 import { recentHistory, MAX_HISTORY_ENTRIES } from '../src/loop/history.js';
 import { linkReviewItems } from '../src/loop/review.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 function tempDir(prefix = 'lasso-scale-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -27,7 +28,7 @@ async function httpJson(baseUrl, pathname, { method = 'GET', body = null } = {})
 test('Migration 039 installs scalability indexes and notification dismissal table idempotently', async (t) => {
   // Arrange
   const dataDir = tempDir('lasso-mig38-');
-  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  removeAtExit(dataDir);
   const app = createApplication({ dataDir, watchProjects: false });
   t.after(() => app.close());
 
@@ -91,7 +92,7 @@ test('POST /api/workspace/directories/batch pauses and resumes multiple director
     fs.writeFileSync(path.join(dir, `note-${n}.txt`), `Metric ${n} is ${n * 100}.\n`);
     return dir;
   });
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  removeAtExit(root);
   const app = createApplication({ dataDir, watchProjects: false });
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
@@ -138,7 +139,7 @@ test('Loop review capping, pagination, and persisted notification dismissal work
   const folder = path.join(root, 'project');
   fs.mkdirSync(folder, { recursive: true });
   fs.writeFileSync(path.join(folder, 'readme.txt'), 'Alpha value is 42.\n');
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  removeAtExit(root);
   const app = createApplication({ dataDir, watchProjects: false });
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
@@ -202,7 +203,7 @@ test('AI_RECORD events do not starve Recent Changes past MAX_HISTORY_ENTRIES', a
   const folder = path.join(root, 'project');
   fs.mkdirSync(folder, { recursive: true });
   fs.writeFileSync(path.join(folder, 'doc.txt'), 'Initial line\n');
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  removeAtExit(root);
   const app = createApplication({ dataDir, watchProjects: false });
   t.after(() => app.close());
 
@@ -246,7 +247,7 @@ test('AI_RECORD events do not starve Recent Changes past MAX_HISTORY_ENTRIES', a
 test('compareScan rename matching handles 1,000 moved files in linear time', async (t) => {
   // Arrange
   const dataDir = tempDir('lasso-rename-');
-  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  removeAtExit(dataDir);
   const app = createApplication({ dataDir, watchProjects: false });
   t.after(() => app.close());
   const previousFiles = [];

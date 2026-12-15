@@ -16,6 +16,7 @@ import { createApplication } from '../src/server.js';
 import { biffFormula, biffLabelSst, sampleLegacyXls } from './fixtures/legacy-xls.js';
 import { textPdf } from './fixtures/pdf.js';
 import { storedZip } from './fixtures/workbook.js';
+import { launcher } from './fixtures/writer-library.js';
 
 const FAKE_CODEX = fileURLToPath(new URL('./fixtures/fake-codex.mjs', import.meta.url));
 const me = { id: 'human:desktop', displayName: 'Desktop', actorType: 'HUMAN_SELF' };
@@ -44,13 +45,12 @@ function folder(t, { reply = null } = {}) {
   fs.writeFileSync(path.join(root, 'backoff.ts'), CODE);
   fs.writeFileSync(path.join(root, 'statement.xlsx'), statement(4000));
   fs.writeFileSync(path.join(root, 'crew.csv'), 'Name,Hours\nAda,8\nBo,6\n');
-  const launcher = path.join(sandbox, 'codex');
-  fs.writeFileSync(launcher, `#!/bin/sh\nexec "${process.execPath}" "${FAKE_CODEX}" "$@"\n`, { mode: 0o755 });
+  const codexPath = launcher(sandbox, FAKE_CODEX, 'codex');
   const replyFile = path.join(sandbox, 'reply.json');
   if (reply) fs.writeFileSync(replyFile, JSON.stringify(reply));
   const before = process.env.FAKE_CODEX_REPLY_FILE;
   process.env.FAKE_CODEX_REPLY_FILE = replyFile;
-  const app = createApplication({ dataDir: path.join(sandbox, 'history'), watchProjects: false, codexPath: launcher });
+  const app = createApplication({ dataDir: path.join(sandbox, 'history'), watchProjects: false, codexPath });
   t.after(async () => {
     await app.close();
     if (before === undefined) delete process.env.FAKE_CODEX_REPLY_FILE; else process.env.FAKE_CODEX_REPLY_FILE = before;

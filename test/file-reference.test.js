@@ -7,6 +7,7 @@ import { createApplication } from '../src/server.js';
 import { fileReferenceMatch } from '../src/dependencies/file-reference.js';
 import { currentClauseStart } from '../src/dependencies/service.js';
 import { bracketPart } from './fixtures/step-models.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 const actor = { id: 'human:file-reference', displayName: 'File reference test', actorType: 'HUMAN_SELF' };
 const label = (object, typed) => fileReferenceMatch(object, typed)?.label ?? null;
@@ -137,7 +138,7 @@ test('a file named in one work directory is not buried by suggestions from anoth
   const app = await workspace(t);
   // Another directory's data matches the same words ("data", "dictionary").
   const other = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-file-reference-other-'));
-  t.after(() => fs.rmSync(other, { recursive: true, force: true }));
+  removeAtExit(other);
   fs.writeFileSync(path.join(other, 'Data-Dictionary.csv'), 'Variable,Meaning\nArea m2,Floor area in square metres\n');
   fs.writeFileSync(path.join(other, 'Room-Schedule.csv'), 'Room,Area m2\nKitchen,12\nStudy,9\n');
   await app.workspace.add([fs.realpathSync(other)], actor);
@@ -163,7 +164,7 @@ test('sentences end at punctuation and a space, not inside names, numbers or abb
 test('a variable matched on as many words beats a file named the same in plain words', async t => {
   const app = await workspace(t);
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-file-reference-data-'));
-  t.after(() => fs.rmSync(data, { recursive: true, force: true }));
+  removeAtExit(data);
   fs.writeFileSync(path.join(data, 'blood_pressure.csv'), 'Patient,Systolic blood pressure,Diastolic blood pressure\nP1,121,80\nP2,134,86\n');
   fs.writeFileSync(path.join(data, 'Net-Income.csv'), 'Month,Net income\nJanuary,1200\nFebruary,1350\n');
   fs.writeFileSync(path.join(data, 'notes.md'), '# Salt intake and blood pressure in adults\n\nNotes.\n');

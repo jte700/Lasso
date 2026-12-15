@@ -11,6 +11,7 @@ import { createConfig } from '../src/config.js';
 import { openDatabase } from '../src/db.js';
 import { BlobReleasedError } from '../src/history/errors.js';
 import { anchorForSpan } from '../src/dependencies/service.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 const actor = { id: 'human:retention', displayName: 'Retention', actorType: 'HUMAN_SELF' };
 const agent = { id: 'agent:retention', displayName: 'Retention agent', actorType: 'AI_AGENT' };
@@ -39,7 +40,7 @@ function library(t, overrides = {}) {
   const app = createApplication({ dataDir: path.join(sandbox, 'history'), watchProjects: false, ...overrides });
   t.after(async () => {
     await app.close();
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    removeAtExit(sandbox);
   });
   const imported = app.timeline.importProject(folder, actor, { watch: false });
   app.dependencies.ensureIndex(imported.project.id);
@@ -553,7 +554,7 @@ test('Applying a proposal whose bytes are gone fails with a clear message', (t) 
 test('A store from before released blobs were recorded upgrades cleanly', (t) => {
   // Arrange: a store at migration 26, holding a folder's history.
   const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-released-blobs-migration-')));
-  t.after(() => fs.rmSync(sandbox, { recursive: true, force: true }));
+  removeAtExit(sandbox);
   const databasePath = path.join(sandbox, 'timeline.sqlite');
   const legacy = new DatabaseSync(databasePath);
   for (const name of fs.readdirSync('migrations').sort().filter((name) => Number(name.split('_')[0]) < 27)) {

@@ -11,6 +11,7 @@ import { createApplication } from '../src/server.js';
 import { createConfig } from '../src/config.js';
 import { BlobStore, RECENT_TOUCH_WINDOW_MS } from '../src/history/blob-store.js';
 import { COMPACTION_BATCH_BYTES, COMPACTION_BATCH_MS } from '../src/history/blob-compaction.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 const actor = { id: 'human:compaction', displayName: 'Compaction', actorType: 'HUMAN_SELF' };
 const agent = { id: 'agent:compaction', displayName: 'Compaction agent', actorType: 'AI_AGENT' };
@@ -298,7 +299,7 @@ test('The decompress command turns every compressed version back into a raw one,
 test('Temporary files a stopped store left behind are cleared from its folders', (t) => {
   // Arrange: an hour-old temporary file of each kind, and a fresh one, where the next blob goes.
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-blob-temporaries-')));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  removeAtExit(root);
   const bytes = Buffer.from(ledger(3));
   const hash = sha256(bytes);
   const folder = path.join(root, hash.slice(0, 2));

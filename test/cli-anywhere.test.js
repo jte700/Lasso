@@ -12,12 +12,13 @@ import { pdfInformation } from '../src/cli/embedded-facts.js';
 import { renderAnywhereBlame, renderAnywhereDiff, renderWhence } from '../src/cli/anywhere-views.js';
 import { createPainter } from '../src/cli/style.js';
 import { writeZip } from '../src/dependencies/zip-archive.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 const plain = createPainter('none');
 
 function sandbox(t) {
   const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-anywhere-')));
-  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  removeAtExit(folder);
   const write = (relative, content) => {
     const file = path.join(folder, relative);
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -59,7 +60,7 @@ const docx = ({ creator, lastSavedBy, body }) => writeZip([
   { name: 'word/document.xml', content: Buffer.from(`<w:document><w:body>${body}</w:body></w:document>`) },
 ]);
 
-test('whence reads where a file outside every library came from, its copies and names like it', async (t) => {
+test('whence reads where a file outside every library came from, its copies and names like it', { skip: process.platform === 'win32' && 'Spotlight answers in macOS paths' }, async (t) => {
   // Arrange
   const { folder, write } = sandbox(t);
   const clip = write('Rotated/clip_rotated.mov', 'the rotated clip');
@@ -96,7 +97,7 @@ test('whence reads where a file outside every library came from, its copies and 
   assert.match(lines, /Names like it/);
 });
 
-test('whence finds a bare file name with Spotlight when it is not in the folder it was asked from', async (t) => {
+test('whence finds a bare file name with Spotlight when it is not in the folder it was asked from', { skip: process.platform === 'win32' && 'Spotlight answers in macOS paths' }, async (t) => {
   // Arrange
   const { folder, write } = sandbox(t);
   const file = write('Deep/Inside/report.csv', 'a,b\n1,2\n');
@@ -257,7 +258,7 @@ test('without a Lasso library the CLI answers on the spot and writes nothing', a
   assert.deepEqual(fs.readdirSync(folder), ['report.csv']);
 });
 
-test('a path dragged in from Finder reads whole, and a file dropped in alone says where it came from', async (t) => {
+test('a path dragged in from Finder reads whole, and a file dropped in alone says where it came from', { skip: process.platform === 'win32' && 'a Windows path uses the backslashes Finder escapes with' }, async (t) => {
   // Arrange
   const { folder, write } = sandbox(t);
   write('BEaTS Lab/clip one.mov', 'clip');

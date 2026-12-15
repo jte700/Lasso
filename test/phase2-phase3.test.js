@@ -15,12 +15,13 @@ import { isEncryptedEnvelope, openSecretJson, sealSecretJson } from '../src/secr
 import { RecordIdentity } from '../src/provenance/record-identity.js';
 import { WORKSPACE_PAGE_HEADERS } from '../src/http/request-guard.js';
 import { readBody, withinRateLimit } from '../website/api/_waitlist-store.mjs';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 const actor = { id: 'human:test', displayName: 'Test User', actorType: 'HUMAN_SELF' };
 
 function makeTempDir(t, prefix = 'lasso-p23-') {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  removeAtExit(dir);
   return dir;
 }
 

@@ -8,13 +8,14 @@ import { DatabaseSync } from 'node:sqlite';
 import { createApplication } from '../src/server.js';
 import { SHAPE_ROWS, TAIL_ROWS, TableWriter, rowTerms, shapeOf, writeTable } from '../src/dependencies/table-index.js';
 import { normalizedRowSearch } from '../src/dependencies/row-names.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 const actor = { id: 'human:table-storage', displayName: 'Table storage', actorType: 'HUMAN_SELF' };
 const WARDS = 4_000;
 
 function sandbox(t) {
   const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-table-storage-')));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  removeAtExit(directory);
   return directory;
 }
 

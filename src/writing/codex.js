@@ -18,6 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { sanitizedChildEnv } from '../secrets.js';
+import { commandFor } from './cli-writer.js';
 
 // Features that must stay disabled so a prompt injection or third-party plugin
 // cannot run shell commands, hooks, or browse the web through the writer CLI.
@@ -163,7 +164,8 @@ export class CodexAppServer {
   }
 
   async launch(codex, flags) {
-    const child = spawn(codex, ['app-server', ...flags], { cwd: this.workingDirectory, env: sanitizedChildEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
+    const { command, prefix } = commandFor(codex);
+    const child = spawn(command, [...prefix, 'app-server', ...flags], { cwd: this.workingDirectory, env: sanitizedChildEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
     this.child = child;
     let stderr = '';
     child.stderr.on('data', (chunk) => { stderr = `${stderr}${chunk}`.slice(-2000); });

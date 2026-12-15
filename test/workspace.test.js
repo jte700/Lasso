@@ -7,6 +7,7 @@ import { performance } from 'node:perf_hooks';
 import { PassThrough } from 'node:stream';
 import { setImmediate as yieldTurn } from 'node:timers/promises';
 import { createApplication } from '../src/server.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 const actor = { id: 'human:workspace-test', displayName: 'Workspace test', actorType: 'HUMAN_SELF' };
 
@@ -485,7 +486,7 @@ test('a folder that was unavailable at startup comes back on its own when it rea
   const [root] = state.roots;
   const away = path.join(path.dirname(path.dirname(root)), `away-${path.basename(root)}-${process.pid}`);
   fs.renameSync(root, away);
-  t.after(() => fs.rmSync(away, { recursive: true, force: true }));
+  removeAtExit(away);
   const app = await state.restart(false);
   await app.workspace.restore();
   assert.equal(app.workspace.state().activeProjectIds.length, 0);

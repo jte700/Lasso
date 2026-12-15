@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createApplication } from '../src/server.js';
 import { CitedText, citedPieces } from '../src/writing/cited-text.js';
 import { WritingSources } from '../src/writing/source-tools.js';
+import { launcher } from './fixtures/writer-library.js';
 
 const actor = { id: 'human:ai-writing', displayName: 'AI writing', actorType: 'HUMAN_SELF' };
 const FAKE_CODEX = fileURLToPath(new URL('./fixtures/fake-codex.mjs', import.meta.url));
@@ -22,11 +23,7 @@ function writeProject(root) {
 }
 
 // A stand-in Codex the server can start: this Node running the scripted app server.
-function fakeCodex(sandbox) {
-  const launcher = path.join(sandbox, 'codex');
-  fs.writeFileSync(launcher, `#!/bin/sh\nexec "${process.execPath}" "${FAKE_CODEX}" "$@"\n`, { mode: 0o755 });
-  return launcher;
-}
+const fakeCodex = (sandbox) => launcher(sandbox, FAKE_CODEX, 'codex');
 
 /** A library with the Harbour folder and a second one, served with the stand-in Codex. */
 async function library(t, { environment = {}, ...overrides } = {}) {
@@ -223,7 +220,11 @@ test('closing the connection stops the writer', async (t) => {
   // Read until the writer's first words arrive, then hang up.
   const reader = response.body.getReader();
   let received = '';
-  while (!received.includes('"Starting"')) received += new TextDecoder().decode((await reader.read()).value);
+  while (!received.includes('"Starting"')) {
+    const { done, value } = await reader.read();
+    assert.ok(!done, `the writer ended before its first words: ${received}`);
+    received += new TextDecoder().decode(value);
+  }
   stop.abort();
   for (let waited = 0; waited < 100 && !requests().some((entry) => entry.method === 'turn/interrupt'); waited += 1) {
     await new Promise((resolve) => setTimeout(resolve, 20));

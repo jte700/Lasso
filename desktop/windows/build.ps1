@@ -73,13 +73,17 @@ try {
     if (-not $SkipTests) {
         if ($Architecture -ne $HostArchitecture) { throw 'Cross-architecture packaging requires -SkipTests; validate that artifact on a native Windows machine before release.' }
         if (-not $SkipServerTests) {
-            Copy-Item (Join-Path $Root 'test') -Destination $App -Recurse
-            Push-Location $App
+            # From the checkout, as on a Mac: the tests also use the website's
+            # functions, scripts and development packages the app never carries.
+            # A test file that leaves something running is ended with its tests,
+            # so it cannot hold up the files after it.
+            Push-Location $Root
             try {
-                & $Node --disable-warning=ExperimentalWarning --test
+                & $Node $NpmCli ci --no-audit --no-fund
+                Assert-Exit 'Installing development dependencies'
+                & $Node --disable-warning=ExperimentalWarning --test --test-force-exit
                 Assert-Exit 'Application tests'
             } finally { Pop-Location }
-            Remove-Item (Join-Path $App 'test') -Recurse -Force
         }
         & dotnet run --project (Join-Path $PSScriptRoot 'Assist/tests/Lasso.Assist.LogicTests.csproj') --configuration $Configuration
         Assert-Exit 'Windows assist logic tests'

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApplication } from '../src/server.js';
 import { createShareHandlers } from '../website/api/_lib/shares.mjs';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 function memoryStore() {
   const values = new Map();
@@ -221,7 +222,7 @@ test('upgrading the earlier sharing migration preserves management keys and inst
   const { DatabaseSync } = await import('node:sqlite');
   const { openDatabase } = await import('../src/db.js');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-sharing-upgrade-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  removeAtExit(root);
   const databasePath = path.join(root, 'history.sqlite');
   let db = new DatabaseSync(databasePath);
   for (const file of fs.readdirSync('migrations').sort().filter(file => Number(file.split('_')[0]) <= 26)) {

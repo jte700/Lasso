@@ -176,7 +176,8 @@ test('the REST API refuses requests without its token, from web pages, or addres
   assert.equal(allowed.status, 200);
   assert.equal((await allowed.json()).items[0].text, 'import json');
   assert.equal(second, null, 'one server per library');
-  assert.equal(fs.statSync(discoveryPath(dataDir)).mode & 0o777, 0o600, 'the token file is readable by its owner only');
+  // Windows keeps no such modes: the person's own AppData folder is theirs alone.
+  if (process.platform !== 'win32') assert.equal(fs.statSync(discoveryPath(dataDir)).mode & 0o777, 0o600, 'the token file is readable by its owner only');
   assert.equal(served.url.startsWith('http://127.0.0.1:'), true);
 });
 

@@ -8,6 +8,7 @@ import { createApplication } from '../src/server.js';
 import { anchorForSpan } from '../src/dependencies/service.js';
 import { INDEX_VERSION } from '../src/dependencies/constants.js';
 import { BRACKET, bracketPart, fixtureAssembly } from './fixtures/step-models.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 const actor = { id: 'human:cad-reviewer', displayName: 'CAD reviewer', actorType: 'HUMAN_SELF' };
 
@@ -377,7 +378,7 @@ test('naming a part before a measurement word offers only that part\'s measureme
   const app = await typingWorkspace(t);
   // Another model with straight edges of its own sits in a second work directory.
   const other = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-step-other-'));
-  t.after(() => fs.rmSync(other, { recursive: true, force: true }));
+  removeAtExit(other);
   fs.copyFileSync(new URL('./fixtures/drawings/nist_ctc_01_asme1_rd.stp', import.meta.url), path.join(other, 'nist_ctc_01_asme1_rd.stp'));
   await app.workspace.add([fs.realpathSync(other)], actor);
   assert.ok((await typed(app, 'The length')).claims[0].candidates.some(candidate => candidate.path.startsWith('nist')),
@@ -396,7 +397,7 @@ test('a file spelled out after a linked part is offered even when the file is in
   const app = await typingWorkspace(t);
   const { accepted, pendingDependencies } = await acceptName(app, 'The brack', 'Bracket');
   const other = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-step-ledger-'));
-  t.after(() => fs.rmSync(other, { recursive: true, force: true }));
+  removeAtExit(other);
   fs.writeFileSync(path.join(other, 'Income-Statement.csv'), 'Line,Amount\nRevenue,1200\n');
   await app.workspace.add([fs.realpathSync(other)], actor);
   const text = `${accepted} is shown next to Income-Statement.cs`;

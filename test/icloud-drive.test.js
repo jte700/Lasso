@@ -6,11 +6,12 @@ import path from 'node:path';
 import { application, network, settled } from './fixtures/connections.js';
 import { macPlaceholders } from '../src/history/cloud-placeholders.js';
 import { scanDirectory } from '../src/history/scanner.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 /** A folder standing in for iCloud Drive, holding the files given by name. */
 function folderWith(t, files) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-icloud-'));
-  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  removeAtExit(folder);
   for (const [name, text] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(folder, name)), { recursive: true });
     fs.writeFileSync(path.join(folder, name), text);

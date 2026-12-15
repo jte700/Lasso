@@ -11,6 +11,7 @@ import { offeredShareScopes } from '../src/sharing/object-share.js';
 import { refusalReason, requiresApiAuth } from '../src/http/request-guard.js';
 import { WritingSources } from '../src/writing/source-tools.js';
 import { appendToSpool, spoolLines } from '../src/cli/ai-hook.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 const ACTOR = { id: 'owner', displayName: 'Owner', actorType: 'HUMAN_SELF' };
 
@@ -119,7 +120,7 @@ test('ai-hook ignores ancestor cwds and secret files, and enforces private permi
   const library = path.join(parent, 'library');
   fs.mkdirSync(followed);
   fs.mkdirSync(library);
-  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  removeAtExit(parent);
 
   const app = createApplication({ dataDir: library, watchProjects: false, syncConnections: false });
   app.timeline.importProject(followed, ACTOR, { watch: false });
@@ -137,6 +138,9 @@ test('ai-hook ignores ancestor cwds and secret files, and enforces private permi
   appendToSpool(library, { event: 'test' });
   const dirMode = fs.statSync(path.join(library, 'ai-hooks')).mode & 0o777;
   const fileMode = fs.statSync(path.join(library, 'ai-hooks', 'spool.jsonl')).mode & 0o777;
-  assert.equal(dirMode, 0o700);
-  assert.equal(fileMode, 0o600);
+  // Windows keeps no such modes.
+  if (process.platform !== 'win32') {
+    assert.equal(dirMode, 0o700);
+    assert.equal(fileMode, 0o600);
+  }
 });
