@@ -36,17 +36,49 @@ const KEPT_DECKS = 32;
 const isWordPath = (filePath) => /\.docx$/i.test(String(filePath ?? ''));
 
 /**
- * The document's pages as a PDF, or null for a file that has none.
+ * The document's pages as a PDF, or null for a file that has none. A deck's
+ * page N is its slide N, hidden ones included, since review pins and the share
+ * composer count slides; `slides` draws only those numbers, in that order.
  * @param {{path: string, content: Buffer, contentHash?: string}|null} file
+ * @param {{slides?: number[]|null}} [options]
  * @returns {Promise<Buffer|null>}
  */
-export async function buildPagePdf(file) {
+export async function buildPagePdf(file, { slides = null } = {}) {
   if (!file || !Buffer.isBuffer(file.content)) return null;
   if (/\.pdf$/i.test(file.path)) return file.content;
   const deck = isPresentationPath(file.path);
   if (!deck && !isWordPath(file.path)) return null;
-  const key = crypto.createHash('sha256').update(deck ? 'slides:' : 'docx:').update(file.content).digest('hex');
-  return cached(key, () => (deck ? slidePages(file.content, file.contentHash) : wordPages(file.content)));
+  const kind = deck ? `slides:${slides ? slides.join(',') : ''}:` : 'docx:';
+  const key = crypto.createHash('sha256').update(kind).update(file.content).digest('hex');
+  return cached(key, () => (deck ? slidePages(file.content, file.contentHash, slides) : wordPages(file.content)));
+}
+
+/**
+ * The slides a marked copy of a deck shows, and its strokes on the pages they
+ * become. Hidden slides are left out, except one someone drew on.
+ * @param {Buffer} content the deck
+ * @param {{page: number}[]} strokes numbered by slide
+ * @returns {{numbers: number[], strokes: {page: number}[]}}
+ */
+export function markedSlides(content, strokes) {
+  const drawnOn = new Set(strokes.map((stroke) => stroke.page));
+  const numbers = (readPresentation(content)?.slides ?? []).slice(0, MAX_SLIDES)
+    .filter((slide) => !slide.hidden || drawnOn.has(slide.number)).map((slide) => slide.number);
+  const pageOf = new Map(numbers.map((number, index) => [number, index + 1]));
+  return { numbers, strokes: strokes.filter((stroke) => pageOf.has(stroke.page))
+    .map((stroke) => ({ ...stroke, page: pageOf.get(stroke.page) })) };
+}
+
+/**
+ * The pages a marked copy is drawn on, and the request with its strokes numbered for them.
+ * @param {{path: string, content: Buffer, contentHash?: string}|null} file
+ * @param {{mode: string, strokes: {page: number}[]}} request
+ * @returns {Promise<{pages: Buffer|null, request: object}>}
+ */
+export async function buildMarkedPages(file, request) {
+  if (!Buffer.isBuffer(file?.content) || !isPresentationPath(file.path)) return { pages: await buildPagePdf(file), request };
+  const { numbers, strokes } = markedSlides(file.content, request.strokes);
+  return { pages: await buildPagePdf(file, { slides: numbers }), request: { ...request, strokes } };
 }
 
 async function withTemporary(work) {
@@ -159,15 +191,11 @@ export function slidePicture(content, number, contentHash = null) {
   return slidePictures(`${key}:${number}`, () => Promise.reject(new Error(`Slide ${number} couldn’t be drawn.`)));
 }
 
-/** Every visible slide as a page, made of the same pictures the card and composer show (skips hidden slides). */
-function slidePages(content, contentHash = null) {
+/** The slides asked for, or every slide, as pages made of the same pictures the card and composer show. */
+function slidePages(content, contentHash = null, only = null) {
   const count = Math.min(deckOf(content, contentHash).count, MAX_SLIDES);
-  if (!count) throw new Error('The presentation has no slides to show.');
-  const hiddenSlides = new Set(
-    (readPresentation(content)?.slides ?? []).filter((slide) => slide.hidden).map((slide) => slide.number),
-  );
-  const numbers = Array.from({ length: count }, (_, index) => index + 1).filter((number) => !hiddenSlides.has(number));
-  if (!numbers.length) throw new Error('The presentation has no visible slides to show.');
+  const numbers = only ?? Array.from({ length: count }, (_, index) => index + 1);
+  if (!numbers.length) throw new Error('The presentation has no slides to show.');
   drawUnkept(content, numbers, contentHash);
   return withTemporary(async (temporary) => {
     const pictures = await Promise.all(numbers.map((number) => slidePicture(content, number, contentHash).catch(() => null)));

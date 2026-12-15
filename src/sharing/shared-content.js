@@ -3,13 +3,13 @@
 // slide's picture, or the whole document, by the link's scope. The public page
 // and the exported excerpt read the same content.
 
-import { buildFullShareDocument, buildSharedExcerpt, buildSharedPassage, buildSlideShareDocument, usesStructuredLayout, detectsCsvDelimiter } from './share-preview.js';
+import { buildFullShareDocument, buildSharedExcerpt, buildSharedPassage, buildSlideShareDocument, usesStructuredLayout, detectsCsvDelimiter, leavesOutHidden } from './share-preview.js';
 import { fullTextLayout } from './text-layout.js';
 import { isMarkdownPath } from './markdown.js';
 import { redactModelPlan } from './model-redaction.js';
 import { citedPartModel } from './cited-part.js';
 import { buildSafePdf, markedPdfRequest, pdfShareRequest } from './pdf-share.js';
-import { buildPagePdf, slideCount, slidePicture } from './document-pages.js';
+import { buildMarkedPages, slideCount, slidePicture } from './document-pages.js';
 import { isPresentationPath } from '../dependencies/presentation-extraction.js';
 import { buildRedactedImage, isImagePath } from './image-share.js';
 
@@ -40,7 +40,8 @@ export function sharedContentReader({ timeline, dependencies }) {
       const marked = markedPdfRequest(resolved);
       if (marked) {
         try {
-          const content = await buildSafePdf(await buildPagePdf(sourceFile), marked);
+          const { pages, request } = await buildMarkedPages(sourceFile, marked);
+          const content = await buildSafePdf(pages, request);
           return { preview: null, document: content && { kind: 'pdf', safe: true, marked: true, page: 1, location: '',
             fileUrl: `/d/${encodeURIComponent(resolved.share.token)}/source`, content } };
         } catch (error) {
@@ -98,7 +99,8 @@ export function sharedContentReader({ timeline, dependencies }) {
           ?? (resolved.share.accessScope === 'REDACTED'
             ? buildFullShareDocument(sourceFile, {
               structuredLayout: usesStructuredLayout(resolved.share.redactions, fullTextLayout(resolved.internal.filePath)),
-              detectCsvDelimiter: detectsCsvDelimiter(resolved.share.redactions) })
+              detectCsvDelimiter: detectsCsvDelimiter(resolved.share.redactions),
+              excludeHidden: leavesOutHidden(resolved.share.redactions) })
             // The original is downloadable in this scope, so Markdown can be read in full.
             : isMarkdownPath(resolved.internal.filePath) ? buildFullShareDocument(sourceFile) : null);
         if (resolved.share.accessScope === 'DOCUMENT' && /\.pdf$/i.test(resolved.internal.filePath)) {

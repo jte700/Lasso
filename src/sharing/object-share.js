@@ -157,6 +157,11 @@ export class ObjectShareService {
         storedRedactions = storedRedactions.map(entry => entry.kind === 'CELL' ? { ...entry, delimiter: ';' } : entry);
       }
     }
+    // A workbook's cells are counted as the composer shows them, without its
+    // hidden sheets, rows and columns. Unmarked ones were counted with them.
+    if (/\.xlsx?$/i.test(version.path ?? '')) {
+      storedRedactions = storedRedactions.map(entry => entry.kind === 'CELL' ? { ...entry, visibleOnly: true } : entry);
+    }
 
     const context = shareContext(citedIn, nearbyRows);
     const normalizedActor = actor?.id ? actor : { id: 'human-self:local', displayName: 'Local user', actorType: 'HUMAN_SELF' };

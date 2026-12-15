@@ -26,6 +26,12 @@ export function detectsCsvDelimiter(redactions = []) {
   return !redactions.some((entry) => entry.kind === 'CELL' && entry.delimiter !== ';');
 }
 
+/// Workbook cell redactions made before hidden sheets, rows and columns were
+/// left out count them, so they stay in what those redactions are drawn on.
+export function leavesOutHidden(redactions = []) {
+  return !redactions.some((entry) => entry.kind === 'CELL' && entry.visibleOnly !== true);
+}
+
 const FULL_TEXT_EXTENSIONS = new Set([
   '.md', '.mdx', '.qmd', '.rmd', '.rst', '.txt', '.tex', '.bib', '.ris', '.enw', '.nbib', '.log',
   '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.py', '.r', '.rb', '.go', '.rs', '.java',
