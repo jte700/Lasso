@@ -482,7 +482,8 @@ export function extractPdfPassages(buffer, { structure = false, layout: knownLay
     const shortHeadings = new Set();
     let current = [];
     const flush = () => { if (current.length) { blocks.push(current.join(' ')); oneLine.push(current.length === 1); } current = []; };
-    const lines = text.split('\n').map(line => line.trim());
+    // The Windows reader keeps the gaps between a table's columns; a line is found by its words.
+    const lines = text.split('\n').map(line => line.trim().replace(/\s+/g, ' '));
     let lineCursor = 0;
     let previousBox = null;
     // A caption opens a table: the next line is its header and the lines after it its rows, to the next gap.

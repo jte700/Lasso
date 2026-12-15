@@ -841,6 +841,7 @@ test('a PDF read for its structure reports headings and table rows with their ca
   // Arrange
   const { pdfFile, docxFile } = await import('../scripts/agent-eval/build.mjs');
   const { extractPdfPassages, extractDocxHeadings } = await import('../src/dependencies/document-extraction.js');
+  const { extractPortablePdfLayout } = await import('../src/dependencies/pdf-portable.js');
   const pdf = pdfFile('Field report', [[
     { heading: '2 Results' },
     { paragraph: 'Nitrate levels fell at every site after the buffer strips were planted.' },
@@ -862,5 +863,9 @@ test('a PDF read for its structure reports headings and table rows with their ca
     ['table-row', 'Upper weir 11.2 7.9'], ['table-row', 'Lower weir 9.8 8.1'],
     ['heading', '2 Results'], ['heading', '3 Limitations']]);
   assert.equal(extra.find((entry) => entry.selectedText === 'Upper weir 11.2 7.9').header, 'Site 2023 2024');
+  // The reader used off a Mac keeps the gaps between a table's columns, and finds the same lines.
+  const portable = extractPdfPassages(pdf, { structure: true, layout: extractPortablePdfLayout(pdf) });
+  assert.deepEqual(portable.filter((entry) => !['sentence', 'paragraph'].includes(entry.excerptType))
+    .map((entry) => [entry.excerptType, entry.selectedText]), extra.map((entry) => [entry.excerptType, entry.selectedText]));
   assert.deepEqual(extractDocxHeadings(memo), [{ line: 1, text: 'Summary' }, { line: 5, text: 'Next steps' }]);
 });
