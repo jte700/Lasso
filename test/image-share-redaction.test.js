@@ -32,6 +32,8 @@ async function sharedFolder(t, write) {
   return { app, project, base, share, objects: app.dependencies.objectsAt(project.id) };
 }
 
+// A Mac draws the redacted copy; nothing else Lasso runs on does yet.
+const native = process.platform === 'darwin';
 const near = (actual, expected) => actual.every((value, index) => Math.abs(value - expected[index]) <= 24);
 
 test('A picture is shared whole or redacted, never as a cited part', () => {
@@ -48,7 +50,7 @@ test('A 2D drawing is shared whole or redacted, never as a cited part', () => {
   assert.ok(offeredShareScopes('Bracket.step', {}).includes('INDEXED'), 'a 3D model keeps its cited part');
 });
 
-test('A redacted picture shows its masks burned into a fresh copy, and never the original', async (t) => {
+test('A redacted picture shows its masks burned into a fresh copy, and never the original', { skip: !native }, async (t) => {
   // Arrange
   const { base, objects, share } = await sharedFolder(t, (root) => fs.writeFileSync(path.join(root, 'Site.png'), photo()));
   const picture = objects.find((object) => object.path === 'Site.png');
@@ -84,7 +86,7 @@ test('A redacted picture shows its masks burned into a fresh copy, and never the
   assert.deepEqual(Buffer.from(await download.arrayBuffer()), bytes);
 });
 
-test('A blurred area of a picture carries none of its pixels', async (t) => {
+test('A blurred area of a picture carries none of its pixels', { skip: !native }, async (t) => {
   // Arrange
   const { base, objects, share } = await sharedFolder(t, (root) => fs.writeFileSync(path.join(root, 'Site.png'), photo()));
   const picture = objects.find((object) => object.path === 'Site.png');
@@ -101,7 +103,7 @@ test('A blurred area of a picture carries none of its pixels', async (t) => {
   }
 });
 
-test('A hosted redacted picture uploads the redacted copy as its only file', async (t) => {
+test('A hosted redacted picture uploads the redacted copy as its only file', { skip: !native }, async (t) => {
   // Arrange
   const { app, objects, share } = await sharedFolder(t, (root) => fs.writeFileSync(path.join(root, 'Site.png'), photo()));
   const picture = objects.find((object) => object.path === 'Site.png');
