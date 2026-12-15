@@ -12,9 +12,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { readZip, writeZip } from '../src/dependencies/zip-archive.js';
 import { locateSpans, readCarried, recordXml, withRecord } from '../src/provenance/carried-record.js';
+import { refusedWhileOpen } from '../src/provenance/record-stamps.js';
 import { recentHistory } from '../src/loop/history.js';
 import { aiLabels } from '../src/cli/ai-facts.js';
 import { body, docx, mac, part, savedInWord } from './fixtures/word-documents.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 const PASTED = 'The pump held a steady flow for six hours.';
 
@@ -93,6 +95,22 @@ test('Lasso waits while another program holds the document open, as Word does wh
   await new Promise((resolve) => holder.once('exit', resolve));
   await adel.stamp();
   assert.equal(readCarried(fs.readFileSync(adel.file('report.docx')))?.valid, true);
+});
+
+test('A write Windows refuses because the document is open is tried again; one refused for good is not', (t) => {
+  const library = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-ai-record-open-'));
+  removeAtExit(library);
+  const document = path.join(library, 'report.docx');
+  fs.writeFileSync(document, 'x');
+  const refused = (code) => Object.assign(new Error(code), { code });
+
+  assert.equal(refusedWhileOpen(refused('EPERM'), document, 'win32'), true);
+  assert.equal(refusedWhileOpen(refused('EBUSY'), document, 'win32'), true);
+  assert.equal(refusedWhileOpen(refused('ENOSPC'), document, 'win32'), false);
+  assert.equal(refusedWhileOpen(refused('EPERM'), document, 'darwin'), false, 'a Mac replaces open files, so a refusal is final');
+  fs.chmodSync(document, 0o444);
+  assert.equal(refusedWhileOpen(refused('EPERM'), document, 'win32'), false, 'a read-only document stays one');
+  fs.chmodSync(document, 0o644);
 });
 
 test('A Word document no AI wrote in is never written', async (t) => {
@@ -220,7 +238,7 @@ test('The record settings are read and changed through the server', async (t) =>
 test('A record goes into a bare package and reads back, and Word\'s own way of writing the part still verifies', async (t) => {
   const { RecordIdentity } = await import('../src/provenance/record-identity.js');
   const library = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-ai-record-unit-'));
-  t.after(() => fs.rmSync(library, { recursive: true, force: true }));
+  removeAtExit(library);
   const identity = new RecordIdentity({ dataDir: library });
   identity.update({ name: 'Zoë' });
   const payloadText = JSON.stringify({ format: 'lasso-ai-record', version: 1, signer: identity.signer(), marks: [], spans: [] })

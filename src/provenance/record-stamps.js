@@ -58,6 +58,18 @@ export function heldOpen(absolute) {
   });
 }
 
+const IN_USE = new Set(['EBUSY', 'EPERM', 'EACCES']);
+
+/**
+ * Whether a write failed because another program has the file open. Windows
+ * has no lsof to ask beforehand; it refuses to replace an open file instead.
+ * A file marked read-only is refused the same way, and waiting would not help it.
+ */
+export function refusedWhileOpen(error, absolute, platform = process.platform) {
+  if (platform !== 'win32' || !IN_USE.has(error?.code)) return false;
+  try { fs.accessSync(absolute, fs.constants.W_OK); return true; } catch { return false; }
+}
+
 export class RecordStamps {
   constructor({ db, timeline, authorship, settleMs }) {
     this.db = db;
@@ -122,7 +134,13 @@ export class RecordStamps {
     try { stat = fs.statSync(absolute); } catch { return 'skip'; }
     if (stat.size > LARGEST_STAMPED) return 'skip';
     if (Date.now() - stat.mtimeMs < this.settleMs) return 'wait';
-    const buffer = fs.readFileSync(absolute);
+    let buffer;
+    try {
+      buffer = fs.readFileSync(absolute);
+    } catch (error) {
+      if (refusedWhileOpen(error, absolute)) return 'wait';
+      throw error;
+    }
     if (hashBuffer(buffer) !== file.contentHash) return 'wait';
 
     const current = readCarried(buffer);
@@ -140,6 +158,7 @@ export class RecordStamps {
       fs.renameSync(temporary, absolute);
     } catch (error) {
       fs.rmSync(temporary, { force: true });
+      if (refusedWhileOpen(error, absolute)) return 'wait';
       throw error;
     }
     const at = new Date().toISOString();
