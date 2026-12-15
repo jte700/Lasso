@@ -616,6 +616,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let logs = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/Lasso/server.log")
         removeTypingLog(beside: logs)
+        IdentityCarryOver.quitOldLauncher()
         LaunchHelper.start()
 
         loopHotKey = GlobalHotKey(keyCode: kVK_ANSI_L, modifiers: Loop.modifiers, id: 1) { [weak self] in
@@ -1955,6 +1956,8 @@ struct LassoApp {
         #if BROWSER_GEOMETRY_TEST
         if BrowserGeometryRegression.run(arguments: CommandLine.arguments) { return }
         #endif
+        // Before anything reads a setting, the delegate's own properties included.
+        IdentityCarryOver.settings()
         // Held for the lifetime of run(), which only returns on quit.
         let delegate = AppDelegate()
         application.delegate = delegate

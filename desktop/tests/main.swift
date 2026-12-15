@@ -5420,6 +5420,25 @@ do {
               "the old keys are removed once carried over")
         renamed.removePersistentDomain(forName: renameSuite)
 
+        let oldSuite = "LassoOldIdentityCheck-\(UUID().uuidString)", newSuite = "LassoNewIdentityCheck-\(UUID().uuidString)"
+        let newIdentity = UserDefaults(suiteName: newSuite)!
+        newIdentity.setPersistentDomain(["Appearance": "light", "LoopPinnedDirectories": ["a", "b"], "AssistEnabled": true,
+                                         "AssistWasTrusted": true, "com.apple.WebPrivacy.Version": 3], forName: oldSuite)
+        newIdentity.set("dark", forKey: "Appearance")
+        IdentityCarryOver.settings(from: oldSuite, to: newIdentity, named: newSuite)
+        check(newIdentity.stringArray(forKey: "LoopPinnedDirectories") == ["a", "b"] && newIdentity.bool(forKey: "AssistEnabled"),
+              "settings kept under Lasso's old identifier carry over to its new one")
+        check(newIdentity.string(forKey: "Appearance") == "dark", "a setting already made under the new identifier is kept")
+        let carried = newIdentity.persistentDomain(forName: newSuite) ?? [:]
+        check(carried["AssistWasTrusted"] == nil && carried["com.apple.WebPrivacy.Version"] == nil,
+              "the old app's Accessibility approval and macOS's own keys do not carry over")
+        check(newIdentity.persistentDomain(forName: oldSuite)?.count == 5, "the old settings stay where they were")
+        newIdentity.removeObject(forKey: "LoopPinnedDirectories")
+        IdentityCarryOver.settings(from: oldSuite, to: newIdentity, named: newSuite)
+        check(newIdentity.object(forKey: "LoopPinnedDirectories") == nil, "settings carry over once, so one cleared later stays cleared")
+        newIdentity.removePersistentDomain(forName: oldSuite)
+        newIdentity.removePersistentDomain(forName: newSuite)
+
         let layout = LoopNetworkLayout.make(overview)
         let fileIDs = Set(layout.nodes.filter { $0.role == .file }.map(\.id))
         check(fileIDs == ["a", "b", "c"] && !layout.isStarter,
