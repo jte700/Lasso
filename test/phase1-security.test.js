@@ -19,6 +19,7 @@ import { Lexer } from '../src/review/pdf/syntax.js';
 import { createApplication } from '../src/server.js';
 import { createShareHandlers } from '../website/api/_lib/shares.mjs';
 import { isEncryptedEnvelope } from '../src/secrets.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 function minimalXlsx() {
   const workbook = `<?xml version="1.0" encoding="UTF-8"?>
@@ -205,7 +206,7 @@ test('database/blobs enforce private permissions and hosted share revoke_secret 
   const dataDir = path.join(sandbox, 'data');
   fs.mkdirSync(root);
   fs.writeFileSync(path.join(root, 'Budget.csv'), 'Metric,Value\nRevenue,4820\n');
-  t.after(() => fs.rmSync(sandbox, { recursive: true, force: true }));
+  removeAtExit(sandbox);
 
   const values = new Map();
   const run = async (commands) => commands.map(([op, key, ...args]) => {
@@ -230,9 +231,12 @@ test('database/blobs enforce private permissions and hosted share revoke_secret 
   t.after(() => app.close());
 
   const { project } = app.timeline.importProject(root, { id: 'owner', displayName: 'Owner', actorType: 'HUMAN_SELF' }, { watch: false });
-  assert.equal(fs.statSync(dataDir).mode & 0o777, 0o700);
-  assert.equal(fs.statSync(path.join(dataDir, 'timeline.sqlite')).mode & 0o777, 0o600);
-  assert.equal(fs.statSync(path.join(dataDir, 'blobs')).mode & 0o777, 0o700);
+  // Windows keeps no such modes.
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(dataDir).mode & 0o777, 0o700);
+    assert.equal(fs.statSync(path.join(dataDir, 'timeline.sqlite')).mode & 0o777, 0o600);
+    assert.equal(fs.statSync(path.join(dataDir, 'blobs')).mode & 0o777, 0o700);
+  }
 
   const cell = app.dependencies.objectsAt(project.id).find((o) => o.valueText === '4820');
   const share = await app.objectShares.createPublishedShare({

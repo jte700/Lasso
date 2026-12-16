@@ -32,7 +32,7 @@ export const READERS = Object.freeze([
   // 5: a row's dictionary units stay off its percentages, shares and counts.
   { id: 'table', version: 5, extract: 'table', accepts: (file) => ['table', 'spreadsheet'].includes(file.fileType) },
   // A PDF is read as a drawing when its pages are drawings, otherwise as a paper.
-  { id: 'pdf', version: 1, extract: 'file', accepts: (file) => file.fileType === 'pdf' },
+  { id: 'pdf', version: 2, extract: 'file', accepts: (file) => file.fileType === 'pdf' },
   // LandXML, and any .xml file, which may be a LandXML export. Before it had a
   // reader of its own it was read by the design reader, which still reads it.
   // 1: profiles, curves, stations, pipe routes, materials and slopes, structure

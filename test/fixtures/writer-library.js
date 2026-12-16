@@ -6,21 +6,37 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createApplication } from '../../src/server.js';
 
 const actor = { id: 'human:writer-tests', displayName: 'Writer tests', actorType: 'HUMAN_SELF' };
 
-/** A shell script at `directory/name` that runs `script` on this Node, as the server would find a tool. */
+/**
+ * A script at `directory/name` that runs `script` on this Node, as the server
+ * would find a tool: a shell script, or on Windows, which starts none, a
+ * Node script like those npm installs.
+ */
 export function launcher(directory, script, name) {
   fs.mkdirSync(directory, { recursive: true });
   const file = path.join(directory, name);
-  fs.writeFileSync(file, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(file, process.platform === 'win32'
+    ? `#!/usr/bin/env node\nimport(${JSON.stringify(pathToFileURL(script).href)});\n`
+    : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, { mode: 0o755 });
   return file;
 }
 
 /** The JSON lines a stand-in tool appended to `file`. */
 export function logged(file) {
   return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map((entry) => JSON.parse(entry)) : [];
+}
+
+/** Whether a run in a stand-in tool's log was stopped. Windows ends a program without a signal it could log, so there it is gone. */
+export function wasStopped(runs) {
+  if (process.platform !== 'win32') return runs.some((entry) => entry.stopped);
+  return runs.some((entry) => {
+    if (!entry.pid) return false;
+    try { process.kill(entry.pid, 0); return false; } catch { return true; }
+  });
 }
 
 /**

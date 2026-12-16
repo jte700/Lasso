@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findClaude } from '../src/writing/claude.js';
-import { hangUp, launcher as launch, logged, writerLibrary, written as writtenBy } from './fixtures/writer-library.js';
+import { hangUp, launcher as launch, logged, wasStopped, writerLibrary, written as writtenBy } from './fixtures/writer-library.js';
 
 const FAKE_CLAUDE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
 
@@ -114,7 +114,7 @@ test('a Claude Code that refuses a flag is started again without the optional on
 
 test('closing the connection stops Claude', async (t) => {
   const { base, runs } = await library(t);
-  assert.ok(await hangUp(base, 'claude', () => runs().some((entry) => entry.stopped)), 'the run was stopped');
+  assert.ok(await hangUp(base, 'claude', () => wasStopped(runs())), 'the run was stopped');
 });
 
 // A Claude Code installed system-wide would be found before the ones made here.

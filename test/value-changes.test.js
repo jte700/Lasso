@@ -16,7 +16,7 @@ const BUDGET = (total) => `Line,Amount\nRent,4200\nPayroll,${total}\nSoftware,95
 
 async function folder(t) {
   const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-value-changes-'));
-  const root = fs.realpathSync(sandbox) + '/Budget';
+  const root = path.join(fs.realpathSync(sandbox), 'Budget');
   fs.mkdirSync(root);
   fs.writeFileSync(path.join(root, 'budget.csv'), BUDGET('18400'));
   const app = createApplication({ dataDir: path.join(sandbox, 'history'), watchProjects: false });

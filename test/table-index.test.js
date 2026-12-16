@@ -9,6 +9,7 @@ import { largeWorkbook, workbook } from './fixtures/workbook.js';
 import { extractSpreadsheetTables, isLargeSpreadsheet, streamSpreadsheetRows } from '../src/dependencies/document-extraction.js';
 import { delimitedRows, parseDelimited } from '../src/history/diff.js';
 import { rowTerms } from '../src/dependencies/table-index.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 const actor = { id: 'human:table-index', displayName: 'Table index', actorType: 'HUMAN_SELF' };
 const provinces = ['Ontario', 'Quebec', 'Alberta', 'Manitoba', 'Nova Scotia', 'British Columbia'];
@@ -20,7 +21,7 @@ const deaths = (rows = ROWS, changed = () => null) => largeWorkbook('Deaths', ['
 
 function sandbox(t) {
   const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-table-index-')));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  removeAtExit(directory);
   return directory;
 }
 

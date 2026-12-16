@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createApplication } from '../src/server.js';
 import { nameFragmentEarnsCard, sharedWordsEarnCard } from '../src/dependencies/show-gate.js';
 import { matchKey, ownWordKeys } from '../src/dependencies/direct-match.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 // A ledger whose rows begin like everyday words ("Harbour" and "Happy",
 // "Cost" and "connection"), and notes whose sentences share everyday words
@@ -163,7 +164,7 @@ test('a name being typed in one folder is not outranked by passages in another t
   const other = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-show-gate-other-')), 'Notes');
   fs.mkdirSync(other);
   fs.writeFileSync(path.join(other, 'Minutes.txt'), 'The recorded figures were checked against the bank statement.\n');
-  t.after(() => fs.rmSync(path.dirname(other), { recursive: true, force: true }));
+  removeAtExit(path.dirname(other));
   await app.workspace.add([other], { id: 'system:show-gate', displayName: 'Show gate test', actorType: 'SYSTEM' });
 
   // Act

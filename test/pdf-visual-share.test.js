@@ -11,6 +11,7 @@ import { extractPdfFullText } from '../src/dependencies/document-extraction.js';
 import { shareDownloadOptions } from '../src/sharing/share-download.js';
 import { renderSharePage } from '../src/sharing/share-page.js';
 import { legacyCitedShare } from './fixtures/legacy-shares.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 const native = process.platform === 'darwin';
 const actor = { id: 'human:visual-pdf', displayName: 'PDF QA', actorType: 'HUMAN_SELF' };
@@ -74,7 +75,7 @@ test('an existing version 18 workspace gains PDF excerpts without changing pinne
 
 test('visual PDF copies remove the original text layer and limit excerpts to selected pages', { skip: !native }, async t => {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-visual-pdf-'));
-  t.after(() => fs.rmSync(temporary, { recursive: true, force: true }));
+  removeAtExit(temporary);
   const bytes = pdf();
   const mask = { kind: 'PDF', page: 1, x: .05, y: .04, width: .7, height: .08, effect: 'BLANK' };
   const redacted = await buildSafePdf(bytes, { mode: 'REDACTED', regions: [mask] });
@@ -98,7 +99,7 @@ test('visual PDF copies remove the original text layer and limit excerpts to sel
 
 test('rotated cropped PDF preserves orientation and applies raw crop-box coordinates', { skip: !native }, async t => {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-rotated-pdf-'));
-  t.after(() => fs.rmSync(temporary, { recursive: true, force: true }));
+  removeAtExit(temporary);
   const result = await buildSafePdf(pdf({ rotated: true }), { mode: 'REDACTED',
     regions: [{ page: 1, x: 0, y: 0, width: 1, height: .25, effect: 'BLANK' }] });
   const filename = path.join(temporary, 'rotated.pdf'); fs.writeFileSync(filename, result);

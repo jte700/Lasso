@@ -25,7 +25,7 @@ const finish = (exitCode) => {
 if (!argv.includes('-p')) process.exit(0);
 const option = (name) => argv[argv.indexOf(name) + 1];
 const prompt = option('-p');
-log({ args: argv, pluginDirOnly: process.env.COPILOT_PLUGIN_DIR_ONLY ?? null });
+log({ args: argv, pid: process.pid, pluginDirOnly: process.env.COPILOT_PLUGIN_DIR_ONLY ?? null });
 process.on('SIGTERM', () => { log({ stopped: true }); process.exit(143); });
 
 if (process.env.FAKE_COPILOT_SIGNED_OUT) {

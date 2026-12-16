@@ -16,6 +16,7 @@ import { numbersIn } from '../src/cli/provenance.js';
 import { runShell } from '../src/cli/shell.js';
 import { createPainter, strip, truncate, width } from '../src/cli/style.js';
 import { Screen } from './fixtures/screen.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 // No Spotlight, quarantine marks or git: these tests read only Lasso's record.
 const OFFLINE = Object.freeze({ platform: 'test', gitInstalled: false, run: () => null });
@@ -37,7 +38,7 @@ const MEMO = '# Q3 board memo\n\nRevenue reached 4,200,000 this quarter.\n\n'
  */
 function buildLibrary(t) {
   const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-cli-test-'));
-  t.after(() => fs.rmSync(sandbox, { recursive: true, force: true }));
+  removeAtExit(sandbox);
   const write = (relative, text) => {
     const file = path.join(sandbox, relative);
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -350,7 +351,7 @@ test('the shell opens with the mascot, runs a slash command, completes from the 
   assert.deepEqual(fs.readFileSync(path.join(library.sandbox, 'history'), 'utf8').trim().split('\n'), ['/blame Q3/Income-Statement.csv']);
 });
 
-test('a file name holding a carriage return, like a folder\'s Icon file, is drawn visibly inside the prompt box', async (t) => {
+test('a file name holding a carriage return, like a folder\'s Icon file, is drawn visibly inside the prompt box', { skip: process.platform === 'win32' && 'Windows allows no such file name' }, async (t) => {
   // Arrange: macOS names a folder's custom icon file "Icon" and a carriage return.
   const library = buildLibrary(t);
   await library.close();
@@ -498,18 +499,18 @@ test('the mascot and wordmark keep their shape without colour, and painted text 
 test('The terminal command starts as the Mac app carries it, with no pdf.js', (t) => {
   // Arrange: the app's copy of the server, whose node_modules hold only what build.sh bundles.
   const app = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-cli-bundle-'));
-  t.after(() => fs.rmSync(app, { recursive: true, force: true }));
+  removeAtExit(app);
   const root = path.resolve(import.meta.dirname, '..');
   for (const item of ['src', 'public', 'migrations', 'scripts', 'package.json']) fs.cpSync(path.join(root, item), path.join(app, item), { recursive: true });
   for (const dependency of ['web-ifc', 'polygon-clipping', 'robust-predicates', 'splaytree']) {
     fs.cpSync(path.join(root, 'node_modules', dependency), path.join(app, 'node_modules', dependency), { recursive: true });
   }
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-cli-home-'));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  removeAtExit(home);
   const env = { ...process.env, HOME: home };
   delete env.LASSO_DATA_DIR;
   const run = (...words) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(app, 'src/cli/main.js'),
-    '--no-color', ...words], { encoding: 'utf8', env });
+    '--no-color', ...words], { encoding: 'utf8', env, cwd: home });
 
   // Act
   const version = run('--version');
@@ -519,5 +520,5 @@ test('The terminal command starts as the Mac app carries it, with no pdf.js', (t
   assert.equal(version.status, 0, version.stderr);
   assert.match(version.stdout, /^lasso \d+\.\d+\.\d+/);
   assert.equal(whence.status, 0, whence.stderr);
-  assert.match(whence.stdout, /package\.json\s+not in your Lasso folders/);
+  assert.match(whence.stdout, /package\.json\s+read on the spot/, 'with no library there, the file is read where it is');
 });

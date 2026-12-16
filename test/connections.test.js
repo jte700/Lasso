@@ -84,7 +84,7 @@ test('a calendar feed is indexed as a connected app, listed apart from folders, 
 
   // The secret address stays out of the database and encrypted at rest in a 0600 file.
   const credentials = path.join(dataDir, 'connection-credentials.json');
-  assert.equal(fs.statSync(credentials).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(credentials).mode & 0o777, 0o600);
   const rawCredentials = fs.readFileSync(credentials, 'utf8');
   assert.doesNotMatch(rawCredentials, /calendar\.example\.com\/feed\.ics/);
   assert.match(JSON.stringify(openSecretJson(dataDir, rawCredentials)), /calendar\.example\.com\/feed\.ics/);
@@ -238,7 +238,7 @@ test('Outlook signs in through the browser with PKCE, reads mail and events, and
 });
 
 test('the HTTP routes list the catalog, refuse other sites, and finish sign-ins on the callback page', async (t) => {
-  const { app } = await application(t, async () => new Response('{}', { status: 500 }), { port: 0 });
+  const { app } = await application(t, async () => new Response('{}', { status: 500 }), { port: 0, platform: 'darwin' });
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   const listed = await (await fetch(`${base}/api/connections?native=1`)).json();

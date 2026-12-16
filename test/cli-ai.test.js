@@ -20,6 +20,7 @@ import { renderAnywhereBlame, renderAnywhereDiff, renderAnywhereLog, renderWhenc
 import { execute } from '../src/cli/commands.js';
 import { renderStatus } from '../src/cli/views.js';
 import { createPainter } from '../src/cli/style.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 const plain = createPainter('none');
 const OFFLINE = { platform: 'test', gitInstalled: false, run: () => null };
@@ -135,7 +136,7 @@ test('a ChatGPT answer pasted into a file is named in whence, log and status, an
 test('/hooks installs Lasso\'s hook in Claude Code\'s settings, says so, and takes it out again', async (t) => {
   // Arrange
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-hooks-home-'));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  removeAtExit(home);
   const context = { paint: plain, columns: 100, cwd: home, home, dataDir: null, call: async () => null };
 
   const settingsFile = path.join(home, '.claude', 'settings.json');
@@ -164,7 +165,7 @@ test('/hooks installs Lasso\'s hook in Claude Code\'s settings, says so, and tak
 test('git blame and whence mark the commits that name an AI as author or co-author, and never a person called Claude', async (t) => {
   // Arrange
   const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-cli-ai-git-')));
-  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  removeAtExit(folder);
   const git = (...args) => execFileSync('git', ['-C', folder, ...args], { stdio: 'pipe',
     env: { ...process.env, GIT_AUTHOR_NAME: 'Maya Chen', GIT_AUTHOR_EMAIL: 'maya@example.com', GIT_COMMITTER_NAME: 'Maya Chen',
       GIT_COMMITTER_EMAIL: 'maya@example.com' } });
@@ -231,7 +232,7 @@ const cbor = (text) => {
 test('whence reads the AI labels an image carries: its IPTC source type, Content Credentials and generation settings', async (t) => {
   // Arrange
   const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-cli-ai-labels-')));
-  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  removeAtExit(folder);
   const generated = path.join(folder, 'pump-render.png');
   fs.writeFileSync(generated, png([
     ['tEXt', 'parameters', 'a centrifugal pump on a lab bench, studio light\nSteps: 30, Sampler: Euler a, Seed: 1234'],
@@ -265,7 +266,7 @@ test('Content Credentials name a tool in claim generator info as well as in a cl
 test('a Software tag alone is not an AI label, and Content Credentials that name no AI sit under the file\'s own facts', async (t) => {
   // Arrange
   const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-cli-ai-plain-')));
-  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  removeAtExit(folder);
   const render = path.join(folder, 'protein.png');
   fs.writeFileSync(render, png([['tEXt', 'Software', 'PyMOL']]));
   const photo = path.join(folder, 'bench.jpg');

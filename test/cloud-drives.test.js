@@ -6,6 +6,7 @@ import path from 'node:path';
 import { application, network, settled } from './fixtures/connections.js';
 import { storedZip } from './fixtures/workbook.js';
 import { textPdf } from './fixtures/pdf.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 const docx = (text) => storedZip({
   'word/document.xml': `<?xml version="1.0"?><w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:body></w:document>`,
@@ -210,7 +211,7 @@ test('a cloud drive is a cloud connector, its files open at their web address, a
 
   // With a work directory beside it, each answer says where it came from.
   const local = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-local-'));
-  t.after(() => fs.rmSync(local, { recursive: true, force: true }));
+  removeAtExit(local);
   fs.writeFileSync(path.join(local, 'schedule.md'), '# Schedule\n\nThe crane lift was first set for Monday.\n');
   await app.workspace.add([local]);
   const asked = app.workspace.terminalRun('ask When does the crane lift move?', { id: 'human:test', displayName: 'Test', actorType: 'HUMAN_SELF' });

@@ -8,12 +8,13 @@ import { createApplication } from '../src/server.js';
 import { BlobStore } from '../src/history/blob-store.js';
 import { scanDirectory } from '../src/history/scanner.js';
 import { TextStore } from '../src/dependencies/text-store.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 const actor = { id: 'human:indexing-architecture', displayName: 'Indexing architecture', actorType: 'HUMAN_SELF' };
 
 function sandbox(t) {
   const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-indexing-')));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  removeAtExit(directory);
   return directory;
 }
 
@@ -62,7 +63,7 @@ test('scans skip installed packages, caches and environments of any name', (t) =
   });
   const environments = new Set();
   const files = scanDirectory(root, new BlobStore(path.join(root, '..', `blobs-${path.basename(root)}`)), { environments });
-  t.after(() => fs.rmSync(path.join(root, '..', `blobs-${path.basename(root)}`), { recursive: true, force: true }));
+  removeAtExit(path.join(root, '..', `blobs-${path.basename(root)}`));
   assert.deepEqual(files.map((file) => file.path).sort(), ['analysis/renv.lock', 'notes.md', 'src/model.py']);
   assert.deepEqual([...environments].sort(), ['env', 'tools/miniconda']);
 });

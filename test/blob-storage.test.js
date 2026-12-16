@@ -11,13 +11,14 @@ import { BLOB_CHUNK_BYTES, BlobStore, COMPRESS_MAX_BYTES, COMPRESS_MIN_BYTES, RA
 import { scanDirectory } from '../src/history/scanner.js';
 import { isCompressibleType } from '../src/history/file-types.js';
 import { MAX_IN_MEMORY_PART_BYTES } from '../src/dependencies/document-extraction.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 const actor = { id: 'human:blob-storage', displayName: 'Blob storage', actorType: 'HUMAN_SELF' };
 const sha256 = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 
 function sandbox(t) {
   const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-blob-storage-')));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  removeAtExit(directory);
   return directory;
 }
 

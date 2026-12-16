@@ -15,6 +15,7 @@ import { transaction } from '../src/db.js';
 import { anchorForSpan, EXTRACTOR_VERSION } from '../src/dependencies/service.js';
 import { TextStore } from '../src/dependencies/text-store.js';
 import { diffInternals } from '../src/history/diff.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 const maya = { id: 'human:maya', displayName: 'Maya Chen', actorType: 'HUMAN_SELF' };
 
@@ -417,7 +418,7 @@ test('A table edited before the re-read re-points a link whose cell did not move
 test('Stored PDF text survives a reader upgrade that did not change PDF reading', async (t) => {
   // Arrange: text a reader 8 build kept for a PDF.
   const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-reindex-text-'));
-  t.after(() => fs.rmSync(sandbox, { recursive: true, force: true }));
+  removeAtExit(sandbox);
   const dataDir = path.join(sandbox, 'history');
   new TextStore(path.join(dataDir, 'derived', 'text'), 8).set('pdf-hash|pdf|all', 'Kept text');
 

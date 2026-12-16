@@ -17,6 +17,7 @@ import { writeZip } from '../src/dependencies/zip-archive.js';
 import { openBackend } from '../src/cli/backend.js';
 import { renderAnywhereBlame } from '../src/cli/anywhere-views.js';
 import { createPainter } from '../src/cli/style.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 const writer = { id: 'human:writer', displayName: 'Writer', actorType: 'HUMAN_SELF' };
 
@@ -28,7 +29,7 @@ function folder(t, files) {
   const application = createApplication({ dataDir: path.join(sandbox, 'history'), watchProjects: false, port: 0 });
   t.after(async () => {
     await application.close();
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    removeAtExit(sandbox);
   });
   const project = application.timeline.importProject(root, writer, { watch: false }).project;
   const library = application.config.dataDir;
@@ -221,7 +222,7 @@ test('An edit whose finish is heard after its save still marks its words, and th
 test('The hook records nothing for files outside Lasso\'s folders, and no library means no record', async (t) => {
   const notes = folder(t, { 'notes.md': 'One.\n' });
   const elsewhere = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-elsewhere-')));
-  t.after(() => fs.rmSync(elsewhere, { recursive: true, force: true }));
+  removeAtExit(elsewhere);
 
   const line = await notes.hook({ hook_event_name: 'PreToolUse', tool_name: 'Write', tool_use_id: 'x',
     tool_input: { file_path: path.join(elsewhere, 'other.md') } });
@@ -255,7 +256,7 @@ test('The Mac app asks which parts of a file an AI wrote by the file\'s path', a
 
 test('Lasso\'s hook is added to Claude Code\'s settings once, beside hooks already there, and taken out again', (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-home-'));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  removeAtExit(home);
   const settingsFile = path.join(home, '.claude', 'settings.json');
   fs.mkdirSync(path.dirname(settingsFile));
   const theirs = { model: 'opus', hooks: { PostToolUse: [{ matcher: 'Write', hooks: [{ type: 'command', command: 'prettier --write' }] }] } };

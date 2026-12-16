@@ -11,6 +11,7 @@ import { offeredShareScopes } from '../src/sharing/object-share.js';
 import { refusalReason, requiresApiAuth } from '../src/http/request-guard.js';
 import { WritingSources } from '../src/writing/source-tools.js';
 import { appendToSpool, spoolLines } from '../src/cli/ai-hook.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 const ACTOR = { id: 'owner', displayName: 'Owner', actorType: 'HUMAN_SELF' };
 
@@ -42,10 +43,8 @@ test('sanitizedChildEnv strips all host secrets and captureProcessSecrets keeps 
 test('scanner skips credential files and WritingSources blocks secrets and user-excluded prefixes', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-sec-scan-'));
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-sec-data-'));
-  t.after(() => {
-    fs.rmSync(root, { recursive: true, force: true });
-    fs.rmSync(dataDir, { recursive: true, force: true });
-  });
+  removeAtExit(root);
+  removeAtExit(dataDir);
   fs.writeFileSync(path.join(root, '.env'), 'STRIPE_SECRET_KEY=sk_live_should_never_index\n');
   fs.writeFileSync(path.join(root, 'credentials.json'), '{"client_secret":"supersecret"}\n');
   fs.mkdirSync(path.join(root, 'Private'));
@@ -119,7 +118,7 @@ test('ai-hook ignores ancestor cwds and secret files, and enforces private permi
   const library = path.join(parent, 'library');
   fs.mkdirSync(followed);
   fs.mkdirSync(library);
-  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  removeAtExit(parent);
 
   const app = createApplication({ dataDir: library, watchProjects: false, syncConnections: false });
   app.timeline.importProject(followed, ACTOR, { watch: false });
@@ -137,6 +136,9 @@ test('ai-hook ignores ancestor cwds and secret files, and enforces private permi
   appendToSpool(library, { event: 'test' });
   const dirMode = fs.statSync(path.join(library, 'ai-hooks')).mode & 0o777;
   const fileMode = fs.statSync(path.join(library, 'ai-hooks', 'spool.jsonl')).mode & 0o777;
-  assert.equal(dirMode, 0o700);
-  assert.equal(fileMode, 0o600);
+  // Windows keeps no such modes.
+  if (process.platform !== 'win32') {
+    assert.equal(dirMode, 0o700);
+    assert.equal(fileMode, 0o600);
+  }
 });

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApplication } from '../src/server.js';
 import { BoundedCache } from '../src/cache.js';
+import { removeAtExit } from './fixtures/cleanup.js';
 
 const actor = { id: 'human:large-folder-test', displayName: 'Large folder test', actorType: 'HUMAN_SELF' };
 // The fixture has a few hundred objects; a folder counts as large past this many.
@@ -49,7 +50,7 @@ function open(t, dataDir, overrides = {}) {
 
 function folder(t) {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-large-folder-'));
-  t.after(() => fs.rmSync(temporary, { recursive: true, force: true }));
+  removeAtExit(temporary);
   const root = path.join(temporary, 'trial');
   writeFolder(root);
   return { temporary, root };
@@ -223,7 +224,7 @@ test('A save in a large folder is offered from the new snapshot', (t) => {
 
 test('A large folder spanning multiple resolved pages builds, reloads and predicts across all pages', async (t) => {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-multipage-folder-'));
-  t.after(() => fs.rmSync(temporary, { recursive: true, force: true }));
+  removeAtExit(temporary);
   const root = path.join(temporary, 'library');
   fs.mkdirSync(root, { recursive: true });
   // Two 450-row CSVs produce >2,500 objects, spanning at least three 1,000-row resolvedPages slices.
@@ -267,7 +268,7 @@ test('A large folder spanning multiple resolved pages builds, reloads and predic
 
 test('Six active large folders keep their search indexes in cache without reloading from disk', async (t) => {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-six-large-folders-'));
-  t.after(() => fs.rmSync(temporary, { recursive: true, force: true }));
+  removeAtExit(temporary);
   const roots = [];
   for (let i = 0; i < 6; i += 1) {
     const root = path.join(temporary, `folder-${i}`);

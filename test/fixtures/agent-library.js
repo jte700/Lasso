@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createApplication } from '../../src/server.js';
+import { removeAtExit } from './cleanup.js';
 
 export const actor = { id: 'human:agent-tests', displayName: 'Agent tests', actorType: 'HUMAN_SELF' };
 export const agent = { id: 'agent:test', displayName: 'Test agent', actorType: 'AI_AGENT' };
@@ -75,7 +76,7 @@ export async function agentLibrary(t, { extra = {} } = {}) {
   const app = createApplication({ dataDir, watchProjects: false, port: 0 });
   t.after(async () => {
     await app.close();
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    removeAtExit(sandbox);
   });
   await app.workspace.add(['Api', 'Web', 'Finance'].map((name) => path.join(sandbox, name)), actor);
   const folders = Object.fromEntries(app.workspace.state().directories.map((directory) => [directory.name, directory.id]));
