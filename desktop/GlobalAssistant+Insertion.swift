@@ -578,6 +578,7 @@ extension GlobalAssistant {
     }
 
     func recordAcceptedUsage(_ suggestion: AssistSuggestion) {
+        FeatureTipController.shared.learned(.typing)
         guard let serverURL else { return }
         RecommendationUsageClient.record(serverURL: serverURL, projectId: suggestion.projectId,
                                          objectId: suggestion.usageObjectId, path: suggestion.path,

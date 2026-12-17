@@ -38,6 +38,8 @@ final class GlobalAssistant {
     var sourceScope = SourceScope()
     /// The AI writer chosen on ⌥Tab's second row, and a backslash prompt it is offered or answering.
     var writer = WriterState()
+    /// Waiting for a pause in the typing, for the tip about writing with AI (GlobalAssistant+FeatureTips.swift).
+    var tipPause: DispatchWorkItem?
     var workspaceRevision = ""
     var isEnabled = false
 
@@ -355,6 +357,8 @@ final class GlobalAssistant {
     func disable() {
         stopWriter()
         dismiss()
+        tipPause?.cancel()
+        tipPause = nil
         ScopeSwitcherController.shared.hide()
         dictationPill.stop(at: Date())
         dictationPillTimer?.invalidate()

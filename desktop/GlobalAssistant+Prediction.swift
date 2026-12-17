@@ -231,6 +231,7 @@ extension GlobalAssistant {
         }
         adoptHost(host, caret: caret)
         newestRead = captured
+        noteWritingForTips(in: captured)
         // Track the caret straight away. Waiting for the response would leave
         // the box behind whenever fast typing cancels requests.
         if panel?.isVisible == true, view.mode == .suggestions { reposition(near: popupCaret) }

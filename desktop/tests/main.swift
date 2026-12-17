@@ -8529,5 +8529,55 @@ do {
     check(LoopAccountStatus.decode(Data("not json".utf8)) == nil, "an answer that is not the status is ignored")
 }
 
+do {
+    // Feature tips: each shows once, the AI one after the Tab one and a little quiet.
+    let suite = "lasso-feature-tips-test-\(getpid())"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    var ledger = FeatureTipLedger(defaults: defaults)
+    let now = Date()
+    ledger.begin(knowing: [.loop])
+    ledger.begin(knowing: [.typing])
+    check(ledger.hasSeen(.loop) && !ledger.hasSeen(.typing), "what the person already used is noted once, at the start")
+    check(ledger.offers(.typing, at: now), "the Tab tip is offered first")
+    check(!ledger.offers(.writer, at: now), "the AI tip waits for the Tab tip")
+    ledger.markSeen(.typing)
+    ledger.closedAt = now
+    check(!ledger.offers(.typing, at: now), "a tip that was shown is not shown again")
+    check(!ledger.offers(.writer, at: now.addingTimeInterval(5)), "the AI tip leaves the person a little quiet")
+    check(ledger.offers(.writer, at: now.addingTimeInterval(21)), "then it is offered")
+    check(ledger.offers(.folders, at: now.addingTimeInterval(1)), "a tip answering a click does not wait")
+    check(FeatureTipLedger(defaults: defaults).hasSeen(.typing), "what was seen is kept between launches")
+    ledger.reset()
+    check(FeatureTip.allCases.allSatisfy { !ledger.hasSeen($0) }, "Show Again offers every tip again")
+
+    // The fur spells the key pressed next, on the demo's clock.
+    check(FeatureTipPage.typing.fur(at: 1).word == "Welcome", "the first card greets the person")
+    check(FeatureTipPage.typing.fur(at: 3).word == "Tab" && FeatureTipPage.typing.fur(at: 7.2 + 1).word == "Tab",
+          "then it spells Tab, and does not greet again")
+    check(FeatureTipPage.prompt.fur(at: 1).word == "\\" && FeatureTipPage.prompt.fur(at: 3.6).word == "Tab",
+          "a prompt starts with a backslash and is handed over with Tab")
+    for page in FeatureTipPage.allCases {
+        check(page.presses.allSatisfy { $0 < page.loop } && page.words.last?.text == page.words[0].text && page.still < page.loop,
+              "\(page.rawValue): its loop ends on the word it begins with")
+        check(page.pressCount(at: page.loop * 2 + 0.01) == page.presses.count * 2, "\(page.rawValue): every press is felt in each loop")
+    }
+
+    // A card near the caret covers neither its line nor the suggestion card.
+    let visible = CGRect(x: 0, y: 0, width: 1440, height: 875), size = CGSize(width: 360, height: 470)
+    for caret in [CGRect(x: 500, y: 700, width: 1, height: 18), CGRect(x: 700, y: 430, width: 1, height: 18),
+                  CGRect(x: 20, y: 60, width: 1, height: 18), CGRect(x: 1400, y: 840, width: 1, height: 18)] {
+        let card = CaretCardPlacement.beside(caret: caret, size: CGSize(width: 480, height: 320), visible: visible).frame
+        let frame = FeatureTipPlacement.beside(caret: caret, card: card, size: size, visible: visible)
+        check(visible.contains(frame) && !frame.intersects(card) && !frame.intersects(caret),
+              "a tip clears the line and the card at \(caret.origin)")
+    }
+    let menu = CGRect(x: 1000, y: 300, width: 320, height: 560)
+    let beside = FeatureTipPlacement.beside(menu: menu, size: size, visible: visible)
+    check(visible.contains(beside) && !beside.intersects(menu), "a tip sits beside the open menu")
+    let icon = FeatureTipPlacement.under(icon: CGRect(x: 1390, y: 876, width: 30, height: 24), size: size, visible: visible)
+    check(visible.contains(icon), "under the menu bar icon, a tip stays on the screen")
+}
+
 print(failures == 0 ? "\(checks) checks passed" : "\(failures) of \(checks) checks FAILED")
 exit(failures == 0 ? 0 : 1)
