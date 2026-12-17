@@ -80,6 +80,7 @@ extension GlobalAssistant {
     func chooseWriter(at index: Int) {
         guard writer.choice.choose(at: index) else { return }
         UserDefaults.standard.set(writer.choice.chosenId, forKey: WriterChoice.defaultsKey)
+        if writer.choice.writer != nil { FeatureTipController.shared.learned(.writer) }
         withdrawWriterPrompt()
         // A writer just chosen is started now, and says here if it is not set up.
         if let agent = writer.choice.writer { prepareWriter(agent, sayingWhy: true) }

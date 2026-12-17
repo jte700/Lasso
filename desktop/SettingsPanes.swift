@@ -96,6 +96,12 @@ struct SettingsGeneralPage: View {
             SettingsGroup(footer: "For folders without a colour of their own.") {
                 SettingsInfoRow(title: "Default Folder Colour") { SettingsSwatches(model: model) }
             }
+            SettingsGroup(footer: "Short cards that show a feature the first time it would help.") {
+                SettingsInfoRow(title: "Feature Tips") {
+                    Button("Show Again") { FeatureTipController.shared.showAgain() }
+                        .buttonStyle(LoopPageButtonStyle(height: 28))
+                }
+            }
         }
     }
 }

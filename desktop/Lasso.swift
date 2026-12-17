@@ -620,9 +620,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         LaunchHelper.start()
 
         loopHotKey = GlobalHotKey(keyCode: kVK_ANSI_L, modifiers: Loop.modifiers, id: 1) { [weak self] in
+            FeatureTipController.shared.learned(.loop)
             self?.showLoop()
         }
         buildStatusItem()
+        let tips = FeatureTipController.shared
+        tips.iconFrame = { [weak self] in self?.statusItem.button?.window?.frame }
+        tips.cast = { GlobalAssistant.shared.tipCast }
+        tips.isActive = true
         GlobalAssistant.shared.onStateChange = { [weak self] in
             DispatchQueue.main.async { self?.rebuildMenu() }
         }
@@ -1244,6 +1249,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusPopover.show(relativeTo: button)
     }
 
+    /// Once suggestions are on and a folder can answer, the first tip shows how
+    /// they work. It waits for the menu to close and for The Loop's own
+    /// first-time tour, which may be on screen then.
+    private func offerFirstTip(acceptedBefore: Bool) {
+        let tips = FeatureTipController.shared
+        tips.begin(acceptedBefore: acceptedBefore, writerChosen: GlobalAssistant.shared.writer.choice.chosenId != nil)
+        guard GlobalAssistant.shared.isEnabled, !sourceScopeEntries().isEmpty, !statusPopover.popover.isShown,
+              LoopTour.finished() || !(loopLoaded && loop.window?.isVisible == true) else { return }
+        tips.suggestionsAreOn()
+    }
+
+    /// A directory or app was just switched from the menu: ⌥Tab is the quicker
+    /// way, once there is more than one to choose from. It waits for the switch
+    /// to have visibly moved.
+    private func offerSwitcherTip() {
+        guard GlobalAssistant.shared.isEnabled, directories.count + connections.count > 1 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let popover = self?.statusPopover.popover else { return }
+            FeatureTipController.shared.switchedFromMenu(popover.isShown ? popover.contentViewController?.view.window?.frame : nil)
+        }
+    }
+
     /// Opening Lasso again while it runs shows its menu instead of nothing.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if let button = statusItem.button { statusPopover.show(relativeTo: button) }
@@ -1285,6 +1312,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         GlobalAssistant.shared.updateWorkspace(projectIds: activeIds, revision: workspaceRevision)
         rebuildMenu()
         welcomeIfNeeded()
+        offerFirstTip(acceptedBefore: uses.values.contains { $0 > 0 })
         followProgress()
     }
 
@@ -1507,6 +1535,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         body: WorkspaceAPI.toggleDirectoryBody(active: activate),
                         message: activate ? "Activating and indexing directory…" : "Pausing directory…",
                         showsProgressAfter: Self.switchProgressDelay, finished: flipSwitch(id, to: activate))
+        offerSwitcherTip()
     }
 
     /// Pauses and resumes all changed directories in a single batched server request
@@ -1746,6 +1775,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         message: activate ? "Switching on \(connection.name)…" : "Pausing \(connection.name)…",
                         failureTitle: "The Connected App Couldn\u{2019}t Be Updated",
                         showsProgressAfter: Self.switchProgressDelay, finished: flipSwitch(id, to: activate))
+        offerSwitcherTip()
     }
 
     /// Reads the app again. Its row shows how far that has got.
@@ -1847,7 +1877,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.runModal()
     }
 
-    @objc private func openLoop() { showLoop() }
+    @objc private func openLoop() {
+        // Clicked rather than by its shortcut, and not into its first-time tour.
+        let clicked = [.leftMouseUp, .leftMouseDown].contains(NSApp.currentEvent?.type)
+        showLoop()
+        guard clicked, LoopTour.finished() else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { FeatureTipController.shared.openedLoopByHand() }
+    }
 
     @objc private func openDocumentCheck() { showDocumentCheck(paths: []) }
 

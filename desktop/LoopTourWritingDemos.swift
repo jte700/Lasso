@@ -17,7 +17,7 @@ private enum LoopDemoDoc {
 
 /// What one of Lasso's suggestions says: the file it is from, the words it
 /// would write, and where in the file they are.
-private struct LoopDemoSuggestion {
+struct LoopDemoSuggestion {
     let file: String
     let value: String
     let place: String
@@ -136,7 +136,7 @@ private struct LoopDemoParagraph: View {
     }
 }
 
-private struct LoopDemoCaret: View {
+struct LoopDemoCaret: View {
     let blinking: Bool
     let time: LoopDemoTime
 
@@ -149,7 +149,7 @@ private struct LoopDemoCaret: View {
 }
 
 /// Words written from a source, drawn as a pill with the source's type, as Lasso draws them in other apps.
-private struct LoopDemoPill: View {
+struct LoopDemoPill: View {
     let text: String
     let file: String
 
@@ -167,7 +167,7 @@ private struct LoopDemoPill: View {
 }
 
 /// Lasso's suggestion card, small: three suggestions, the first highlighted, and its keys.
-private struct LoopDemoSuggestionCard: View {
+struct LoopDemoSuggestionCard: View {
     let suggestions: [LoopDemoSuggestion]
     /// The Tab key's press, shown on its keycap.
     let tab: Double

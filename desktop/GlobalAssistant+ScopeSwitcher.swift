@@ -135,6 +135,7 @@ extension GlobalAssistant {
     func chooseShownScope() {
         let switcher = ScopeSwitcherController.shared
         guard switcher.isOpen else { return }
+        if switcher.shownIndex != sourceScope.chosenIndex { FeatureTipController.shared.learned(.folders) }
         sourceScope.choose(at: switcher.shownIndex)
         chooseWriter(at: switcher.shownWriterIndex)
         switcher.hide()
