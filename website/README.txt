@@ -15,9 +15,10 @@ Opening index.html directly will not work fully; the browser blocks the 3D masco
 
 The homepage's films are drawn to look like screen recordings of Lasso, close up on a corner of the window with
 the rest out of focus: the first film (hero) and every "More than autocomplete" card (picker, switcher, cloud,
-writer, dictation, provenance, share, loop, mcp). Each film's shape follows its place: the hero is 16:10; switcher
-and loop-wide (The Loop's film framed for the homepage) are 2:1 at 2880 by 1440 for the full-width bands; the rest
-are square, and the square loop film is the one the /loop/ and provenance pages show. Each is media-src/recordings/films/<name>.js, played by
+writer, dictation, provenance, share, loop, mcp). Each film's shape follows its place: the hero is 16:10 and every
+feature's film is square, one feature to a row; the square loop film is the one the homepage, /loop/ and provenance
+pages show. loop-wide (The Loop framed 2:1 at 2880 by 1440, for the full-width bands the homepage once had) is no
+longer on any page. Each is media-src/recordings/films/<name>.js, played by
 media-src/recordings/film.html with the shared pieces in kit.js and kit.css: an Outlook window built in HTML from its
 toolbar glyphs (real/outlook), Lasso's card, pills, menus, picker, pill and The Loop drawn to the Mac app's numbers,
 and a made-up sender (Alex Rivera at riverbend.co). Make one again with
