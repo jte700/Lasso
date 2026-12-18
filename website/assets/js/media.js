@@ -56,6 +56,19 @@
     video.addEventListener('webkitendfullscreen', () => video.play().catch(() => {}));
   }
 
-  const init = () => document.querySelectorAll('video[data-light][data-dark]').forEach(mount);
+  // The full-width bands are sized from 100vw, which counts a scrollbar that takes room. Its width,
+  // kept current as it comes and goes, lets them span the page and no more.
+  function trackScrollbar() {
+    const root = document.documentElement;
+    const measure = () => root.style.setProperty('--scrollbar', `${Math.max(0, innerWidth - root.clientWidth)}px`);
+    new ResizeObserver(measure).observe(root);
+    addEventListener('resize', measure);
+    measure();
+  }
+
+  const init = () => {
+    trackScrollbar();
+    document.querySelectorAll('video[data-light][data-dark]').forEach(mount);
+  };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();
