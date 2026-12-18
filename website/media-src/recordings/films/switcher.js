@@ -245,10 +245,10 @@ const card = $('card'), pill = $('pill'), list = $('list'), selband = $('selband
 const keys = document.createElement('div');
 keys.className = 'keys'; keys.style.opacity = 0;
 $('stage').append(keys);
-// A band on the homepage: 2:1, the full width of the window, so it is drawn large enough to stay sharp there.
-const SIZE = [1440, 720];
-stage({ size: SIZE, frame: { x: -30, y: 240, w: 944, h: 472 }, focus: { x: 330, y: 470, rx: 520, ry: 300 } });
-keys.style.zoom = SIZE[0] / 1000;
+// A square card on the homepage, like the other features' films, framed on the reply's line and the switcher under it.
+const SIZE = [600, 600];
+stage({ size: SIZE, frame: { x: -26, y: 150, w: 640, h: 640 }, focus: { x: 280, y: 450, rx: 380, ry: 330 } });
+keys.style.zoom = SIZE[0] / 800;
 
 let cardKey = '';
 function render(t) {
