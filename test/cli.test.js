@@ -256,6 +256,8 @@ test('words typed on the prompt get Lasso\'s suggestions in a peek panel, and Ta
   // Act
   await type([...'Revenue was']);
   await shown(/Suggestions \(\d+\)/);
+  // The list is drawn first, and the source beside it once its preview is read.
+  await shown(/Account\s+Current Period/);
   const panel = screen.lines();
   const first = panel.join('\n').match(/│  › (\d+)/)?.[1];
   await type(['\t']);
