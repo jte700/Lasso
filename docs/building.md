@@ -46,7 +46,7 @@ The build compiles, signs, and verifies a temporary app before replacing `dist/L
 
 Repeated Keychain prompts mean the signing tool has not been granted persistent access to the signing key. Save trusted access for Apple's `/usr/bin/codesign` on the existing Lasso signing key once. In a normal signing prompt, **Always Allow** saves access; **Allow** covers only that attempt. After setup, signing runs automatically while the login keychain is unlocked. Keep the same certificate to preserve Lasso's macOS permissions. See [Apple's Keychain access guidance](https://support.apple.com/en-gb/guide/mac-help/kychn002/26/mac/26).
 
-Enable **Suggest While Typing**, then follow any **Allow Accessibility…** or **Allow Input Monitoring…** action. macOS requires you to approve access in System Settings → Privacy & Security. The setting remembers your choice while approval is pending and starts automatically when access becomes available. After changing from an old ad-hoc build to certificate signing, remove the old Accessibility entry and add the signed app once.
+Enable **Suggest While Typing**, then follow any **Allow Accessibility…** (**Allow Lasso in System Settings…** on macOS 27) or **Allow Input Monitoring…** action. macOS requires you to approve access in System Settings → Privacy & Security. The setting remembers your choice while approval is pending and starts automatically when access becomes available. After changing from an old ad-hoc build to certificate signing, remove the old Lasso entry and add the signed app once. From macOS 27.3 the page is System & App Protection Override, and Lasso needs **Override System Protections** there, not **Choose Apps**.
 
 ## Windows companion (`desktop/windows`)
 

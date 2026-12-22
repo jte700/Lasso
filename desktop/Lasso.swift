@@ -894,7 +894,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             statusMenu.addItem(command("Allow Input Monitoring\u{2026}", action: #selector(openAssistSettings)))
         } else if !GlobalAssistant.shared.isEnabled {
             if !AssistPermission.hasAccessibility {
-                statusMenu.addItem(command("Allow Accessibility\u{2026}", action: #selector(openAssistSettings)))
+                statusMenu.addItem(command(PermissionGuide.current.menuTitle, action: #selector(openAssistSettings)))
             } else if !AssistPermission.hasInputMonitoring {
                 statusMenu.addItem(command("Allow Input Monitoring\u{2026}", action: #selector(openAssistSettings)))
             } else {
@@ -1061,6 +1061,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if directories.isEmpty { return "Add a folder of your work files to get source suggestions." }
         guard assistActivation.requested else { return "Suggestions are off." }
+        if !RecordOnlyMode.isOn && !AssistPermission.hasAccessibility { return PermissionGuide.missing }
         if activeCount == 0 { return "Switch on a work directory to get suggestions." }
         return activeCount == 1 ? "Suggesting from 1 directory" : "Suggesting from \(activeCount) directories"
     }
@@ -1841,12 +1842,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             inputMonitoring: AssistPermission.hasInputMonitoring,
             running: assistant.isEnabled, userInitiated: userInitiated) else { return }
         assistant.serverURL = server?.url
+        let guide = PermissionGuide.current
+        if userInitiated && !accessibility && guide.offersChosenApps && !explainPermission(guide, proceed: "Continue") {
+            rebuildMenu()
+            return
+        }
         let problem = assistant.enable(requestPermissions: userInitiated)
         // macOS shows its own prompt for a first request. A stale approval from
         // an earlier build, or a missing Input Monitoring grant, needs steps
         // that only this message explains.
         if userInitiated, let problem,
-           assistant.lastProblem?.stale == true || assistant.lastProblem?.service == "Input Monitoring" {
+           (assistant.lastProblem?.stale == true && !guide.offersChosenApps) || assistant.lastProblem?.service == "Input Monitoring" {
             showError(problem, title: "Suggestions Need Permission")
         }
         rebuildMenu()
@@ -1856,8 +1862,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         reconcileAssistant(userInitiated: true)
     }
 
+    /// Says why Lasso asks and which of macOS's choices lets it work. True to go on.
+    private func explainPermission(_ guide: PermissionGuide, proceed: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = PermissionGuide.title
+        alert.informativeText = guide.explanation
+        alert.addButton(withTitle: proceed)
+        alert.addButton(withTitle: "Not Now")
+        return confirm(alert)
+    }
+
     @objc private func openAssistSettings() {
         if !AssistPermission.hasAccessibility {
+            let guide = PermissionGuide.current
+            guard !guide.offersChosenApps || explainPermission(guide, proceed: "Open System Settings") else { return }
             AssistPermission.openSettings("Privacy_Accessibility")
         } else {
             // One path at a time: the system prompt while macOS can still show

@@ -442,6 +442,32 @@ do {
           "explicit retry works after an unsuccessful automatic attempt")
 }
 
+print("the permission to see typing, as each macOS names it")
+do {
+    func guide(_ major: Int, _ minor: Int) -> PermissionGuide {
+        PermissionGuide(version: OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: 0))
+    }
+    check(guide(26, 4).settingsPage == "Accessibility", "macOS 26 keeps it under Accessibility")
+    check(guide(27, 2).settingsPage == "Device Control and Data Access", "macOS 27.0 to 27.2 name it Device Control and Data Access")
+    check(guide(27, 3).settingsPage == "System & App Protection Override", "macOS 27.3 names it System & App Protection Override")
+    check(guide(28, 0).settingsPage == "System & App Protection Override", "a later macOS keeps the newest name")
+    check(!guide(27, 2).offersChosenApps && guide(27, 3).offersChosenApps && guide(28, 0).offersChosenApps,
+          "only macOS 27.3 and later can limit Lasso to chosen apps")
+    check(guide(26, 4).menuTitle == "Allow Accessibility\u{2026}", "the panel's row names Accessibility where macOS does")
+    check(guide(27, 3).menuTitle == "Allow Lasso in System Settings\u{2026}", "the panel's row does not name a page macOS renamed")
+
+    let explanation = guide(27, 3).explanation
+    check(explanation.contains("choose Override System Protections"), "the explanation says which button to choose")
+    check(explanation.contains("Choose Apps") && explanation.contains("suggestions won\u{2019}t start"),
+          "the explanation says what choosing apps does")
+    check(explanation.contains("\u{2212}") && explanation.contains("+"), "someone already limited to chosen apps is told how to change it")
+    check(!guide(27, 3).staleApproval.contains("Accessibility"), "an old approval's message names the page macOS 27.3 has")
+    check(guide(26, 4).staleApproval.contains("Privacy & Security \u{2192} Accessibility"), "an old approval's message names Accessibility on macOS 26")
+    for text in [explanation, guide(27, 3).staleApproval, guide(27, 3).turnOn, PermissionGuide.missing] {
+        check(!text.contains("\u{2014}"), "no em dash in what a person reads")
+    }
+}
+
 print("email hyperlink formats")
 do {
     let url = URL(string: "https://example.test/d/source?a=1&b=2")!
