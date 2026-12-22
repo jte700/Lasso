@@ -223,7 +223,7 @@ The Mac app reads the text before your caret through Accessibility and asks a lo
 | --- | --- |
 | **Operating system** | macOS 13.5 or later. Liquid Glass and on-device video transcription need macOS 26. Windows 10 (1809) or later is in preview. |
 | **To build from source** | Node.js 24 or later, and the Xcode Command Line Tools |
-| **Permissions** | Accessibility, granted once in System Settings, so Lasso can read and insert text |
+| **Permissions** | One, granted once in System Settings, so Lasso can read and insert text: **Accessibility** on macOS 26 and earlier, **Device Control and Data Access** on macOS 27.0 to 27.2, **System & App Protection Override** from macOS 27.3 |
 | **For the MCP server** | Any MCP host: Claude Code, Claude Desktop, Cursor, ChatGPT and others |
 | **Network** | Indexing, suggestions, The Loop and the local MCP server work offline. Cloud drives, connected apps, share links and the AI writer need an internet connection. |
 
@@ -255,7 +255,7 @@ npm start                       # local server on http://127.0.0.1:4317
 ## How to use it
 
 1. Click the Lasso icon in the menu bar and choose **Add Work Directories…** to pick the folders Lasso should read. You can also connect a cloud drive or an app, or plug in a USB drive.
-2. Turn on **Suggest While Typing**, and allow Accessibility access when macOS asks.
+2. Turn on **Suggest While Typing**, and allow Lasso when macOS asks. On macOS 27.3 or later, choose **Override System Protections**: with **Choose Apps**, suggestions do not start. macOS's warnings cover everything the permission could allow. Lasso uses it to read the words around your caret, notice `Tab`, and write what you accept.
 3. Write in any app. When you type a name, a figure, a clause or a quoted phrase from your files, the card and ghost text appear by the caret.
 4. Press `Tab` to insert, `↑` `↓` to choose another source, `fn Tab` on a spreadsheet to pick cells, or `⌥Tab` to choose a folder or an AI writer.
 5. Press `⇧⌘L` from any app to open **The Loop** and see your sources, recent changes, reviews and shared links.

@@ -288,9 +288,7 @@ final class GlobalAssistant {
                                             settingsAnchor: "Privacy_Accessibility",
                                             stale: AssistPermission.isListedButUntrusted)
             if requestPermissions { AssistPermission.requestAccessibility() }
-            return lastProblem!.stale
-                ? "macOS is not granting Lasso Accessibility access. Approval for an earlier build may no longer apply.\n\nAfter installing the current app, open Privacy & Security → Accessibility, remove the old Lasso entry with “−”, then add the current app with “+” and authorize it."
-                : "Turn on Lasso under Privacy & Security → Accessibility, then enable this again."
+            return lastProblem!.stale ? PermissionGuide.current.staleApproval : PermissionGuide.current.turnOn
         }
         // Input Monitoring is not always required: a keyboard tap usually works
         // with Accessibility alone. Ask for it only if the tap actually fails.
