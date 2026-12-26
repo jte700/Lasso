@@ -215,6 +215,7 @@ internal sealed class MainWindow : Window
                         root.TryGetProperty("token", out var shareToken) && shareToken.ValueKind == JsonValueKind.String)
                         _ = InsertSharedLinkAsync(targetId.GetString()!, shareToken.GetString()!);
                     break;
+                case "reveal": Reveal(); break;
                 case "chooseFolder":
                     var picker = new Microsoft.Win32.OpenFolderDialog { Title = "Choose a project folder", Multiselect = false };
                     var accepted = picker.ShowDialog(this) == true;

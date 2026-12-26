@@ -10,7 +10,8 @@ import {
   selectProject, refreshProject,
 } from './workspace-projects.js?v=1';
 import { shell, showSession, selectShellTab } from './workspace-shell.js?v=1';
-import { openSourceDialog, terminalInput, dependencyShell } from './terminal-panel.js?v=1';
+import { bindAccountRow } from './account.js?v=1';
+import { account, openSourceDialog, terminalInput, dependencyShell } from './terminal-panel.js?v=1';
 import { openManuscriptWorkspace, openDocument } from './editor-document.js?v=1';
 import { clearPrediction, handleEditorSelectionChange } from './editor-predictions.js?v=1';
 import { saveDocument } from './editor-save.js?v=1';
@@ -307,6 +308,9 @@ if (desktop?.isWindows) {
     showShortcuts(document.getElementById('settings-shortcuts'));
   });
   theme.addEventListener('change', () => applyTheme(theme.value));
+  bindAccountRow(document.getElementById('account-row'), account);
+  // The site is asked once a launch, and only when signed in, as the Mac app does.
+  account.refresh().then(status => status.signedIn && account.refresh({ check: true })).catch(() => { /* the row still offers to sign in */ });
 }
 
 window.addEventListener('lasso-open-source', event => openSourceDialog(event.detail));

@@ -125,6 +125,19 @@
           <button id="identity-rail" class="identity-row" type="button" tabindex="-1" aria-hidden="true">
             <span class="identity-copy"><strong id="sidebar-identity-name">Local user</strong><small id="sidebar-identity-role">Local workspace</small></span>
           </button>
+          <div id="account-row" class="account-row windows-only">
+            <div class="account-row-line">
+              <button class="account-main" type="button" data-account-main>
+                <span class="account-tag" aria-hidden="true"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="8" r="2.5"/><path d="M5.2 15.5c1-2.2 2.7-3 4.8-3s3.8.8 4.8 3"/></svg><b data-account-initials></b></span>
+                <span class="account-copy" role="status"><strong data-account-title>Sign in to Lasso</strong><small data-account-detail hidden></small></span>
+              </button>
+              <button class="account-cancel" type="button" data-account-cancel hidden>Cancel</button>
+            </div>
+            <div class="account-menu" data-account-menu hidden>
+              <button type="button" data-account-manage>Manage account…</button>
+              <button type="button" data-account-sign-out>Sign out</button>
+            </div>
+          </div>
           <button id="windows-settings" class="rail-item windows-only" type="button" aria-haspopup="dialog">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m8 2-.5 2-1.5.9-2-.5-2 3 1.5 1.5v2L2 12.5l2 3 2-.5 1.5.9.5 2h4l.5-2 1.5-.9 2 .5 2-3-1.5-1.6V9L18 7.5l-2-3-2 .5-1.5-.9L12 2Z"/><circle cx="10" cy="10" r="2.7"/></svg>
             <span>Settings</span>

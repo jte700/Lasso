@@ -77,6 +77,26 @@ html[data-platform="windows"] .workspace-summary { padding:12px; color:var(--u-t
 html[data-platform="windows"] .workspace-summary strong { font-size:12px; }
 html[data-platform="windows"] .open-editor-button { padding:9px 12px; min-height:36px; font-size:12px; border-radius:4px; }
 html[data-platform="windows"] #windows-settings { margin-top:8px; }
+html[data-platform="windows"] .account-row { flex-direction:column; flex:none; margin-top:8px; }
+html[data-platform="windows"] .account-row-line { display:flex; align-items:center; border-radius:4px; }
+html[data-platform="windows"] .account-row-line:hover { background:var(--u-hover); }
+html[data-platform="windows"] .account-main { display:flex; flex:1; min-width:0; align-items:center; gap:10px; min-height:44px; padding:6px 8px; border:0; background:transparent; color:var(--u-text); text-align:left; }
+html[data-platform="windows"] .account-tag { display:grid; flex:none; place-items:center; width:26px; height:26px; border-radius:50%; color:var(--u-text-2); }
+html[data-platform="windows"] .account-tag svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.25; }
+html[data-platform="windows"] .account-tag b { display:none; font-size:11px; font-weight:600; }
+html[data-platform="windows"] .account-row[data-signed-in="true"] .account-tag { background:var(--u-blue); color:var(--win-accent-text); }
+html[data-platform="windows"] .account-row[data-signed-in="true"] .account-tag svg { display:none; }
+html[data-platform="windows"] .account-row[data-signed-in="true"] .account-tag b { display:block; }
+html[data-platform="windows"] .account-copy { display:grid; min-width:0; }
+html[data-platform="windows"] .account-copy :is(strong,small) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+html[data-platform="windows"] .account-copy strong { font-size:13px; font-weight:500; }
+html[data-platform="windows"] .account-copy small { font-size:11px; color:var(--u-text-2); }
+html[data-platform="windows"] .account-copy small.account-problem { color:var(--u-red); white-space:normal; }
+html[data-platform="windows"] :is(.account-cancel,.account-menu button) { min-height:32px; padding:4px 10px; border:0; border-radius:4px; background:transparent; color:var(--u-text); font-size:12px; text-align:left; }
+html[data-platform="windows"] :is(.account-cancel,.account-menu button):hover { background:var(--u-hover); }
+html[data-platform="windows"] .account-menu { display:grid; padding:2px 0 4px 36px; }
+html[data-platform="windows"] :is(.account-menu,.account-cancel,.account-copy small)[hidden] { display:none; }
+html[data-platform="windows"] .source-share-account { color:var(--u-text-2); }
 html[data-platform="windows"] .writing-assist { margin:8px 12px; }
 html[data-platform="windows"] .writing-assist button { font-size:12px; gap:8px; }
 html[data-platform="windows"] .writing-assist button i { width:36px; height:20px; background:transparent; border:1px solid var(--u-text-3); }

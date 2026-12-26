@@ -1,4 +1,5 @@
 // The source library with its terminal prompt, wired to the workspace, and the source evidence dialog.
+import { createAccount } from './account.js?v=1';
 import { createSourceDialog } from './source-dialog.js?v=1';
 import { createSourceWorkbench } from './source-workbench.js?v=6';
 import { desktop, state } from './state.js?v=1';
@@ -10,7 +11,14 @@ import { showPreview } from './snapshot-preview.js?v=1';
 import { openDocument } from './editor-document.js?v=1';
 import { focusDependency } from './dependency-inspector.js?v=1';
 
-export const openSourceDialog = createSourceDialog({ api, getActor: () => state.identity, onStatus: message => toast(message) });
+export const account = createAccount({
+  api,
+  // The Windows app hands a new window's address to the person's own browser.
+  openPage: url => { const page = window.open(url, '_blank'); if (page) page.opener = null; },
+  onSignedIn: () => { desktop?.postMessage({ action: 'reveal' }); toast('You are signed in to Lasso.'); },
+});
+
+export const openSourceDialog = createSourceDialog({ api, getActor: () => state.identity, onStatus: message => toast(message), account });
 
 export const terminalInput = document.getElementById('terminal-input');
 

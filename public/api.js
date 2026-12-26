@@ -10,6 +10,7 @@ export async function api(url, options = {}) {
   if (!response.ok) {
     const error = new Error(body.error?.message ?? `Request failed (${response.status})`);
     error.details = body.error?.details;
+    error.status = response.status;
     throw error;
   }
   return body;

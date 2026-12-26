@@ -3,7 +3,7 @@ const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp
 
 // One modal for local inspection and deliberate, version-pinned sharing.
 // Showing a source never creates a grant; only Create link sends a POST.
-export function createSourceDialog({ api, getActor, onStatus }) {
+export function createSourceDialog({ api, getActor, onStatus, account = null }) {
   let generation = 0;
   let dialog;
   return async function openSource({ sourceId, versionId, projectId, openSharing = false, shareInsertionId = null }) {
@@ -49,12 +49,39 @@ export function createSourceDialog({ api, getActor, onStatus }) {
           <p data-scope-help></p><p class="source-share-local">${sharing.localOnly ? 'These links work on this PC while Lasso is running. Remote recipients need a reachable Lasso server.' : 'Anyone with the link can access the evidence you choose to share.'}</p>
           <div class="source-share-result" hidden><label>Share link<input readonly data-share-url /></label>${insertable ? '<button class="primary-button" data-insert-share>Insert link into document</button>' : ''}<button class="secondary-button" data-copy-share>Copy link</button><button class="secondary-button" data-revoke-share>Revoke link</button></div>
           <p class="source-share-error" role="alert"></p>
-          <div class="dialog-actions"><button class="primary-button" data-create-share>Create link</button></div>
+          <p class="source-share-account" role="status" hidden></p>
+          <div class="dialog-actions"><button class="secondary-button" data-share-sign-in hidden>Sign in to Lasso</button><button class="primary-button" data-create-share>Create link</button></div>
         </details>`;
       const preview = panel.querySelector('.source-dialog-preview');
       const create = panel.querySelector('[data-create-share]');
       const select = panel.querySelector('[data-share-scope]');
       const error = panel.querySelector('.source-share-error');
+      // A hosted link needs a Lasso account: the dialog offers to sign in and
+      // stays open, and the person then creates the link themselves.
+      const signIn = panel.querySelector('[data-share-sign-in]');
+      const accountNote = panel.querySelector('.source-share-account');
+      let needsAccount = false;
+      function showAccount({ status, waiting, problem }) {
+        if (!needsAccount) return;
+        if (status.signedIn) { needsAccount = false; error.textContent = ''; }
+        signIn.hidden = !needsAccount;
+        signIn.disabled = waiting;
+        if (needsAccount && problem) error.textContent = problem;
+        accountNote.textContent = status.signedIn ? 'You are signed in. Create the link again.'
+          : waiting ? 'Finish in your browser, then come back here.' : '';
+        accountNote.hidden = !accountNote.textContent;
+      }
+      if (account) {
+        signIn.addEventListener('click', () => { error.textContent = ''; void account.signIn(); });
+        panel.addEventListener('close', account.watch(showAccount), { once: true });
+      }
+      async function offerSignIn() {
+        // Asking the site first drops a sign-in it no longer accepts.
+        const status = await account?.refresh({ check: true }).catch(() => null);
+        if (current !== generation || !status || status.signedIn) return;
+        needsAccount = true;
+        showAccount(account.view());
+      }
       const helpers = {
         INDEXED: deck ? 'Only the slide this evidence is on is shared, without speaker notes or comments.'
           : 'Only this indexed evidence and its nearby context are shared. The original file cannot be downloaded.',
@@ -97,7 +124,7 @@ export function createSourceDialog({ api, getActor, onStatus }) {
       select.addEventListener('change', () => { scope = select.value; redact.clear(); error.textContent = ''; renderPreview(); });
       create.addEventListener('click', async () => {
         if (creating || created) return;
-        creating = true; select.disabled = true; error.textContent = ''; renderPreview();
+        creating = true; select.disabled = true; error.textContent = ''; accountNote.hidden = true; renderPreview();
         try {
           const { share } = await api(`/api/projects/${encodeURIComponent(owner)}/object-shares`, { method: 'POST', body: JSON.stringify({ objectId: sourceId, versionId: pinnedVersion, accessScope: scope, redactions: [...redact.values()], actor: getActor() }) });
           if (current !== generation) { onStatus('Source link created. You can manage it in Shared links.'); return; }
@@ -106,7 +133,10 @@ export function createSourceDialog({ api, getActor, onStatus }) {
           panel.querySelector('.source-share-result').hidden = false;
           panel.querySelector('[data-share-url]').value = share.url;
           create.textContent = 'Link created';
-        } catch (caught) { error.textContent = caught.message; }
+        } catch (caught) {
+          error.textContent = caught.message;
+          if (caught.status === 401) await offerSignIn();
+        }
         finally { creating = false; select.disabled = Boolean(created); preview.querySelectorAll('[data-mask]').forEach(button => { button.disabled = Boolean(created); }); create.disabled = Boolean(created) || (scope === 'REDACTED' && !redact.size); }
       });
       panel.querySelector('[data-insert-share]')?.addEventListener('click', event => {
