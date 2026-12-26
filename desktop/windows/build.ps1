@@ -96,6 +96,11 @@ try {
         $Numeric = ($Version -replace '^v', '') -replace '-.*$', ''
         if ($Numeric -notmatch '^\d+(\.\d+){0,3}$') { throw "The version must look like 1.2.3, not '$Version'." }
         $VersionArguments = @("-p:Version=$Numeric", "-p:InformationalVersion=$($Version -replace '^v', '')")
+        # `lasso --version` reads the server's package.json, so a release names its tag there too.
+        $PackageFile = Join-Path $App 'package.json'
+        $Package = Get-Content $PackageFile -Raw | ConvertFrom-Json
+        $Package.version = $Version -replace '^v', ''
+        Set-Content -Path $PackageFile -Value ($Package | ConvertTo-Json -Depth 20) -Encoding utf8NoBOM
     }
     & dotnet publish (Join-Path $PSScriptRoot 'Lasso.Windows.csproj') --configuration $Configuration --runtime "win-$Architecture" --self-contained true -p:PublishSingleFile=false -p:PublishTrimmed=false @VersionArguments --output $Stage
     Assert-Exit 'Windows desktop publish'

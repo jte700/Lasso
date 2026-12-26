@@ -306,6 +306,12 @@ echo "==> Bundling the server"
 for item in src public migrations package.json package-lock.json; do
   cp -R "$ROOT/$item" "$RESOURCES/app/"
 done
+# `lasso --version` reads the server's package.json, so a release names its tag there too.
+if [ -n "${LASSO_VERSION:-}" ]; then
+  "$NODE_BIN" -e 'const fs = require("fs"); const [file, version] = process.argv.slice(1);
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), version }, null, 2) + "\n")' \
+    "$RESOURCES/app/package.json" "${LASSO_VERSION#v}"
+fi
 # Ship ONLY the single runtime helper JS needed from scripts/ (never eval suites, benchmarks, or raw .swift sources).
 mkdir -p "$RESOURCES/app/scripts"
 cp "$ROOT/scripts/locate-pdf-figure-page.js" "$RESOURCES/app/scripts/locate-pdf-figure-page.js"
