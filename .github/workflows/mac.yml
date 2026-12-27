@@ -12,9 +12,16 @@ permissions:
   contents: read
 jobs:
   mac:
-    runs-on: macos-26
+    # On macos-26 (Xcode 26.6), compiling desktop/tests/main.swift did not
+    # finish within 30 minutes.
+    runs-on: xcode-27
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Show the Mac and Swift versions
+        run: |
+          sw_vers
+          swiftc --version
+          sysctl hw.ncpu hw.memsize
       - name: Desktop tests
         run: npm run desktop:test
