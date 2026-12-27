@@ -24,4 +24,9 @@ jobs:
           swiftc --version
           sysctl hw.ncpu hw.memsize
       - name: Desktop tests
+        # These Macs are slower than a developer's, so the speed checks get
+        # four times their limit here. They also have Reduce Motion on, so
+        # the two checks of the progress bar's movement do not run.
+        env:
+          LASSO_TIMING_ALLOWANCE: '4'
         run: npm run desktop:test
