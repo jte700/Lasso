@@ -19,8 +19,9 @@ People make a Lasso account on mylasso.ca and sign Lasso in on each of their com
 | `src/account/account-link.js` | The desktop half: starts a sign-in, takes the code back on the loopback address, keeps the token sealed in `<library>/account/session.json` |
 | `src/http/account-routes.js` | `GET /api/account`, `POST /api/account/sign-in`, `POST /api/account/sign-out`, `GET /account/callback` |
 | `desktop/LoopAccountRow.swift`, `desktop/LoopAccount.swift` | The Loop's account row at the foot of its sidebar: Sign in to Lasso, then the person's tag, name and address, with Manage Account and Sign Out |
-| `public/account.js` | The Windows app's account row at the foot of its sidebar, with the same words and choices. The share dialog (`public/source-dialog.js`) uses it to offer Sign in when a hosted link needs an account |
-| `test/account-row.test.js` | The Windows row's waiting, cancelling and words, on a made-up server |
+| `desktop/windows/Ui/LoopSidebar.cs` | The same row in The Loop on Windows |
+| `public/account.js` | The account row at the foot of the browser workspace's sidebar, with the same words and choices. The share dialog (`public/source-dialog.js`) uses it to offer Sign in when a hosted link needs an account |
+| `test/account-row.test.js` | The browser workspace row's waiting, cancelling and words, on a made-up server |
 | `test/accounts.test.js`, `test/account-link.test.js` | Run on a real Postgres (PGlite), the second one end to end from a local Lasso through the site and back |
 
 ## Signing in
@@ -33,7 +34,7 @@ People make a Lasso account on mylasso.ca and sign Lasso in on each of their com
 2. The person signs in there (or already is) and presses Continue. The page calls `POST /api/account/authorize`, which only a signed-in browser may call, and the browser goes to the loopback address with a one-time code (5 minutes).
 3. The local server checks the state, sends the code and the PKCE verifier to `POST /api/account/token`, and gets a token of its own (365 days), which it seals with `src/secrets.js` beside the library. The Mac app never sees it: `GET /api/account` answers with the name and email only.
 
-On Windows the same steps start from the workspace's sidebar with `client_id=lasso-windows`; the app's window hands the sign-in page to the person's own browser and never shows it itself.
+On Windows the same steps start from The Loop's sidebar with `client_id=lasso-windows`, and the sign-in page opens in the person's own browser.
 
 While the browser is open on that page, The Loop asks its own server every second and a half whether the sign-in has come back (never the site), and comes forward when it has. The person sees each signed-in computer on the account page and can sign any of them out there; the app forgets a token the site no longer knows at its next `GET /api/account?check=1`, which The Loop asks once a launch, and only when signed in, so installed copies never keep the database awake.
 

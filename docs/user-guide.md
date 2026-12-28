@@ -1,6 +1,6 @@
 # Lasso user guide
 
-How to use Lasso day to day: the menu bar app, suggestions while you write, sharing, The Loop, drives, connected apps and drawing sources. For building from source, signing, configuration and the Windows companion, see [Building and configuration](building.md).
+How to use Lasso day to day: the menu bar app, suggestions while you write, sharing, The Loop, drives, connected apps and drawing sources. For building from source, signing, configuration and the Windows app, see [Building and configuration](building.md).
 
 ## The menu bar app
 
@@ -35,7 +35,7 @@ Settings holds what the menu does not. It opens on a list of sections; each open
 - **Shortcuts**: Lasso's own keys and the suggestion card's everyday ones, with the rest (the card's other views, the pickers, the switcher, AI writers, sharing and The Loop) a page each under **More**.
 - **Advanced**: whether Lasso starts at login and with `⌘L`, with **Open Login Items…** when macOS has the helper switched off, the `lasso` terminal command, and the version of Lasso and the Node.js its server runs on.
 
-On Windows the workspace's **Settings** lists the same shortcuts with their Windows keys; both read [`public/shortcuts.json`](../public/shortcuts.json), so a new shortcut is added there once.
+The Windows app has the same menu, pages and windows, opened from its notification-area icon. Its **Settings** lists the same shortcuts with their Windows keys; both apps read [`public/shortcuts.json`](../public/shortcuts.json), so a new shortcut is added there once, with keys for each. This guide names the Mac's keys; [the Windows guide](../desktop/windows/README.md#keys) has the others.
 
 Interacting with the directory controls keeps the popover open. Clicking outside dismisses it; closing it with `Esc` or the menu bar icon returns focus to the app you were using. A folder that is switched on but could not be read shows **(needs attention)**; clicking it tries again. A folder on a drive that was not mounted when Lasso started is picked up automatically when the drive returns. You can move the app to `/Applications`; keep one canonical copy when granting permissions.
 
@@ -134,7 +134,7 @@ Run `node --disable-warning=ExperimentalWarning scripts/validate-drawing-sample.
 
 ## Browser tools
 
-The Mac app no longer links to these; The Loop replaces them there. The local server still serves them, for the Windows companion and `npm start`.
+The apps do not link to these; The Loop replaces them there. The local server still serves them for `npm start`.
 
 The browser combines a source library, document editor, history, and dependency review. Markdown and text saves update their tracked files. DOCX and PDF editing uses a versioned text layer and preserves the original binary. Accepted sources are linked locally immediately, then saved with the document through manual save or the five-minute autosave.
 

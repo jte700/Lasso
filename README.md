@@ -397,4 +397,4 @@ Every file version is stored content-addressed in SQLite so provenance stays exa
 
 **Tests:** `npm test` runs the **1,407**-test Node suite, and `npm run desktop:test` runs **1,615** native Swift checks.
 
-**Source layout:** `src/` local index server, MCP server, AI writer and review service · `desktop/` native macOS app (Swift / AppKit / SwiftUI) · `desktop/windows/` and `desktop-windows/` Windows preview · `public/` Connect Apps and browser workbench UI · `test/` automated tests · `docs/` guides and benchmark records.
+**Source layout:** `src/` local index server, MCP server, AI writer and review service · `desktop/` native macOS app (Swift / AppKit / SwiftUI) · `desktop/windows/` native Windows app (C# / WPF) · `public/` Connect Apps and browser workbench UI · `test/` automated tests · `docs/` guides and benchmark records.
