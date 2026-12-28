@@ -1,5 +1,5 @@
 name: Release
-# Builds the downloads the website links to:
+# Builds the downloads:
 #   Lasso.dmg               Mac, Apple silicon and Intel, macOS 13.5 or later
 #   Lasso-Setup.exe         Windows 10 (1809) or later, x64 (also runs on Windows 11 on Arm)
 #   Lasso-Setup-arm64.exe   Windows 11 on Arm, native
@@ -80,6 +80,11 @@ jobs:
         env:
           LASSO_NOTARY_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           LASSO_NOTARY_ISSUER: ${{ secrets.APPLE_API_ISSUER_ID }}
+          # Optional: without these, Connect asks each person for their own app registration.
+          LASSO_GOOGLE_CLIENT_ID: ${{ secrets.LASSO_GOOGLE_CLIENT_ID }}
+          LASSO_GOOGLE_CLIENT_SECRET: ${{ secrets.LASSO_GOOGLE_CLIENT_SECRET }}
+          LASSO_MICROSOFT_CLIENT_ID: ${{ secrets.LASSO_MICROSOFT_CLIENT_ID }}
+          LASSO_DROPBOX_CLIENT_ID: ${{ secrets.LASSO_DROPBOX_CLIENT_ID }}
         run: bash desktop/release-mac.sh
       - name: Clean up signing keychain and keys
         if: always()

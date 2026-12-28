@@ -1,7 +1,7 @@
 # Releasing Lasso
 
-The downloads on the website come from GitHub releases. A release is made by
-pushing a version tag. Merges and pushes to `main` don't need anything else:
+Lasso's downloads are GitHub releases. A release is made by pushing a version
+tag. Merges and pushes to `main` don't need anything else:
 the release workflow takes the version from the tag and has no file lists or
 version numbers to keep up to date.
 
@@ -21,15 +21,34 @@ The **Release** workflow (`.github/workflows/release.yml`) then:
    packaged smoke test, and makes `Lasso-Setup.exe` and `Lasso-Setup-arm64.exe`.
 4. Publishes all three with a `SHA256SUMS.txt` as the `v1.2.0` release.
 
-It takes about 30 to 45 minutes. A tag with a suffix, such as `v1.2.0-beta.1`,
+Without signing it takes about 10 minutes; Apple's notarization adds to that. A tag with a suffix, such as `v1.2.0-beta.1`,
 becomes a pre-release, which the website's links skip. To try a branch without
 publishing anything, open **Actions → Release → Run workflow** and download the
 builds from the run.
 
-## The website's links
+## Before the first release
 
-These always serve the newest published release, so the site never changes
-between releases:
+Nothing has been published yet: `v1.0.1-test.1` and `v1.0.1-test.2` only tried
+the workflow. In order:
+
+1. Add the Mac signing secrets ([below](#one-time-setup-signing)).
+2. Push a pre-release tag, such as `v1.0.0-beta.1`. Its Mac build must say
+   `notarized: yes`.
+3. Download `Lasso.dmg` from that pre-release in a browser, on a Mac that has
+   never run Lasso. Open it, allow the permissions, add a folder and accept a
+   suggestion. Try `Lasso-Setup.exe` on a Windows PC too.
+4. Push the release tag, such as `v1.0.0`.
+5. Point the website's download page at the links below. It still offers the
+   waitlist, and merging that change to `main` puts it live.
+
+A tag built without the signing secrets leaves a draft. After adding them,
+re-run the tag's workflow, which replaces the draft's files, then publish the
+draft on GitHub yourself.
+
+## Download links
+
+These always serve the newest published release, so a page that uses them never
+changes between releases. Until the first one they answer 404:
 
 | Download | Link |
 | --- | --- |
@@ -75,6 +94,20 @@ Mac build that macOS would refuse to open.
 | `APPLE_API_KEY_ID` | the key's ID |
 | `APPLE_API_ISSUER_ID` | the issuer ID |
 
+### Connected apps (optional, Mac)
+
+Google Drive, Google Calendar, OneDrive, Outlook and Dropbox sign in through an
+app registration. A release carries yours when these are set; without them, the
+Connect window asks each person to enter their own. What to register is in the
+[user guide](user-guide.md#connected-apps). The Windows build does not carry
+them yet.
+
+| Secret | Value |
+| --- | --- |
+| `LASSO_GOOGLE_CLIENT_ID`, `LASSO_GOOGLE_CLIENT_SECRET` | the Google OAuth client, type Desktop app |
+| `LASSO_MICROSOFT_CLIENT_ID` | the Microsoft public client's ID |
+| `LASSO_DROPBOX_CLIENT_ID` | the Dropbox app's key |
+
 ### Windows (optional)
 
 Without these the installers still work, but Windows SmartScreen shows
@@ -114,9 +147,9 @@ Windows, in PowerShell 7 with the .NET 8 SDK and Inno Setup 6:
 ## What is pinned, and when to change it
 
 - **Node.js**: `desktop/windows/runtime-lock.json` names the version both apps
-  bundle, with the Windows checksums. The Mac build checks its downloads
-  against nodejs.org's checksums for that version. Change it only to move to a
-  newer Node.js.
+  bundle, with the checksums of its Mac and Windows archives. Both builds stop
+  if a download does not match. To move to a newer Node.js, change the version
+  and all four checksums together.
 - **Inno Setup**: version 6.7.4, pinned by checksum in
   `desktop/windows/package-installer.ps1`.
 - **Runners**: the Mac build needs the macOS 26 SDK and runs on `macos-26`.
