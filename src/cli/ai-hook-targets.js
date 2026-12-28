@@ -48,7 +48,9 @@ function eventsTarget({ key, name, file, present, detected = present, entries, h
 }
 
 const exists = (...parts) => fs.existsSync(path.join(...parts));
-const claudeEntry = (matcher, command) => ({ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command, timeout: 10 }] });
+// A command is one line for the tool's shell, or, for Claude Code on Windows, a program and its arguments.
+const claudeEntry = (matcher, command) => ({ ...(matcher ? { matcher } : {}),
+  hooks: [{ type: 'command', ...(typeof command === 'string' ? { command } : command), timeout: 10 }] });
 
 const antigravity = {
   key: 'antigravity', name: 'Antigravity', ownFile: false, events: ['PostToolUse', 'PreInvocation'],
@@ -78,8 +80,8 @@ export const HOOK_TARGETS = {
     present: () => true,
     detected: (home) => exists(home, '.claude'),
     entries: (command) => ({
-      PreToolUse: claudeEntry('Write|Edit|MultiEdit|NotebookEdit|Bash', command),
-      PostToolUse: claudeEntry('Write|Edit|MultiEdit|NotebookEdit|Bash', command),
+      PreToolUse: claudeEntry('Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell', command),
+      PostToolUse: claudeEntry('Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell', command),
       UserPromptSubmit: claudeEntry(null, command),
     }),
   }),
