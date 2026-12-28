@@ -1,8 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!-- The app's own code with a different start, so what is checked is what ships. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework>
-    <UseWPF>true</UseWPF><EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <UseWPF>true</UseWPF><UseWindowsForms>true</UseWindowsForms><EnableWindowsTargeting>true</EnableWindowsTargeting>
     <Nullable>enable</Nullable><ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>Lasso.Windows</RootNamespace><ApplicationManifest>../app.manifest</ApplicationManifest>
+    <StartupObject>Lasso.Windows.LiveChecks</StartupObject>
   </PropertyGroup>
-  <ItemGroup><Compile Include="../Assist/*.cs" Exclude="../Assist/Assistant*.cs;../Assist/AiMarks.cs;../Assist/FeatureTipCard.cs;../Assist/GhostText.cs;../Assist/HighlightLayer.cs;../Assist/KeyHook.cs;../Assist/LassoApi.cs;../Assist/PassagePicker.cs;../Assist/PickerFrame.cs;../Assist/PreviewPane.cs;../Assist/ScopePill.cs;../Assist/ShareComposer*.cs;../Assist/SheetPicker.cs;../Assist/SourceChooser.cs;../Assist/SourceInspector.cs;../Assist/SourceOpener.cs;../Assist/SuggestionCard.cs" Link="Assist/%(Filename)%(Extension)" /></ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4258.31" />
+    <Resource Include="../Assets/lasso.ico" Link="Assets/lasso.ico" />
+    <Compile Include="../*.cs;../Core/**/*.cs;../Ui/**/*.cs;../Assist/*.cs" LinkBase="App" />
+  </ItemGroup>
 </Project>

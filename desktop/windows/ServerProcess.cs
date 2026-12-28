@@ -18,9 +18,16 @@ internal sealed class ServerProcess : IDisposable
     private readonly string nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     private readonly string apiToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
     private readonly TaskCompletionSource<Uri> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly string driveToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
     private bool disposed;
+    /// <summary>The server's own files, and the Node.js that runs them.</summary>
+    internal static string Package { get; set; } = AppContext.BaseDirectory;
+    internal static string AppFolder => Path.Combine(Package, "app");
+    internal static string NodePath => Path.Combine(Package, "runtime", "node.exe");
     public Uri? BaseUri { get; private set; }
     public string ApiToken => apiToken;
+    /// <summary>Only the app that lists the PC's drives may tell the server about them.</summary>
+    public string DriveToken => driveToken;
     public event EventHandler? UnexpectedExit;
 
     /// Loads or creates a 256-bit AES-GCM master key protected by Windows DPAPI (CurrentUser scope).
@@ -68,6 +75,7 @@ internal sealed class ServerProcess : IDisposable
         start.Environment["LASSO_DATA_DIR"] = dataDirectory;
         start.Environment["LASSO_DESKTOP_NONCE"] = nonce;
         start.Environment["LASSO_API_TOKEN"] = apiToken;
+        start.Environment["LASSO_DRIVE_TOKEN"] = driveToken;
         if (ResolveDpapiSecretsKey(dataDirectory) is { } secretsKey)
             start.Environment["LASSO_SECRETS_KEY"] = secretsKey;
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SHARE_BASE_URL")))
@@ -99,8 +107,7 @@ internal sealed class ServerProcess : IDisposable
 
     public static async Task<ServerProcess> StartAsync(string? dataDirectory = null, CancellationToken cancellationToken = default)
     {
-        var appDirectory = Path.Combine(AppContext.BaseDirectory, "app");
-        var nodePath = Path.Combine(AppContext.BaseDirectory, "runtime", "node.exe");
+        string appDirectory = AppFolder, nodePath = NodePath;
         if (!File.Exists(nodePath) || !File.Exists(Path.Combine(appDirectory, "src", "server.js")))
             throw new FileNotFoundException("Lasso's bundled runtime is missing. Extract the complete Windows package and launch Lasso.exe again.");
         var server = new ServerProcess(appDirectory, nodePath, dataDirectory ?? HostPaths.Data);

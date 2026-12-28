@@ -65,6 +65,16 @@ try {
     $AppScripts = Join-Path $App 'scripts'
     New-Item -ItemType Directory -Force -Path $AppScripts | Out-Null
     Copy-Item (Join-Path $Root 'scripts/locate-pdf-figure-page.js') -Destination (Join-Path $AppScripts 'locate-pdf-figure-page.js')
+    # The app registrations connected apps sign in with, when this build has its
+    # own. Without them, the Connect window asks for one the first time.
+    if ($env:LASSO_MICROSOFT_CLIENT_ID -or $env:LASSO_GOOGLE_CLIENT_ID -or $env:LASSO_DROPBOX_CLIENT_ID) {
+        function Given([string]$Value) { if ($Value) { $Value } else { $null } }
+        [ordered]@{
+            microsoft = [ordered]@{ clientId = Given $env:LASSO_MICROSOFT_CLIENT_ID }
+            google = [ordered]@{ clientId = Given $env:LASSO_GOOGLE_CLIENT_ID; clientSecret = Given $env:LASSO_GOOGLE_CLIENT_SECRET }
+            dropbox = [ordered]@{ clientId = Given $env:LASSO_DROPBOX_CLIENT_ID }
+        } | ConvertTo-Json | Set-Content -Path (Join-Path $App 'connector-apps.json') -Encoding utf8NoBOM
+    }
     & $Node $NpmCli ci --prefix $App --omit=dev --include=optional "--os=win32" "--cpu=$Architecture" --no-audit --no-fund
     Assert-Exit 'Installing Windows production dependencies'
     if (-not (Test-Path (Join-Path $App 'node_modules/web-ifc/web-ifc-node.wasm'))) { throw 'Offline IFC engine was not installed.' }
@@ -106,11 +116,17 @@ try {
     $Notices = Join-Path $Root 'THIRD_PARTY_NOTICES.txt'
     if (Test-Path $Notices) { Copy-Item $Notices (Join-Path $Stage 'THIRD_PARTY_NOTICES.txt') }
     Copy-Item (Join-Path $PSScriptRoot 'runtime-lock.json') $Stage
+    # The `lasso` terminal command, run with the app's own Node.js. Lasso puts this folder on the person's PATH.
+    $Bin = Join-Path $Stage 'bin'
+    New-Item -ItemType Directory -Force -Path $Bin | Out-Null
+    Copy-Item (Join-Path $PSScriptRoot 'lasso-command.cmd') (Join-Path $Bin 'lasso.cmd')
 
     if (-not $SkipTests) {
         $Smoke = Start-Process -FilePath (Join-Path $Stage 'Lasso.exe') -ArgumentList '--smoke-test' -PassThru
         if (-not $Smoke.WaitForExit(45000)) { $Smoke.Kill($true); throw 'Packaged server smoke test timed out.' }
         if ($Smoke.ExitCode -ne 0) { throw 'Packaged server smoke test failed. See %LOCALAPPDATA%\Lasso\logs\lasso.log.' }
+        & (Join-Path $Stage 'bin/lasso.cmd') --help | Out-Null
+        Assert-Exit 'Packaged lasso command'
     }
     if (Test-Path $Output) { Remove-Item $Output -Recurse -Force }
     Move-Item $Stage $Output

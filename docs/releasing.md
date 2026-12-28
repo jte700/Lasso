@@ -46,7 +46,7 @@ between releases:
 | Installs | Drag Lasso to Applications | Installs for the current user, no administrator rights, Start menu entry |
 | Also installs | Nothing: Node.js is inside the app | Microsoft Edge WebView2, only if Windows lacks it |
 | Updating | Download the new version and replace the app | Run the new installer; it updates in place and keeps data |
-| User data | `~/Library/Application Support/Lasso` | `%LOCALAPPDATA%\Lasso`, kept when Lasso is uninstalled |
+| User data | `~/Library/Application Support/Lasso` | `%APPDATA%\Lasso` (`%LOCALAPPDATA%\Lasso` when an earlier version left a library there), kept when Lasso is uninstalled |
 
 ## One-time setup: signing
 

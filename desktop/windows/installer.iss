@@ -73,10 +73,26 @@ Name: "{autodesktop}\Lasso"; Filename: "{app}\Lasso.exe"; Tasks: desktopicon
 Filename: "{tmp}\MicrosoftEdgeWebview2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Installing Microsoft Edge WebView2..."; Flags: waituntilterminated; Check: NeedsWebView2
 Filename: "{app}\Lasso.exe"; Description: "{cm:LaunchProgram,Lasso}"; Flags: nowait postinstall skipifsilent
 
+; What Lasso set up outside its folder goes with it: starting at sign-in, the
+; terminal command on the PATH, and its place in Explorer's Send to menu.
+[UninstallRun]
+Filename: "{app}\Lasso.exe"; Parameters: "--remove-integration"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveIntegration"
+
 ; Uninstalling removes the app only. Projects, history and settings stay in
 ; %LOCALAPPDATA%\Lasso, as with install.ps1 -Uninstall.
 
 [Code]
+{ The helper that waits for Ctrl+L keeps Lasso.exe open, so an update ends it first.
+  Only a version that starts at sign-in has the helper and knows this option. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  if RegValueExists(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Lasso') and FileExists(ExpandConstant('{app}\Lasso.exe')) then
+    Exec(ExpandConstant('{app}\Lasso.exe'), '--stop-launcher', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Result := '';
+end;
+
 const
   WebView2Client = 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
 

@@ -3,12 +3,13 @@
     {
       "title": "Lasso",
       "note": "⇧⌘L and ⌥⇥ work in any app while Lasso runs, and ⌘L works anywhere once Lasso has quit.",
+      "windowsNote": "Ctrl+Shift+L and Alt+` work in any app while Lasso runs, and Ctrl+L works anywhere once Lasso has quit.",
       "shortcuts": [
-        { "action": "Open The Loop", "macos": "⇧⌘L" },
-        { "action": "Choose which folder or app suggestions come from", "macos": "⌥⇥" },
-        { "action": "Open Settings, from the Lasso panel", "macos": "⌘," },
-        { "action": "Quit Lasso, which stops suggestions", "macos": "⌘Q" },
-        { "action": "Start Lasso again after quitting", "macos": "⌘L" }
+        { "action": "Open The Loop", "macos": "⇧⌘L", "windows": "Ctrl+Shift+L" },
+        { "action": "Choose which folder or app suggestions come from", "macos": "⌥⇥", "windows": "Alt+`" },
+        { "action": "Open Settings, from the Lasso panel", "macos": "⌘,", "windows": "Ctrl+," },
+        { "action": "Quit Lasso, which stops suggestions", "macos": "⌘Q", "windows": "Ctrl+Q" },
+        { "action": "Start Lasso again after quitting", "macos": "⌘L", "windows": "Ctrl+L" }
       ]
     },
     {
@@ -19,7 +20,7 @@
         { "action": "Choose another suggestion", "macos": "↑↓", "windows": "↑↓" },
         { "action": "Insert as plain text", "macos": "⌘↩", "windows": "Ctrl+Enter" },
         { "action": "Share a link to the source", "macos": "⇧⌘↩", "windows": "Ctrl+Shift+Enter" },
-        { "action": "Undo what Lasso just inserted", "macos": "⌘Z" },
+        { "action": "Undo what Lasso just inserted", "macos": "⌘Z", "windows": "Ctrl+Z" },
         { "action": "Open the source", "windows": "F4" },
         { "action": "Dismiss", "macos": "Esc", "windows": "Esc" }
       ]
@@ -29,26 +30,27 @@
       "advanced": true,
       "note": "While a suggestion card is showing.",
       "shortcuts": [
-        { "action": "Narrow to the selected source, or go into a sheet's cells", "macos": "fn →" },
-        { "action": "Step back to the previous suggestions", "macos": "fn ←" },
-        { "action": "Move between a sheet's cells, once inside", "macos": "←→↑↓" },
-        { "action": "Back from a sheet's cells to the suggestions", "macos": "Esc" },
-        { "action": "Highlight a spreadsheet's cells to paste as a picture", "macos": "fn ⇥" },
-        { "action": "Choose words from the selected line", "macos": "⇧fn →" },
-        { "action": "Confirm text or link, when Tab asks", "macos": "↩" },
-        { "action": "Accept the suggestion while dictating", "macos": "Say “tab”" }
+        { "action": "Narrow to the selected source, or go into a sheet's cells", "macos": "fn →", "windows": "End" },
+        { "action": "Step back to the previous suggestions", "macos": "fn ←", "windows": "Home" },
+        { "action": "Move between a sheet's cells, once inside", "macos": "←→↑↓", "windows": "←→↑↓" },
+        { "action": "Back from a sheet's cells to the suggestions", "macos": "Esc", "windows": "Esc" },
+        { "action": "Highlight a spreadsheet's cells to paste as a picture", "macos": "fn ⇥", "windows": "Alt+Down" },
+        { "action": "Choose words from the selected line", "macos": "⇧fn →", "windows": "Shift+End" },
+        { "action": "Confirm text or link, when Tab asks", "macos": "↩", "windows": "Enter" },
+        { "action": "Accept the suggestion while dictating", "macos": "Say “tab”", "windows": "Say “tab”" }
       ]
     },
     {
       "title": "Choosing words from a line",
       "advanced": true,
       "note": "After ⇧fn → on a sentence, passage or line of code in the suggestion card, or ⇧fn ← to take words off its start.",
+      "windowsNote": "After Shift+End on a sentence, passage or line of code in the suggestion card, or Shift+Home to take words off its start.",
       "shortcuts": [
-        { "action": "Move a word", "macos": "←→" },
-        { "action": "Select a word at a time", "macos": "⇧←→" },
-        { "action": "Select to the start or end", "macos": "⇧⌘←→" },
-        { "action": "Insert the selected words", "macos": "⇥" },
-        { "action": "Back to the suggestions", "macos": "Esc" }
+        { "action": "Move a word", "macos": "←→", "windows": "←→" },
+        { "action": "Select a word at a time", "macos": "⇧←→", "windows": "Shift+←→" },
+        { "action": "Select to the start or end", "macos": "⇧⌘←→", "windows": "Shift+Home" },
+        { "action": "Insert the selected words", "macos": "⇥", "windows": "Tab" },
+        { "action": "Back to the suggestions", "macos": "Esc", "windows": "Esc" }
       ]
     },
     {
@@ -56,37 +58,39 @@
       "advanced": true,
       "note": "After Tab on a video, deck, PDF, Word or text passage opens its document.",
       "shortcuts": [
-        { "action": "Move the highlight", "macos": "←→↑↓" },
-        { "action": "Widen the highlight", "macos": "⇧←→↑↓" },
-        { "action": "Insert the highlighted words", "macos": "⇥" },
-        { "action": "Insert them as a link", "macos": "⇧⌘↩" },
-        { "action": "Back to the suggestions", "macos": "Esc" }
+        { "action": "Move the highlight", "macos": "←→↑↓", "windows": "←→↑↓" },
+        { "action": "Widen the highlight", "macos": "⇧←→↑↓", "windows": "Shift+←→↑↓" },
+        { "action": "Insert the highlighted words", "macos": "⇥", "windows": "Tab" },
+        { "action": "Insert them as a link", "macos": "⇧⌘↩", "windows": "Ctrl+Shift+Enter" },
+        { "action": "Back to the suggestions", "macos": "Esc", "windows": "Esc" }
       ]
     },
     {
       "title": "Highlighting cells",
       "advanced": true,
       "note": "After fn ⇥ on a spreadsheet or CSV suggestion opens its sheet. Drag to add more highlights.",
+      "windowsNote": "After Alt+Down on a spreadsheet or CSV suggestion opens its sheet. Drag to add more highlights.",
       "shortcuts": [
-        { "action": "Move the latest highlight", "macos": "←→↑↓" },
-        { "action": "Widen the latest highlight", "macos": "⇧←→↑↓" },
-        { "action": "Take back the latest highlight", "macos": "⌘Z" },
-        { "action": "Bring it back", "macos": "⇧⌘Z" },
-        { "action": "Paste a picture of the highlighted cells", "macos": "⇥" },
-        { "action": "Back to the suggestions", "macos": "Esc" }
+        { "action": "Move the latest highlight", "macos": "←→↑↓", "windows": "←→↑↓" },
+        { "action": "Widen the latest highlight", "macos": "⇧←→↑↓", "windows": "Shift+←→↑↓" },
+        { "action": "Take back the latest highlight", "macos": "⌘Z", "windows": "Ctrl+Z" },
+        { "action": "Bring it back", "macos": "⇧⌘Z", "windows": "Ctrl+Y" },
+        { "action": "Paste a picture of the highlighted cells", "macos": "⇥", "windows": "Tab" },
+        { "action": "Back to the suggestions", "macos": "Esc", "windows": "Esc" }
       ]
     },
     {
       "title": "Choosing where suggestions come from",
       "advanced": true,
       "note": "After ⌥⇥ opens the switcher by the caret. The card then names the one chosen beside ⌥⇥.",
+      "windowsNote": "After Alt+` opens the switcher by the caret. The card then names the one chosen beside Alt+`.",
       "shortcuts": [
-        { "action": "Next folder, app or writer", "macos": "→" },
-        { "action": "Previous folder, app or writer", "macos": "←" },
-        { "action": "Switch between folders and AI writers", "macos": "⇥" },
-        { "action": "Show every folder as a list", "macos": "Hold ⌥⇥" },
-        { "action": "Keep what the switcher shows", "macos": "↩" },
-        { "action": "Keep the one chosen before", "macos": "Esc" }
+        { "action": "Next folder, app or writer", "macos": "→", "windows": "→" },
+        { "action": "Previous folder, app or writer", "macos": "←", "windows": "←" },
+        { "action": "Switch between folders and AI writers", "macos": "⇥", "windows": "Tab" },
+        { "action": "Show every folder as a list", "macos": "Hold ⌥⇥", "windows": "Hold Alt+`" },
+        { "action": "Keep what the switcher shows", "macos": "↩", "windows": "Enter" },
+        { "action": "Keep the one chosen before", "macos": "Esc", "windows": "Esc" }
       ]
     },
     {
@@ -94,9 +98,9 @@
       "advanced": true,
       "note": "Once a writer is chosen in the switcher, a sentence begun with \\ is a prompt for it.",
       "shortcuts": [
-        { "action": "Hand the prompt to the writer", "macos": "⇥" },
-        { "action": "Stop the writer", "macos": "Esc" },
-        { "action": "Take the answer back", "macos": "⌘Z" }
+        { "action": "Hand the prompt to the writer", "macos": "⇥", "windows": "Tab" },
+        { "action": "Stop the writer", "macos": "Esc", "windows": "Esc" },
+        { "action": "Take the answer back", "macos": "⌘Z", "windows": "Ctrl+Z" }
       ]
     },
     {
@@ -104,11 +108,11 @@
       "advanced": true,
       "note": "While the share options are open.",
       "shortcuts": [
-        { "action": "Change what is shared", "macos": "←→" },
-        { "action": "Create the link", "macos": "↩" },
-        { "action": "Undo the last mask, mark or chosen excerpt", "macos": "⌘Z" },
-        { "action": "Redo what ⌘Z took back", "macos": "⇧⌘Z" },
-        { "action": "Close", "macos": "Esc" }
+        { "action": "Change what is shared", "macos": "←→", "windows": "←→" },
+        { "action": "Create the link", "macos": "↩", "windows": "Enter" },
+        { "action": "Undo the last mask, mark or chosen excerpt", "macos": "⌘Z", "windows": "Ctrl+Z" },
+        { "action": "Redo what ⌘Z took back", "macos": "⇧⌘Z", "windows": "Ctrl+Y", "windowsAction": "Redo what Ctrl+Z took back" },
+        { "action": "Close", "macos": "Esc", "windows": "Esc" }
       ]
     },
     {
@@ -116,8 +120,8 @@
       "advanced": true,
       "note": "While a source preview is open.",
       "shortcuts": [
-        { "action": "Share a link to the source", "macos": "⇥" },
-        { "action": "Close", "macos": "Esc" }
+        { "action": "Share a link to the source", "macos": "⇥", "windows": "Tab" },
+        { "action": "Close", "macos": "Esc", "windows": "Esc" }
       ]
     },
     {
@@ -125,20 +129,20 @@
       "advanced": true,
       "note": "While The Loop is open.",
       "shortcuts": [
-        { "action": "Go to Sources, Recent Changes, Review Changes, Links, Needs Review or Network", "macos": "⌘1…6" },
-        { "action": "Search files", "macos": "⌘F" },
-        { "action": "Move through the list", "macos": "↑↓" },
-        { "action": "Open or close a directory in the sidebar", "macos": "→ ←" },
-        { "action": "Show or hide the sidebar", "macos": "⌃⌘S" },
-        { "action": "Edit the file in its app", "macos": "⌘E" },
-        { "action": "Copy a share link to the file", "macos": "⌥⌘L" },
-        { "action": "Show the file in Finder", "macos": "⌥⌘R" },
-        { "action": "Back to the directory the network showed before", "macos": "⌘[" },
-        { "action": "Undo a pin or colour, or go back to the whole network", "macos": "⌘Z" },
-        { "action": "Redo the pin or colour", "macos": "⇧⌘Z" },
-        { "action": "Next or previous file in a review", "macos": "J K" },
-        { "action": "Mark the open file viewed and open the next", "macos": "V" },
-        { "action": "Comment on the open file in a review", "macos": "C" }
+        { "action": "Go to Sources, Recent Changes, Review Changes, Links, Needs Review or Network", "macos": "⌘1…6", "windows": "Ctrl+1…6" },
+        { "action": "Search files", "macos": "⌘F", "windows": "Ctrl+F" },
+        { "action": "Move through the list", "macos": "↑↓", "windows": "↑↓" },
+        { "action": "Open or close a directory in the sidebar", "macos": "→ ←", "windows": "→ ←" },
+        { "action": "Show or hide the sidebar", "macos": "⌃⌘S", "windows": "Ctrl+B" },
+        { "action": "Edit the file in its app", "macos": "⌘E", "windows": "Ctrl+E" },
+        { "action": "Copy a share link to the file", "macos": "⌥⌘L", "windows": "Ctrl+Alt+L" },
+        { "action": "Show the file in Finder", "macos": "⌥⌘R", "windows": "Ctrl+Alt+R", "windowsAction": "Show the file in File Explorer" },
+        { "action": "Back to the directory the network showed before", "macos": "⌘[", "windows": "Ctrl+[" },
+        { "action": "Undo a pin or colour, or go back to the whole network", "macos": "⌘Z", "windows": "Ctrl+Z" },
+        { "action": "Redo the pin or colour", "macos": "⇧⌘Z", "windows": "Ctrl+Y" },
+        { "action": "Next or previous file in a review", "macos": "J K", "windows": "J K" },
+        { "action": "Mark the open file viewed and open the next", "macos": "V", "windows": "V" },
+        { "action": "Comment on the open file in a review", "macos": "C", "windows": "C" }
       ]
     },
     {

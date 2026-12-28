@@ -9,3 +9,6 @@ test/fixtures/drawings/*.ifc -text -diff
 test/fixtures/drawings/*.xml -text -diff
 test/fixtures/drawings/*.pdf -text -diff
 test/fixtures/drawings/*.stp -text -diff
+
+# cmd.exe reads batch files with Windows line endings.
+*.cmd eol=crlf

@@ -1,6 +1,7 @@
 // Keyboard shortcuts for Settings, read from shortcuts.json. The Mac app's
 // Settings reads the same file, so both platforms list the same actions, each
-// with its own keys. An entry without keys for a platform is not shown there.
+// with its own keys, and `windowsNote` and `windowsAction` where the words name
+// a key or a part of the Mac. An entry without keys for a platform is not shown there.
 
 const escapeText = (value) => String(value).replace(/[&<>"']/g, (character) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -21,10 +22,10 @@ export function shortcutSections(catalog, platform) {
     .filter((section) => isText(section?.title) && Array.isArray(section.shortcuts))
     .map((section) => ({
       title: section.title,
-      note: isText(section.note) ? section.note : null,
+      note: [platform === 'windows' ? section.windowsNote : null, section.note].find(isText) ?? null,
       shortcuts: section.shortcuts
         .filter((entry) => isText(entry?.action) && isText(entry[platform]))
-        .map((entry) => ({ action: entry.action, keys: entry[platform] })),
+        .map((entry) => ({ action: platform === 'windows' && isText(entry.windowsAction) ? entry.windowsAction : entry.action, keys: entry[platform] })),
     }))
     .filter((section) => section.shortcuts.length > 0);
 }

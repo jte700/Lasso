@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 
@@ -11,25 +12,40 @@ internal sealed class App : Application
     public static int Main(string[] args)
     {
         HostPaths.Initialize();
-        if (Array.IndexOf(args, "--smoke-test") >= 0) return SmokeTestAsync().GetAwaiter().GetResult();
+        bool Asked(string option) => Array.IndexOf(args, option) >= 0;
+        if (Asked("--smoke-test")) return SmokeTestAsync().GetAwaiter().GetResult();
+        if (Asked("--remove-integration")) return Launcher.RemoveIntegration();
+        if (Asked("--stop-launcher")) return Launcher.StopHelper();
+        if (Asked("--launcher")) return Launcher.RunHelper();
         using var instance = new SingleInstance();
-        if (!instance.IsFirst) return 0;
+        // Files sent to Lasso from Explorer, or dropped on its shortcut, are checked by the copy already running.
+        var sent = Asked("--check") || args is [var only, ..] && !only.StartsWith("--", StringComparison.Ordinal) ? args.Where(path => Path.IsPathFullyQualified(path) && Path.Exists(path)).ToArray() : [];
+        if (sent.Length > 0) SentFiles.Leave(sent);
+        if (!instance.IsFirst) { instance.Wake(); return 0; }
         var application = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var window = new MainWindow();
-        application.MainWindow = window;
-        instance.OnActivation(() => application.Dispatcher.BeginInvoke(new Action(window.Reveal)));
-        application.SessionEnding += (_, _) => window.ShutdownHost();
-        application.Exit += (_, _) => window.ShutdownHost();
+        System.Windows.Forms.Application.EnableVisualStyles();
+        LassoHost? host = null;
+        application.Startup += (_, _) =>
+        {
+            host = new LassoHost();
+            // Opening Lasso again, from Start for example, shows the panel of the one already running.
+            instance.OnActivation(() => application.Dispatcher.BeginInvoke(() => { if (SentFiles.Take() is { } files) host.CheckWhenReady(files); else host.ShowPanel(); }));
+            Launcher.Register();
+            TerminalCommand.PlaceAtLaunch();
+            if (SentFiles.Take() is { } first) host.CheckWhenReady(first);
+            _ = host.StartAsync();
+        };
+        application.SessionEnding += (_, _) => host?.Dispose();
+        application.Exit += (_, _) => host?.Dispose();
         application.DispatcherUnhandledException += (_, eventArgs) =>
         {
             HostPaths.Log(eventArgs.Exception.ToString());
-            MessageBox.Show("Lasso encountered an unexpected error. Details were saved in " + HostPaths.Logs,
-                "Lasso", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show("Lasso encountered an unexpected error. Details were saved in " + HostPaths.Logs, "Lasso", MessageBoxButton.OK, MessageBoxImage.Error);
             eventArgs.Handled = true;
-            window.ShutdownHost();
+            host?.Dispose();
             application.Shutdown(1);
         };
-        return application.Run(window);
+        return application.Run();
     }
 
     private static async Task<int> SmokeTestAsync()

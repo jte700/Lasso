@@ -20,6 +20,21 @@ jobs:
       - name: Build, test, and package
         shell: pwsh
         run: ./desktop/windows/build.ps1 -Architecture x64
+      # The runner has a real desktop, so the app's windows and its typing are checked on it, on a scratch library.
+      - name: Open every window
+        shell: pwsh
+        run: dotnet run --project desktop/windows/BrowserTests/Lasso.BrowserTests.csproj -- surfaces --package dist/windows/Lasso-win-x64 --pictures dist/windows/pictures
+      - name: Type and accept in Edge
+        shell: pwsh
+        run: dotnet run --project desktop/windows/BrowserTests/Lasso.BrowserTests.csproj -- edge --package dist/windows/Lasso-win-x64
+      - name: Upload pictures of the windows
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-pictures
+          path: dist/windows/pictures/
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Upload Windows package
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -33,6 +48,8 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-diagnostics
-          path: ~/AppData/Local/Lasso/logs/
+          path: |
+            ~/AppData/Roaming/Lasso/logs/
+            ~/AppData/Local/Lasso/logs/
           retention-days: 3
           if-no-files-found: ignore
