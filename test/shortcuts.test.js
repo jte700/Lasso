@@ -15,7 +15,7 @@ test('every shortcut names its action and the keys for at least one platform', (
   for (const section of catalog.sections) {
     assert.ok(section.title.trim(), 'a section has a title');
     assert.ok(section.shortcuts.length > 0, `${section.title} lists shortcuts`);
-    assert.deepEqual(Object.keys(section).filter((key) => !['title', 'note', 'advanced', 'macApp', 'shortcuts'].includes(key)), [],
+    assert.deepEqual(Object.keys(section).filter((key) => !['title', 'note', 'windowsNote', 'advanced', 'macApp', 'shortcuts'].includes(key)), [],
       `${section.title} has no unknown fields`);
     for (const flag of ['advanced', 'macApp']) {
       assert.ok(section[flag] === undefined || typeof section[flag] === 'boolean', `${section.title}'s ${flag} is true or false`);
@@ -25,7 +25,7 @@ test('every shortcut names its action and the keys for at least one platform', (
     for (const entry of section.shortcuts) {
       assert.ok(entry.action.trim(), `${section.title} entries have an action`);
       assert.ok(entry.macos || entry.windows, `${entry.action} has keys for a platform`);
-      assert.deepEqual(Object.keys(entry).filter((key) => !['action', 'macos', 'windows'].includes(key)), [],
+      assert.deepEqual(Object.keys(entry).filter((key) => !['action', 'macos', 'windows', 'windowsAction'].includes(key)), [],
         `${entry.action} has no unknown fields`);
     }
   }
@@ -44,7 +44,7 @@ test('Mac keys use modifier symbols in the order macOS menus show them', () => {
 test('Windows keys spell out modifiers in the order Windows shows them', () => {
   for (const keys of keysFor('windows')) {
     assert.doesNotMatch(keys, /[⌃⌥⇧⌘⇥↩]|fn/, `${keys} uses Windows names`);
-    const modifiers = keys.split('+').slice(0, -1);
+    const modifiers = keys.replace(/^Hold /, '').split('+').slice(0, -1);
     const order = ['Ctrl', 'Alt', 'Shift'];
     assert.ok(modifiers.every((modifier) => order.includes(modifier)), `${keys} uses known modifiers`);
     assert.deepEqual(modifiers, [...modifiers].sort((a, b) => order.indexOf(a) - order.indexOf(b)),
@@ -71,6 +71,12 @@ test('the keys of the switcher that chooses where suggestions come from are list
   assert.ok(lasso.includes('⌥⇥'), 'the key that opens the switcher is among Lasso\'s own');
 });
 
+test('every Mac app shortcut has its Windows keys', () => {
+  for (const section of catalog.sections) {
+    for (const entry of section.shortcuts) assert.ok(entry.windows, `${section.title}: ${entry.action}`);
+  }
+});
+
 test('the everyday keys come first, and the rest wait under Advanced in the Mac app', () => {
   const firstAdvanced = catalog.sections.findIndex((section) => section.advanced);
   assert.ok(firstAdvanced > 0, 'some sections are advanced, after the everyday ones');
@@ -82,10 +88,12 @@ test('the everyday keys come first, and the rest wait under Advanced in the Mac 
 test('each platform sees only its own shortcuts, and empty sections are left out', () => {
   const windows = shortcutSections(catalog, 'windows');
   const mac = shortcutSections(catalog, 'macos');
-  assert.ok(!windows.some((section) => section.title === 'Lasso'), 'Windows has no Mac app commands');
+  assert.ok(windows.some((section) => section.title === 'Lasso'), 'both apps have their own commands');
   assert.ok(mac.some((section) => section.title === 'Lasso'));
   const windowsKeys = windows.flatMap((section) => section.shortcuts.map((shortcut) => shortcut.keys));
   const macKeys = mac.flatMap((section) => section.shortcuts.map((shortcut) => shortcut.keys));
+  const windowsWords = windows.flatMap((section) => [section.note ?? '', ...section.shortcuts.map((shortcut) => shortcut.action)]);
+  assert.ok(windowsWords.every((words) => !/[⌃⌥⇧⌘⇥↩]|\bfn\b|Finder/.test(words)), 'Windows is told of no Mac key or app');
   assert.ok(windowsKeys.includes('F4') && !macKeys.includes('F4'));
   assert.ok(macKeys.includes('⌘L') && !windowsKeys.some((keys) => keys.includes('⌘')));
   const search = (sections) => sections.find((section) => section.title === 'Workspace').shortcuts
