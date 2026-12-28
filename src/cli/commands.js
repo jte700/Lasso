@@ -246,7 +246,8 @@ export function quoteEscapes(text) {
 const statAt = (text, cwd) => {
   try { return fs.statSync(path.resolve(cwd, untilde(unescapePath(String(text).replace(/^(["'])(.*)\1$/, '$2'))))); } catch { return null; }
 };
-const isPath = (text, cwd) => /^["']?[~./]/.test(text) && Boolean(statAt(text, cwd));
+const PATH_START = process.platform === 'win32' ? /^["']?(?:[~./\\]|[A-Za-z]:[\\/])/ : /^["']?[~./]/;
+const isPath = (text, cwd) => PATH_START.test(text) && Boolean(statAt(text, cwd));
 /** The folder on disk a typed path names, or null. */
 const isFolder = (text, cwd) => (statAt(text, cwd)?.isDirectory() ? unescapePath(String(text).replace(/^(["'])(.*)\1$/, '$2')) : null);
 
@@ -323,8 +324,10 @@ export async function complete(line, context) {
  * ("BEaTS Lab/cl"), else its last word, for a second file or a flag's value.
  */
 function pathsAfter(lead, argument, cwd) {
-  const escaped = /\\ /.test(argument);
-  const shown = (value, escape) => (escape ? value.replace(/ /g, '\\ ') : value);
+  const escaped = process.platform !== 'win32' && /\\ /.test(argument);
+  // On Windows a backslash is part of the path, so a name with a space is quoted instead.
+  const spaced = (value) => (process.platform === 'win32' ? (value.includes(' ') ? `"${value}"` : value) : value.replace(/ /g, '\\ '));
+  const shown = (value, escape) => (escape ? spaced(value) : value);
   const whole = diskPaths(unescapePath(argument), cwd);
   if (whole.length) return whole.map((entry) => ({ ...entry, insert: lead + shown(entry.value, escaped) }));
   // The last word, where a space after a backslash belongs to the word; a second file is written escaped.
@@ -339,16 +342,19 @@ function pathsAfter(lead, argument, cwd) {
 export function diskPaths(typed, cwd = process.cwd()) {
   const raw = String(typed ?? '');
   const expanded = untilde(raw);
-  const directory = raw.endsWith('/') ? expanded : path.dirname(expanded);
-  const stem = raw.endsWith('/') ? '' : path.basename(expanded);
-  const shownDirectory = raw.endsWith('/') ? raw : raw.includes('/') ? raw.slice(0, raw.lastIndexOf('/') + 1) : '';
+  // Windows takes either slash; a folder is completed with the one being typed.
+  const last = raw.split(process.platform === 'win32' ? /[\\/]/ : '/').at(-1);
+  const shownDirectory = raw.slice(0, raw.length - last.length);
+  const slash = shownDirectory.endsWith('\\') ? '\\' : '/';
+  const directory = last ? path.dirname(expanded) : expanded;
+  const stem = last ? path.basename(expanded) : '';
   let entries;
   try { entries = fs.readdirSync(path.resolve(cwd, directory || '.'), { withFileTypes: true }); } catch { return []; }
   return entries.filter((entry) => entry.name.toLowerCase().startsWith(stem.toLowerCase()) && (stem.startsWith('.') || !entry.name.startsWith('.')))
     .sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name))
     .slice(0, 60)
     .map((entry) => {
-      const value = `${shownDirectory}${entry.name}${entry.isDirectory() ? '/' : ''}`;
+      const value = `${shownDirectory}${entry.name}${entry.isDirectory() ? slash : ''}`;
       return { value, label: `${entry.name}${entry.isDirectory() ? '/' : ''}`, detail: entry.isDirectory() ? 'folder' : '' };
     });
 }

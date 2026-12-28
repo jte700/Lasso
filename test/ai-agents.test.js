@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApplication } from '../src/server.js';
 import { appendToSpool, hookReply, spoolLines } from '../src/cli/ai-hook.js';
-import { HOOK_TARGETS, runHooksCommand } from '../src/cli/ai-hooks-install.js';
+import { HOOK_TARGETS, hookCommand, hookStatus, runHooksCommand, withLasso } from '../src/cli/ai-hooks-install.js';
 import { agentForModel } from '../src/provenance/ai-agents.js';
 import { agentActor } from '../src/provenance/marks.js';
 import { removeAtExit } from './fixtures/cleanup.js';
@@ -212,7 +212,7 @@ test('Installing puts Lasso\'s hook into every AI tool on this Mac, beside hooks
   assert.match(first.text, /Codex/);
   assert.match(first.text, /\/hooks/);
   assert.equal(codex.hooks.PreToolUse.length, 1);
-  assert.match(codex.hooks.PreToolUse[0].hooks[0].command, /ai-hook\.js" --agent codex$/);
+  assert.match(codex.hooks.PreToolUse[0].hooks[0].command, /ai-hook\.js"? --agent codex$/);
   assert.equal(codex.hooks.UserPromptSubmit.length, 1);
   assert.deepEqual(Object.keys(cursor.hooks).sort(), ['afterFileEdit', 'beforeSubmitPrompt', 'postToolUse']);
   assert.equal(cursor.hooks.afterFileEdit.length, 2);
@@ -295,4 +295,23 @@ test('Syncing adds a tool installed since, and rewrites a hook whose script has 
   assert.equal(codex.hooks.PreToolUse.length, 1);
   assert.doesNotMatch(codex.hooks.PreToolUse[0].hooks[0].command, /Old Lasso/);
   assert.ok(fs.existsSync(path.join(folder, '.cursor', 'hooks.json')));
+});
+
+test('On Windows each tool is given a command its own shell can run', () => {
+  const plain = { platform: 'win32', node: 'C:\\Lasso\\runtime\\node.exe', script: 'C:\\Lasso\\app\\src\\cli\\ai-hook.js' };
+  const spaced = { ...plain, node: 'C:\\Users\\A B\\node.exe' };
+
+  // A bare path runs in Command Prompt and in PowerShell alike.
+  assert.equal(hookCommand({ ...plain, agent: 'gemini' }),
+    'C:\\Lasso\\runtime\\node.exe --disable-warning=ExperimentalWarning C:\\Lasso\\app\\src\\cli\\ai-hook.js --agent gemini');
+  assert.match(hookCommand({ ...spaced, agent: 'cursor' }), /^& "C:\\Users\\A B\\node\.exe" /);
+  assert.match(hookCommand({ ...spaced, agent: 'codex' }), /^"C:\\Users\\A B\\node\.exe" /);
+  const claude = hookCommand(spaced);
+  const settings = withLasso({}, claude);
+  assert.deepEqual(claude, { command: spaced.node, args: ['--disable-warning=ExperimentalWarning', spaced.script] });
+  assert.deepEqual(settings.hooks.PreToolUse[0].hooks, [{ type: 'command', ...claude, timeout: 10 }]);
+  assert.match(settings.hooks.PreToolUse[0].matcher, /PowerShell/);
+  assert.equal(hookStatus(settings).installed, true);
+  assert.match(hookStatus(settings).command, /ai-hook\.js"$/);
+  assert.deepEqual(HOOK_TARGETS.claude.remove(settings), {});
 });

@@ -22,10 +22,21 @@ export function claudeSettingsPath(home = os.homedir()) {
   return HOOK_TARGETS.claude.file(home);
 }
 
-/** The command a tool runs: this Node and this checkout's (or app's) hook script, told which tool it is for. */
-export function hookCommand({ node = process.execPath, script = HOOK_SCRIPT, agent = 'claude' } = {}) {
-  const base = `"${node}" --disable-warning=ExperimentalWarning "${script}"`;
-  return agent === 'claude' ? base : `${base} --agent ${agent}`;
+const QUIET = '--disable-warning=ExperimentalWarning';
+
+/**
+ * The command a tool runs: this Node and this checkout's (or app's) hook script, told which tool it is for.
+ * On Windows no one line suits every tool's shell. Claude Code uses Git Bash or PowerShell, so it is given the
+ * program and its arguments, which it runs with no shell. The others use Command Prompt or PowerShell: both run
+ * a bare path, but PowerShell only prints a quoted one unless `&` comes first, which Command Prompt refuses.
+ */
+export function hookCommand({ node = process.execPath, script = HOOK_SCRIPT, agent = 'claude', platform = process.platform } = {}) {
+  const told = agent === 'claude' ? '' : ` --agent ${agent}`;
+  if (platform !== 'win32') return `"${node}" ${QUIET} "${script}"${told}`;
+  if (agent === 'claude') return { command: node, args: [QUIET, script] };
+  if (/^[\w.:\\~-]+$/.test(node + script)) return `${node} ${QUIET} ${script}${told}`;
+  // Codex runs its hooks in Command Prompt.
+  return `${agent === 'codex' ? '' : '& '}"${node}" ${QUIET} "${script}"${told}`;
 }
 
 function readSettings(file) {
@@ -59,16 +70,18 @@ export function withLasso(settings, command = hookCommand()) {
 /** Whether Lasso's hook is in a tool's settings, and whether its script is still there. */
 function statusIn(target, settings) {
   const found = target.found(settings);
-  const command = ourCommand(settings);
-  const script = command?.match(/"([^"]*ai-hook\.js)"/)?.[1] ?? null;
+  const run = ourCommand(settings);
+  const command = run && typeof run === 'object' ? [run.command, ...run.args].map((part) => `"${part}"`).join(' ') : run;
+  const script = command?.match(/"([^"]*ai-hook\.js)"|(\S*ai-hook\.js)/)?.slice(1).find(Boolean) ?? null;
   return { installed: found === target.events.length, partial: found > 0 && found < target.events.length,
     command, scriptFound: script ? fs.existsSync(script) : false };
 }
 
-/** The first command in a tool's settings that runs Lasso's hook, or null. */
+/** The first command in a tool's settings that runs Lasso's hook, as `hookCommand` writes it, or null. */
 function ourCommand(value) {
   if (typeof value === 'string') return value.includes(MARKER) ? value : null;
   if (!value || typeof value !== 'object') return null;
+  if (typeof value.command === 'string' && Array.isArray(value.args) && ourCommand(value.args)) return { command: value.command, args: value.args };
   for (const inner of Object.values(value)) {
     const found = ourCommand(inner);
     if (found) return found;
@@ -124,7 +137,7 @@ function sync(home) {
   const stale = Object.values(HOOK_TARGETS).filter((target) => target.detected(home)).filter((target) => {
     const settings = readSettings(target.file(home));
     const found = statusIn(target, settings);
-    return !found.installed || ourCommand(settings) !== hookCommand({ agent: target.key });
+    return !found.installed || JSON.stringify(ourCommand(settings)) !== JSON.stringify(hookCommand({ agent: target.key }));
   });
   if (!stale.length) return { code: 0, tools: [], text: 'Lasso\'s hooks are up to date in every AI tool on this Mac.' };
   return install(stale, home);
