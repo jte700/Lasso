@@ -17,7 +17,7 @@ For an optional Start-menu installation, run `powershell -NoProfile -File .\inst
 
 The shared engine preserves project indexing, source browsing and search, source-backed writing, local document saves, version history, change review, model evidence, and version-pinned sharing. PDF layout extraction and figure previews use bundled PDF.js and a Windows canvas renderer; Swift and Poppler are not required.
 
-Windows source sharing offers indexed context, the complete document, or selected cell/text redactions. No grant is created until **Create link** is selected. Links can be copied or revoked. Local links work only on the machine running Lasso unless a reachable server is explicitly configured. Port 4319 is preferred; if occupied, a private free port is selected. Earlier local URLs using a different port must be copied again from Shared links.
+Windows source sharing offers indexed context, the complete document, or selected cell/text redactions. No grant is created until **Create link** is selected. Links can be copied or revoked. Publishing a link on mylasso.ca needs a Lasso account: choose **Sign in to Lasso** at the foot of the sidebar, or in the sharing dialog when it asks, and finish in your browser. Local links work only on the machine running Lasso unless a reachable server is explicitly configured. Port 4319 is preferred; if occupied, a private free port is selected. Earlier local URLs using a different port must be copied again from Shared links.
 
 The desktop window retains the existing local HTTP API model. Actor identities are attribution, not authentication. Do not expose that API publicly; see the repository's deployment limitations.
 
