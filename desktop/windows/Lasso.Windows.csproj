@@ -21,5 +21,7 @@
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4258.31" />
     <Resource Include="Assets/lasso.ico" />
     <Compile Remove="tests/**/*.cs;Assist/tests/**/*.cs;BrowserTests/**/*.cs" />
+    <!-- The new app, left out of the build until it takes over from MainWindow. -->
+    <Compile Remove="Ui/**/*.cs;Assist/Assistant*.cs;Assist/AiMarks.cs;Assist/FeatureTipCard.cs;Assist/GhostText.cs;Assist/HighlightLayer.cs;Assist/KeyHook.cs;Assist/LassoApi.cs;Assist/PassagePicker.cs;Assist/PickerFrame.cs;Assist/PreviewPane.cs;Assist/ScopePill.cs;Assist/ShareComposer*.cs;Assist/SheetPicker.cs;Assist/SourceChooser.cs;Assist/SourceInspector.cs;Assist/SourceOpener.cs;Assist/SuggestionCard.cs;LoopWindow.cs;TerminalSession.cs;SettingsWindow.cs;ConnectWindow.cs;DocumentCheckWindow.cs;Launcher.cs;LassoHost*.cs" />
   </ItemGroup>
 </Project>
