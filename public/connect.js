@@ -12,6 +12,9 @@
   const sheet = document.getElementById('sheet');
   const title = document.getElementById('sheet-title');
   const bridge = window.webkit?.messageHandlers?.lasso ?? null;
+  // The Windows app says so before the page loads (ConnectWindow.cs).
+  const windows = window.lassoPlatform === 'windows';
+  const computer = windows ? 'PC' : 'Mac';
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const apps = document.getElementById('apps');
   const stage = document.getElementById('stage');
@@ -29,7 +32,7 @@
 
   /** What only the Mac app can do. Its reply is the promise's value. */
   function native(type, payload = {}) {
-    if (!bridge) return Promise.reject(new Error('This needs the Lasso app for Mac.'));
+    if (!bridge) return Promise.reject(new Error(`This needs the Lasso app for ${windows ? 'Windows' : 'Mac'}.`));
     return bridge.postMessage({ type, ...payload });
   }
 
@@ -408,7 +411,7 @@
   /** One app's icon and name, with Connect, or Manage once it is connected. */
   function appCard(entry, index) {
     const mine = state.connections.filter((connection) => connection.provider === entry.id);
-    const note = !entry.available ? { text: 'Mac app only' } : appNote(mine);
+    const note = !entry.available ? { text: windows ? 'Only on a Mac' : 'Mac app only' } : appNote(mine);
     const open = () => openSheet(mine.length ? { name: 'provider', provider: entry.id } : flowStart(entry.id));
     const on = mine.some((connection) => connection.active && connection.status !== 'error');
     const look = `--tint: var(--${TINTS[index % TINTS.length]}); animation-delay: ${Math.min(index, CARD_STAGGER_LAST) * CARD_STAGGER}s`;
@@ -492,7 +495,7 @@
           h('div', { class: 'row compact' }, h('span', { class: 'label-text' }, 'Items'), h('span', { class: 'sub' }, plural(connection.itemCount, 'item'))),
           h('div', { class: 'row compact' }, h('span', { class: 'label-text' }, 'Last synced'), h('span', { class: 'sub' }, since(connection.lastSyncedAt)))),
         connection.status === 'error' ? h('p', { class: 'error' }, connection.error) : null,
-        connection.onlyInCloud ? h('p', { class: 'help' }, `${plural(connection.onlyInCloud, 'file')} ${connection.onlyInCloud === 1 ? 'is' : 'are'} only in iCloud, not on this Mac, so Lasso has not read ${connection.onlyInCloud === 1 ? 'it' : 'them'}.`,
+        connection.onlyInCloud ? h('p', { class: 'help' }, `${plural(connection.onlyInCloud, 'file')} ${connection.onlyInCloud === 1 ? 'is' : 'are'} only in iCloud, not on this ${computer}, so Lasso has not read ${connection.onlyInCloud === 1 ? 'it' : 'them'}.`,
           h('br'), button('Download to This Mac', (event) => downloadCloudFiles(connection, event.currentTarget))) : null,
         h('p', { class: 'help' }, connection.provider === 'apple-calendar'
           ? 'Lasso reads these calendars again whenever their events change.'
@@ -532,7 +535,7 @@
     const inPlace = providerOf(connection.provider)?.auth === 'folder';
     const confirmed = await confirmAction(`Disconnect ${connection.name}?`, inPlace
       ? 'Lasso stops reading it and forgets what it indexed. Your files stay in iCloud Drive, and you can connect it again any time.'
-      : 'Lasso stops reading it and removes the copy of its items from this Mac. Nothing changes in the app itself, and you can connect it again any time.',
+      : `Lasso stops reading it and removes the copy of its items from this ${computer}. Nothing changes in the app itself, and you can connect it again any time.`,
       'Disconnect');
     if (!confirmed) return;
     try { await api(`/api/connections/${encodeURIComponent(connection.id)}`, { method: 'DELETE' }); }
@@ -669,7 +672,7 @@
     setTimeout(() => clientId.focus(), 60);
     return {
       body: [
-        hero(entry, `Set Up ${signIn.appName} Sign-In`, `${signIn.appName} lets an app ask for your permission only through an app registration. Add yours once; it stays on this Mac.`),
+        hero(entry, `Set Up ${signIn.appName} Sign-In`, `${signIn.appName} lets an app ask for your permission only through an app registration. Add yours once; it stays on this ${computer}.`),
         h('div', { class: 'group' },
           h('div', { class: 'row compact' }, h('span', { class: 'label-text', style: 'flex:none;width:96px' }, 'Client ID'), clientId),
           secretInput ? h('div', { class: 'row compact' }, h('span', { class: 'label-text', style: 'flex:none;width:96px' }, 'Client secret'), secretInput) : null,
@@ -721,7 +724,7 @@
           h('li', {}, 'In Notion, open each page or database to bring in, choose ', h('b', {}, '••• › Connections'), ' and add Lasso.'))),
         h('p', { class: 'section' }, 'Integration Secret'),
         h('div', { class: 'group' }, h('div', { class: 'row compact' }, input)),
-        h('p', { class: 'help' }, 'Kept on this Mac, apart from Lasso’s history, and used only to read what you shared.'),
+        h('p', { class: 'help' }, `Kept on this ${computer}, apart from Lasso’s history, and used only to read what you shared.`),
         errorNote(screen.error),
       ],
       footer: [cancel(), connect],
@@ -833,8 +836,8 @@
     const bar = reading && percent < 6 ? h('progress', { 'aria-label': 'Progress' }) : h('progress', { max: '100', value: String(percent), 'aria-label': 'Progress' });
     return {
       body: [h('div', { class: 'status' }, h('h3', {}, `Bringing In Your ${what}`),
-        h('p', {}, reading ? `Reading ${entry.name}${connection?.account ? ` (${connection.account})` : ''}…` : 'Indexing on this Mac so Lasso can suggest and cite them…'), bar)],
-      footer: [h('span', { class: 'note' }, 'You can close this; Lasso keeps going in the menu bar.'), h('span', { class: 'spacer' }),
+        h('p', {}, reading ? `Reading ${entry.name}${connection?.account ? ` (${connection.account})` : ''}…` : `Indexing on this ${computer} so Lasso can suggest and cite them…`), bar)],
+      footer: [h('span', { class: 'note' }, `You can close this; Lasso keeps going in the ${windows ? 'notification area' : 'menu bar'}.`), h('span', { class: 'spacer' }),
         button('Close', closeSheet)],
     };
   }
