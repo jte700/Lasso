@@ -19,7 +19,7 @@ const compiledNow = new Map();
  * @param {string} name the program, and its source `scripts/<name>.swift`
  * @param {string[]} frameworks linked when compiling from source
  * @param {string} unavailable why it cannot run off a Mac
- * @returns {(() => Promise<string>) & { sync: () => string }}
+ * @returns {(() => Promise<string>) & { sync: () => string, run: (args: string[], options?: object) => Promise<{stdout: string, stderr: string}> }}
  */
 export function swiftHelper(name, frameworks, unavailable) {
   const bundled = fileURLToPath(new URL(`../../scripts/${name}`, import.meta.url));
@@ -53,6 +53,15 @@ export function swiftHelper(name, frameworks, unavailable) {
       compiledNow.set(name, output);
     }
     return compiledNow.get(name);
+  };
+  /** Runs it, or its stand-in under `portable/` on a computer that cannot run Swift programs. */
+  resolve.run = async (args, options = {}) => {
+    if (process.platform === 'darwin' && !process.env.LASSO_PORTABLE_RENDERERS || fs.existsSync(bundled)) return execute(await resolve(), args, options);
+    const portable = fileURLToPath(new URL(`./portable/${name}.js`, import.meta.url));
+    if (!fs.existsSync(portable)) throw new Error(unavailable);
+    try { return await execute(process.execPath, [portable, ...args], { windowsHide: true, ...options }); }
+    // What the program itself said is worth more than that a command failed.
+    catch (error) { throw error.code === 2 && error.stderr ? new Error(String(error.stderr), { cause: error }) : error; }
   };
   return resolve;
 }
