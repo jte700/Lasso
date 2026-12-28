@@ -21,6 +21,7 @@ import { actorFrom, match, opensWorkbench, readJson, sendBinary, sendConversion,
 import { connectionRoutes } from './connection-routes.js';
 import { accountRoutes } from './account-routes.js';
 import { driveRoutes } from './drive-routes.js';
+import { needsOffice, pagePictureRoutes } from './page-picture-routes.js';
 import { passageRoutes } from './passage-routes.js';
 import { sheetRoutes } from './sheet-routes.js';
 import { loopRoutes } from './loop-routes.js';
@@ -241,6 +242,7 @@ export function createRequestHandler(timeline, rfi, dependencies, config, object
       if (reviews && await reviewRoutes({ request, response, url, pathname, reviews })) return;
       if (authorship && await provenanceRoutes({ request, response, url, pathname, authorship })) return;
       if (await passageRoutes({ request, response, url, pathname, timeline, dependencies, objectShares })) return;
+      if (await pagePictureRoutes({ request, response, pathname, timeline, objectShares })) return;
       if (await sheetRoutes({ request, response, url, pathname, timeline, dependencies, objectShares })) return;
       if (connections && await connectionRoutes({ request, response, url, pathname, connections, workspace })) return;
       if (account && await accountRoutes({ request, response, url, pathname, account })) return;
@@ -317,7 +319,7 @@ export function createRequestHandler(timeline, rfi, dependencies, config, object
         let pages;
         try { pages = await buildPagePdf({ path: file.path, content, contentHash: file.contentHash }); } catch (error) {
           console.error('Lasso could not lay out %s as pages: %s', resolved.internal.filePath, error.message);
-          throw new HttpError(422, 'The document couldn’t be shown as pages to mark up.');
+          throw new HttpError(422, needsOffice(error) ?? 'The document couldn’t be shown as pages to mark up.');
         }
         return sendBinary(response, 200, pages, 'application/pdf', { 'content-disposition': 'inline',
           'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
@@ -339,7 +341,7 @@ export function createRequestHandler(timeline, rfi, dependencies, config, object
         let picture;
         try { picture = await slidePicture(content, number, file.contentHash); } catch (error) {
           console.error('Lasso could not draw slide %d of %s: %s', number, resolved.internal.filePath, error.message);
-          throw new HttpError(422, 'This slide couldn’t be drawn.');
+          throw new HttpError(422, needsOffice(error) ?? 'This slide couldn’t be drawn.');
         }
         return sendBinary(response, 200, picture, 'image/jpeg', { 'content-disposition': 'inline',
           'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
