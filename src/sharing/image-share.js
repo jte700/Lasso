@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { detectFileType } from '../history/file-types.js';
-import { execute, renderCache, swiftHelper } from './swift-helper.js';
+import { renderCache, swiftHelper } from './swift-helper.js';
 
 const executable = swiftHelper('render-shared-image', ['AppKit', 'CoreImage', 'ImageIO', 'UniformTypeIdentifiers'],
   'Redacted pictures require the local picture renderer.');
@@ -35,7 +35,6 @@ export async function buildRedactedImage(content, regions, filePath) {
   const request = { regions: regions.map(({ x, y, width, height, effect }) => ({ x, y, width, height, effect })) };
   const key = crypto.createHash('sha256').update(content).update(JSON.stringify(request)).digest('hex');
   return cached(key, async () => {
-    const renderer = await executable();
     const temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'lasso-shared-image-'));
     try {
       // The renderer reads the picture by its extension (an SVG is not a bitmap).
@@ -44,7 +43,7 @@ export async function buildRedactedImage(content, regions, filePath) {
       const output = path.join(temporary, 'shared.png');
       await Promise.all([fs.promises.writeFile(input, content, { mode: 0o600 }),
         fs.promises.writeFile(options, JSON.stringify(request), { mode: 0o600 })]);
-      await execute(renderer, [input, options, output], { timeout: RENDER_TIMEOUT_MS, maxBuffer: 1_000_000 });
+      await executable.run([input, options, output], { timeout: RENDER_TIMEOUT_MS, maxBuffer: 1_000_000 });
       return checkedPng(await fs.promises.readFile(output));
     } finally { await fs.promises.rm(temporary, { recursive: true, force: true }); }
   });

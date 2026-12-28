@@ -12,7 +12,7 @@ import { readZip } from '../dependencies/zip-archive.js';
 import { isPresentationPath, readPresentation, slideParts } from '../dependencies/presentation-extraction.js';
 import { singleSlidePresentation } from './slide-export.js';
 import { checkedPdf } from './pdf-share.js';
-import { execute, renderCache, swiftHelper } from './swift-helper.js';
+import { renderCache, swiftHelper } from './swift-helper.js';
 
 const executable = swiftHelper('render-document-pages', ['AppKit', 'PDFKit', 'QuickLookThumbnailing'],
   'Marking up Word documents and presentations requires a Mac.');
@@ -90,7 +90,7 @@ function wordPages(content) {
   return withTemporary(async (temporary) => {
     const input = path.join(temporary, 'document.docx'), output = path.join(temporary, 'pages.pdf');
     await fs.promises.writeFile(input, content, { mode: 0o600 });
-    await execute(await executable(), ['docx', input, output], { timeout: DOCUMENT_TIMEOUT_MS, maxBuffer: 1_000_000 });
+    await executable.run(['docx', input, output], { timeout: DOCUMENT_TIMEOUT_MS, maxBuffer: 1_000_000 });
     return checkedPdf(await fs.promises.readFile(output));
   });
 }
@@ -144,7 +144,7 @@ function drawSlides(content, numbers) {
     }
     const drawn = new Map();
     if (!slides.length) return drawn;
-    await execute(await executable(), ['slide-images', temporary, ...slides],
+    await executable.run(['slide-images', temporary, ...slides],
       { timeout: Math.max(DOCUMENT_TIMEOUT_MS, slides.length * SECONDS_PER_SLIDE * 1000), maxBuffer: 1_000_000 });
     for (const number of numbers) {
       const picture = await fs.promises.readFile(path.join(temporary, `slide-${number}.jpg`)).catch(() => null);
@@ -208,7 +208,7 @@ function slidePages(content, contentHash = null, only = null) {
       slides.push(file);
     }
     const output = path.join(temporary, 'pages.pdf');
-    await execute(await executable(), ['slides', output, ...slides], { timeout: DOCUMENT_TIMEOUT_MS, maxBuffer: 1_000_000 });
+    await executable.run(['slides', output, ...slides], { timeout: DOCUMENT_TIMEOUT_MS, maxBuffer: 1_000_000 });
     return checkedPdf(await fs.promises.readFile(output));
   });
 }

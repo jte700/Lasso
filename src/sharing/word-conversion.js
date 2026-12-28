@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { readZip, writeZip, zipBytes } from '../dependencies/zip-archive.js';
-import { execute, renderCache, swiftHelper } from './swift-helper.js';
+import { renderCache, swiftHelper } from './swift-helper.js';
 
 const executable = swiftHelper('render-document-pages', ['AppKit', 'PDFKit', 'QuickLookThumbnailing'],
   'Converting a PDF to Word requires a Mac.');
@@ -40,7 +40,7 @@ async function convert(content) {
     await fs.promises.writeFile(input, content, { mode: 0o600 });
     // Unguessable, so no text in the PDF can stand where a picture goes.
     const marker = `LassoPicture${crypto.randomBytes(8).toString('hex')}x`;
-    await execute(await executable(), ['pdf-docx', input, output, folder, marker],
+    await executable.run(['pdf-docx', input, output, folder, marker],
       { timeout: CONVERSION_TIMEOUT_MS, maxBuffer: 1_000_000 });
     const manifest = JSON.parse(await fs.promises.readFile(path.join(folder, 'pictures.json'), 'utf8'));
     const word = await fs.promises.readFile(output);

@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execute, renderCache, swiftHelper } from './swift-helper.js';
+import { renderCache, swiftHelper } from './swift-helper.js';
 
 const executable = swiftHelper('render-shared-pdf', ['PDFKit', 'AppKit'], 'Visual PDF sharing requires the local PDF renderer.');
 const cached = renderCache({ entries: 16, bytes: 48 * 1024 * 1024 });
@@ -41,13 +41,12 @@ export async function buildSafePdf(content, request) {
   if (!Buffer.isBuffer(content) || !request) return null;
   const key = crypto.createHash('sha256').update(content).update(JSON.stringify(request)).digest('hex');
   return cached(key, async () => {
-    const renderer = await executable();
     const temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'lasso-safe-pdf-'));
     try {
       const input = path.join(temporary, 'input.pdf'), options = path.join(temporary, 'selection.json'), output = path.join(temporary, 'shared.pdf');
       await Promise.all([fs.promises.writeFile(input, content, { mode: 0o600 }),
         fs.promises.writeFile(options, JSON.stringify(request), { mode: 0o600 })]);
-      await execute(renderer, [input, options, output], { timeout: RENDER_TIMEOUT_MS, maxBuffer: 1_000_000 });
+      await executable.run([input, options, output], { timeout: RENDER_TIMEOUT_MS, maxBuffer: 1_000_000 });
       return checkedPdf(await fs.promises.readFile(output));
     } finally { await fs.promises.rm(temporary, { recursive: true, force: true }); }
   });
