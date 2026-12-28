@@ -9,6 +9,11 @@ import CoreText
 var failures = 0
 var checks = 0
 
+/// How many times over its limit a speed check may run. GitHub's Macs are
+/// slower than a developer's, so mac.yml raises it; everywhere else it is 1.
+let timingAllowance = ProcessInfo.processInfo.environment["LASSO_TIMING_ALLOWANCE"].flatMap(Double.init) ?? 1
+if timingAllowance != 1 { print("speed limits are multiplied by \(timingAllowance) here") }
+
 final class MemoryDirectoryDefaults: UserDefaults {
     var values: [String: Any] = [:]
     override func dictionary(forKey defaultName: String) -> [String: Any]? {
@@ -2673,6 +2678,8 @@ do {
         for _ in 0..<120 { moving.advance(by: 1.0 / 60) }
         check(!moving.glyphs.contains(dark) && !moving.glyphs.contains(light) && !moving.isAnimating,
               "and they close up behind it once it rests")
+    } else {
+        moving.value = 80
     }
     check(moving.glyphs.filter { $0 == solid }.count == Int(Double(moving.cellCount) * 0.8),
           "the settled bar shows the value it was given")
@@ -5264,7 +5271,7 @@ do {
     let dates = try? LoopOverview.decoder().decode([Date].self, from: json)
     let seconds = Date().timeIntervalSince(started)
     check(dates?.count == 10_000, "a library's dates all decode")
-    check(seconds < 0.25, "ten thousand dates decode in under a quarter second (\(Int(seconds * 1000)) ms)")
+    check(seconds < 0.25 * timingAllowance, "ten thousand dates decode in under a quarter second (\(Int(seconds * 1000)) ms)")
     check((try? LoopOverview.decoder().decode([Date].self, from: Data("[\"soon\"]".utf8))) == nil,
           "a reply with a date that is not one fails to decode")
 }
@@ -5305,7 +5312,7 @@ do {
     let treeSeconds = Date().timeIntervalSince(started)
     check(tree.root.folders.count == 10 && tree.rows { _ in true }.filter { if case .file = $0 { return true }; return false }.count == 20_000,
           "every file of a large directory is in its outline")
-    check(treeSeconds < 0.06, "a directory of twenty thousand files is outlined in under 60 ms (\(Int(treeSeconds * 1000)) ms)")
+    check(treeSeconds < 0.06 * timingAllowance, "a directory of twenty thousand files is outlined in under 60 ms (\(Int(treeSeconds * 1000)) ms)")
 
     started = Date()
     let ordered = LoopOrder.lastEdited.sorted(many)
@@ -5317,7 +5324,7 @@ do {
     let undated = ordered.suffix(400).map(\.path)
     check(zip(undated, undated.dropFirst()).allSatisfy { $0.localizedStandardCompare($1) != .orderedDescending },
           "files edited at the same time are ordered by name")
-    check(sortSeconds < 0.025, "twenty thousand files are ordered in under 25 ms (\(Int(sortSeconds * 1000)) ms)")
+    check(sortSeconds < 0.025 * timingAllowance, "twenty thousand files are ordered in under 25 ms (\(Int(sortSeconds * 1000)) ms)")
 }
 
 print("A file looked at in The Loop counts at once, without reading the library again")
