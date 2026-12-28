@@ -8,7 +8,7 @@ import { PassThrough } from 'node:stream';
 import { createApplication } from '../src/server.js';
 import { openBackend } from '../src/cli/backend.js';
 import { RecordIdentity } from '../src/provenance/record-identity.js';
-import { interpret } from '../src/cli/commands.js';
+import { diskPaths, interpret } from '../src/cli/commands.js';
 import { LineEditor } from '../src/cli/editor.js';
 import { main } from '../src/cli/main.js';
 import { mascotLines, wordmarkLines } from '../src/cli/pixels.js';
@@ -523,4 +523,17 @@ test('The terminal command starts as the Mac app carries it, with no pdf.js', (t
   assert.match(version.stdout, /^lasso \d+\.\d+\.\d+/);
   assert.equal(whence.status, 0, whence.stderr);
   assert.match(whence.stdout, /package\.json\s+read on the spot/, 'with no library there, the file is read where it is');
+});
+
+test('Completing a path keeps the folder typed before it, with the slashes this computer writes', () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-cli-paths-'));
+  removeAtExit(folder);
+  fs.mkdirSync(path.join(folder, 'Client files'));
+  fs.writeFileSync(path.join(folder, 'client.csv'), 'a\n');
+
+  const values = diskPaths(path.join(folder, 'cl')).map((entry) => entry.value);
+  const inside = diskPaths(`${folder}${path.sep}`).map((entry) => entry.value);
+
+  assert.deepEqual(values, [path.join(folder, `Client files${path.sep}`), path.join(folder, 'client.csv')]);
+  assert.deepEqual(inside, values);
 });
