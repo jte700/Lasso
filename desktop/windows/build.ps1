@@ -116,11 +116,17 @@ try {
     $Notices = Join-Path $Root 'THIRD_PARTY_NOTICES.txt'
     if (Test-Path $Notices) { Copy-Item $Notices (Join-Path $Stage 'THIRD_PARTY_NOTICES.txt') }
     Copy-Item (Join-Path $PSScriptRoot 'runtime-lock.json') $Stage
+    # The `lasso` terminal command, run with the app's own Node.js. Lasso puts this folder on the person's PATH.
+    $Bin = Join-Path $Stage 'bin'
+    New-Item -ItemType Directory -Force -Path $Bin | Out-Null
+    Copy-Item (Join-Path $PSScriptRoot 'lasso-command.cmd') (Join-Path $Bin 'lasso.cmd')
 
     if (-not $SkipTests) {
         $Smoke = Start-Process -FilePath (Join-Path $Stage 'Lasso.exe') -ArgumentList '--smoke-test' -PassThru
         if (-not $Smoke.WaitForExit(45000)) { $Smoke.Kill($true); throw 'Packaged server smoke test timed out.' }
         if ($Smoke.ExitCode -ne 0) { throw 'Packaged server smoke test failed. See %LOCALAPPDATA%\Lasso\logs\lasso.log.' }
+        & (Join-Path $Stage 'bin/lasso.cmd') --help | Out-Null
+        Assert-Exit 'Packaged lasso command'
     }
     if (Test-Path $Output) { Remove-Item $Output -Recurse -Force }
     Move-Item $Stage $Output
