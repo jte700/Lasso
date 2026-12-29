@@ -124,8 +124,8 @@ WHERE recorded.path IN (SELECT value FROM json_each(?)) LIMIT ?`;
 
 const RESOLVE_LOCATIONS = `${RESOLVE_ENTRIES}
 SELECT v.object_id, o.project_id, v.path
-FROM nearest JOIN scientific_object_versions v ON v.rowid = nearest.version_rowid
-JOIN scientific_objects o ON o.id = v.object_id`;
+FROM nearest CROSS JOIN scientific_object_versions v ON v.rowid = nearest.version_rowid
+CROSS JOIN scientific_objects o ON o.id = v.object_id`;
 
 const OBJECT_ENTRIES = `SELECT rowid AS version_rowid, snapshot_id FROM scientific_object_versions WHERE object_id = ?
   UNION ALL SELECT NULL, snapshot_id FROM scientific_object_removals WHERE object_id = ?`;
@@ -264,35 +264,30 @@ export class ObjectVersionStore {
     const cached = this.sets.get(snapshotId);
     if (cached) return cached.rows.filter((row) => row.path === filePath);
     const version = this.snapshotVersion(snapshotId);
-    // unlikely() is as in RESOLVE_ENTRIES. The versions need it here too: their
-    // index does not hold all that is read, so the same statistics, of a
-    // library that began with one file, rule it out.
+    // unlikely() is as in RESOLVE_ENTRIES. The versions need it too: their index
+    // does not hold all that is read, so statistics of a library that began
+    // with one file rule it out. They are read once, their row ids kept.
     const rows = this.db.prepare(`
       ${INDEX_CHAIN},
-      versions AS (
-        SELECT v.object_id, v.id AS version_id, c.depth
-        FROM chain c CROSS JOIN scientific_object_versions v ON unlikely(v.snapshot_id = c.snapshot_id)
-        WHERE v.path = ?
-      ),
-      removals AS (
-        SELECT r.object_id, c.depth
-        FROM chain c CROSS JOIN scientific_object_removals r ON unlikely(r.snapshot_id = c.snapshot_id)
-      ),
       latest_version AS (
-        SELECT object_id, MIN(depth) AS depth FROM versions GROUP BY object_id
+        SELECT v.object_id, v.rowid AS version_rowid, MIN(c.depth) AS depth
+        FROM chain c CROSS JOIN scientific_object_versions v ON unlikely(v.snapshot_id = c.snapshot_id)
+        WHERE v.path = ? GROUP BY v.object_id
       ),
       latest_removal AS (
-        SELECT object_id, MIN(depth) AS depth FROM removals GROUP BY object_id
+        SELECT r.object_id, MIN(c.depth) AS depth
+        FROM chain c CROSS JOIN scientific_object_removals r ON unlikely(r.snapshot_id = c.snapshot_id)
+        GROUP BY r.object_id
       )
       SELECT o.project_id, o.object_type, o.object_key, v.*
       FROM latest_version lv
-      JOIN versions vmatch ON vmatch.object_id = lv.object_id AND vmatch.depth = lv.depth
-      JOIN scientific_object_versions v ON v.id = vmatch.version_id
-      JOIN scientific_objects o ON o.id = v.object_id
+      CROSS JOIN scientific_object_versions v ON v.rowid = lv.version_rowid
+      CROSS JOIN scientific_objects o ON o.id = v.object_id
       LEFT JOIN latest_removal lr ON lr.object_id = lv.object_id
       WHERE lr.depth IS NULL OR lv.depth < lr.depth
     `).all(snapshotId, filePath);
-    return rows.map((row) => this.rowAtSnapshot(row, snapshotId, version));
+    const fileHash = rows.length ? this.fileHashAt(snapshotId, filePath) : null;
+    return rows.map((row) => this.rowAtSnapshot(row, snapshotId, version, fileHash));
   }
 
   /**
@@ -513,10 +508,10 @@ export class ObjectVersionStore {
    * the version, which stays the same at every snapshot it spans. The row
    * itself, which cached sets share between snapshots, is not changed.
    */
-  rowAtSnapshot(row, snapshotId, version = this.snapshotVersion(snapshotId)) {
+  rowAtSnapshot(row, snapshotId, version = this.snapshotVersion(snapshotId), fileHash = this.fileHashAt(snapshotId, row.path)) {
     const recorded = row.recorded_content_hash ?? row.content_hash;
     return { ...row, snapshot_id: snapshotId, snapshot_version: version,
-      content_hash: this.fileHashAt(snapshotId, row.path) ?? recorded, recorded_content_hash: recorded };
+      content_hash: fileHash ?? recorded, recorded_content_hash: recorded };
   }
 
   /** One object's version at a snapshot, or null when it is not there. */

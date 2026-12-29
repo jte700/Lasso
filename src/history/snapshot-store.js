@@ -39,7 +39,7 @@ entries AS (
 nearest AS (SELECT project_file_id, file_rowid, MIN(depth) AS depth FROM entries GROUP BY project_file_id)`;
 
 const RESOLVE_FILES = `${NEAREST_FILES}
-SELECT f.* FROM nearest JOIN snapshot_files f ON f.rowid = nearest.file_rowid ORDER BY f.path`;
+SELECT f.* FROM nearest CROSS JOIN snapshot_files f ON f.rowid = nearest.file_rowid ORDER BY f.path`;
 
 const COUNT_FILES = `${NEAREST_FILES} SELECT COUNT(*) AS count FROM nearest WHERE file_rowid IS NOT NULL`;
 

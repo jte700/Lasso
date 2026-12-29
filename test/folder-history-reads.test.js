@@ -49,6 +49,7 @@ test('a folder\'s history is read without reading any other folder\'s', (t) => {
   ]);
   const { files, objectVersions: versions } = app.timeline;
   const prepare = app.db.prepare.bind(app.db);
+  const hashed = t.mock.method(versions, 'fileHashAt');
   const plans = new Map();
   t.mock.method(app.db, 'prepare', (sql) => {
     if (HISTORY.test(sql) && /^\s*WITH RECURSIVE/.test(sql)) {
@@ -71,8 +72,12 @@ test('a folder\'s history is read without reading any other folder\'s', (t) => {
     assert.deepEqual(fresh(() => versions.resolvedTypes(id, types)).rows, rows);
     assert.deepEqual(fresh(() => versions.locations(id)).map((row) => row.object_id).sort(), rows.map((row) => row.object_id).sort());
     for (const name of names) {
-      assert.deepEqual(fresh(() => versions.forPath(id, name)).map((row) => row.id).sort(),
-        rows.filter((row) => row.path === name).map((row) => row.version_id).sort(), name);
+      const { contentHash } = fresh(() => files.fileAtPath(id, name));
+      hashed.mock.resetCalls();
+      const inFile = fresh(() => versions.forPath(id, name));
+      assert.deepEqual(inFile.map((row) => row.id).sort(), rows.filter((row) => row.path === name).map((row) => row.version_id).sort(), name);
+      assert.ok(inFile.every((row) => row.content_hash === contentHash), 'each row carries the file as it was then');
+      assert.equal(hashed.mock.callCount(), 1, 'the file is looked up once, not once a row');
     }
     const chain = [...versions.chain(id).keys()];
     const stored = (table) => chain.reduce((sum, link) =>
@@ -83,22 +88,25 @@ test('a folder\'s history is read without reading any other folder\'s', (t) => {
   };
 
   // SQLite plans by the statistics Lasso keeps. They may be of an earlier
-  // library, whose every row was of one file recorded by one snapshot.
-  const oneSnapshot = () => {
+  // library, whose every row was recorded by one snapshot: all of one file,
+  // or each of its own.
+  const oneSnapshot = (oneFile) => () => {
     for (const { tbl, idx, stat } of prepare('SELECT tbl, idx, stat FROM sqlite_stat1 WHERE idx IS NOT NULL').all()) {
       // A table without rowids goes by its own name for its primary key.
       const index = prepare('SELECT name, "unique" AS one FROM pragma_index_list(?) WHERE name = ? OR (? = ? AND origin = \'pk\')').get(tbl, idx, idx, tbl);
       const columns = prepare('SELECT name FROM pragma_index_info(?) ORDER BY seqno').all(index.name);
       if (columns[0].name !== 'snapshot_id' || (index.one && columns.length === 1)) continue;
       const [rows] = stat.split(' ');
-      const each = columns.map((_, at) => (index.one && at === columns.length - 1 ? '1' : rows));
+      // A snapshot has one row for each object or file it names.
+      const whole = index.one || columns.at(-1).name === 'object_id' || !oneFile;
+      const each = columns.map((_, at) => (whole && at === columns.length - 1 ? '1' : rows));
       prepare('UPDATE sqlite_stat1 SET stat = ? WHERE tbl = ? AND idx = ?').run([rows, ...each].join(' '), tbl, idx);
       skewed.add(tbl);
     }
     app.db.exec('ANALYZE sqlite_schema');
   };
   const skewed = new Set();
-  for (const statistics of [() => app.db.exec('ANALYZE'), oneSnapshot]) {
+  for (const statistics of [() => app.db.exec('ANALYZE'), oneSnapshot(true), oneSnapshot(false)]) {
     statistics();
     plans.clear();
     snapshots.forEach(readAll);
@@ -106,6 +114,11 @@ test('a folder\'s history is read without reading any other folder\'s', (t) => {
     assert.ok(plans.size >= 7, `${plans.size} queries were looked at`);
     for (const [sql, plan] of plans) {
       for (const step of plan) assert.doesNotMatch(step, /^SCAN (v|r|f)\b|\(ANY\(snapshot_id\)/, sql);
+      // Nor searched by snapshot twice, the second time for each row the first found.
+      for (const table of ['v', 'r', 'f']) {
+        const searches = plan.filter((step) => step.startsWith(`SEARCH ${table} `) && step.includes('(snapshot_id=?'));
+        assert.ok(searches.length <= 1, `${searches.join('\n')}\n${sql}`);
+      }
     }
   }
   for (const table of HISTORY.source.split('|')) assert.ok(skewed.has(table), `${table} was read by such statistics`);
