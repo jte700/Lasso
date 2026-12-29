@@ -83,11 +83,23 @@ test('a folder\'s history is read without reading any other folder\'s', (t) => {
   };
 
   // SQLite plans by the statistics Lasso keeps. They may be of an earlier
-  // library, whose every row was recorded by one snapshot.
-  const oneSnapshot = `UPDATE sqlite_stat1 SET stat = substr(stat, 1, instr(stat, ' ')) || substr(stat, 1, instr(stat, ' ')) || '1'
-    WHERE idx IN (SELECT name FROM pragma_index_list(tbl) i WHERE (SELECT name FROM pragma_index_info(i.name) WHERE seqno = 0) = 'snapshot_id')`;
-  for (const statistics of ['ANALYZE', `${oneSnapshot}; ANALYZE sqlite_schema`]) {
-    app.db.exec(statistics);
+  // library, whose every row was of one file recorded by one snapshot.
+  const oneSnapshot = () => {
+    for (const { tbl, idx, stat } of prepare('SELECT tbl, idx, stat FROM sqlite_stat1 WHERE idx IS NOT NULL').all()) {
+      // A table without rowids goes by its own name for its primary key.
+      const index = prepare('SELECT name, "unique" AS one FROM pragma_index_list(?) WHERE name = ? OR (? = ? AND origin = \'pk\')').get(tbl, idx, idx, tbl);
+      const columns = prepare('SELECT name FROM pragma_index_info(?) ORDER BY seqno').all(index.name);
+      if (columns[0].name !== 'snapshot_id' || (index.one && columns.length === 1)) continue;
+      const [rows] = stat.split(' ');
+      const each = columns.map((_, at) => (index.one && at === columns.length - 1 ? '1' : rows));
+      prepare('UPDATE sqlite_stat1 SET stat = ? WHERE tbl = ? AND idx = ?').run([rows, ...each].join(' '), tbl, idx);
+      skewed.add(tbl);
+    }
+    app.db.exec('ANALYZE sqlite_schema');
+  };
+  const skewed = new Set();
+  for (const statistics of [() => app.db.exec('ANALYZE'), oneSnapshot]) {
+    statistics();
     plans.clear();
     snapshots.forEach(readAll);
     // Assert: every table of the history was searched by snapshot, never read from end to end.
@@ -96,4 +108,5 @@ test('a folder\'s history is read without reading any other folder\'s', (t) => {
       for (const step of plan) assert.doesNotMatch(step, /^SCAN (v|r|f)\b|\(ANY\(snapshot_id\)/, sql);
     }
   }
+  for (const table of HISTORY.source.split('|')) assert.ok(skewed.has(table), `${table} was read by such statistics`);
 });

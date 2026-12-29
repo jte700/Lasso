@@ -264,11 +264,14 @@ export class ObjectVersionStore {
     const cached = this.sets.get(snapshotId);
     if (cached) return cached.rows.filter((row) => row.path === filePath);
     const version = this.snapshotVersion(snapshotId);
+    // unlikely() is as in RESOLVE_ENTRIES. The versions need it here too: their
+    // index does not hold all that is read, so the same statistics, of a
+    // library that began with one file, rule it out.
     const rows = this.db.prepare(`
       ${INDEX_CHAIN},
       versions AS (
         SELECT v.object_id, v.id AS version_id, c.depth
-        FROM chain c CROSS JOIN scientific_object_versions v ON v.snapshot_id = c.snapshot_id
+        FROM chain c CROSS JOIN scientific_object_versions v ON unlikely(v.snapshot_id = c.snapshot_id)
         WHERE v.path = ?
       ),
       removals AS (
