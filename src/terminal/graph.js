@@ -173,7 +173,7 @@ export class DependencyGraph {
   /**
    * The objects at a snapshot that `query` could match, in the order
    * `namedObjects` lists them. When that list is not already in memory they
-   * are looked up in the database instead, and nothing is kept after.
+   * are looked up in the database instead, and no list of them is kept.
    */
   objectsLike(projectId, query, snapshotId = null) {
     return this.objectsWhere(projectId, possibleMatches(query), snapshotId);
@@ -214,11 +214,13 @@ export class DependencyGraph {
   /**
    * Sources remain in their owning version chain. A destination needs the
    * sources it references for trace/update/unlink without importing their
-   * complete corpus or confusing equal paths from different roots.
+   * complete corpus or confusing equal paths from different roots. `wanted`
+   * says which are read.
    */
-  foreignSources(projectId, snapshotId = null) {
+  foreignSources(projectId, snapshotId = null, wanted = () => true) {
     const foreign = new Map();
     for (const dependency of this.foreignDependencies(projectId, snapshotId ?? this.currentSnapshotId(projectId))) {
+      if (!wanted(dependency.source)) continue;
       const ownerId = this.dependencies.sourceProjectId(dependency.source);
       if (!ownerId || ownerId === projectId || foreign.has(dependency.source.id)) continue;
       const sourceSnapshotId = snapshotId ? dependency.source.snapshotId : this.currentSnapshotId(ownerId);
@@ -237,7 +239,13 @@ export class DependencyGraph {
   objectByKey(projectId, objectKey, snapshotId = null) {
     const keyed = { condition: 'v.object_id = (SELECT id FROM scientific_objects WHERE project_id = ? AND object_key = ?)',
       parameters: [projectId, objectKey] };
-    return this.objectsWhere(projectId, keyed, snapshotId).find((object) => object.objectKey === objectKey) ?? null;
+    const same = (object) => object.objectKey === objectKey;
+    const target = snapshotId ?? this.currentSnapshotId(projectId);
+    // The folder's own first: only a key it does not have can be a source linked from another folder.
+    const own = this.namedObjectCache.get(target)
+      ?? this.dependencies.objectsMatching(projectId, target, keyed, MATCHES_SHARE)?.map(namedObject)
+      ?? this.namedObjects(projectId, snapshotId);
+    return own.find(same) ?? this.foreignSources(projectId, snapshotId, same)[0] ?? null;
   }
 
   objectById(projectId, objectId, snapshotId = null) {
@@ -250,8 +258,7 @@ export class DependencyGraph {
     const direct = this.dependencies.objectAt(projectId, target, objectId);
     if (direct) return namedObject(direct);
     // It may still be a source linked from another folder.
-    return this.foreignDependencies(projectId, target).some((dependency) => dependency.source.id === objectId)
-      ? this.foreignSources(projectId, snapshotId).find((object) => object.id === objectId) ?? null : null;
+    return this.foreignSources(projectId, snapshotId, (source) => source.id === objectId)[0] ?? null;
   }
 
   suggestionFilter(projectId, options = {}) {
@@ -469,7 +476,7 @@ export class DependencyGraph {
     if (prefix.length === 1) return { status: 'RESOLVED', query: raw, object: prefix[0], candidates: prefix };
     if (prefix.length > 1) return { status: 'AMBIGUOUS', query: raw, candidates: prefix.slice(0, 25) };
 
-    // Looking for what is close searches the whole folder again.
+    // Looking for what is close searches the same objects again.
     if (options.near === false) return { status: 'NOT_FOUND', query: raw, candidates: [] };
     const near = this.search(projectId, raw, { limit: 8, snapshotId: options.snapshotId, among: objects })
       .map(({ object }) => object);

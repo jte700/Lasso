@@ -175,6 +175,9 @@ test('an object recorded after its snapshot was indexed is found, and one from a
     const [byId, listed] = both(() => graph.objectById(project.id, linked.object.id));
     assert.deepEqual(byId, listed);
     assert.equal(byId.valueText, value);
+    const [byKey, listedKey] = both(() => graph.objectByKey(project.id, linked.object.objectKey));
+    assert.deepEqual(byKey, listedKey);
+    assert.equal(byKey.valueText, value);
     fs.writeFileSync(path.join(other, 'ledger.csv'), 'Metric,Value\nTravel budget,480\nCatering,90\n');
     application.timeline.capture(owner.id, ada);
   }
@@ -190,13 +193,23 @@ test('an object recorded after its snapshot was indexed is found, and one from a
     // Named by what the search text leaves out.
     late('first', { anchor: { kind: 'table-row', rowKey: 'Cloudy Flask' } }),
     late('second', { metadata: { variable: 'Opacity' } }),
-    late('third', { label: '\u212aettle' })]);
+    late('third', { label: '\u212aettle' }),
+    // SQLite puts the second before the first, where JavaScript's own order does not.
+    late('fourth', { label: 'marker \u{1f33e}', searchText: 'marker' }), late('fifth', { label: 'marker \uf8ff', searchText: 'marker' }),
+    // As an earlier version recorded prose it took for a figure; no longer offered.
+    late('sixth', { label: 'Figure found', searchText: 'figure found', metadata: { componentType: 'FIGURE', identifier: 'found' } })]);
   application.dependencies.forgetObjects(currentSnapshotId);
   for (const query of ['turbidity', 'cloudy-flask', 'opacity', 'kettle']) {
     const [found, expected] = both(() => graph.search(project.id, query));
     assert.deepEqual(found, expected, query);
     assert.deepEqual(found.map(({ object }) => object.valueText), ['3.5'], query);
   }
+  const [marked, listed] = both(() => graph.objectsLike(project.id, 'marker').filter((object) => object.label.startsWith('marker')));
+  assert.deepEqual(marked, listed);
+  assert.deepEqual(marked.map((object) => object.label), ['marker \uf8ff', 'marker \u{1f33e}']);
+  const [figures, offered] = both(() => graph.search(project.id, 'figure found', { includeContainers: true, limit: 100 }));
+  assert.deepEqual(figures, offered);
+  assert.ok(!figures.some(({ object }) => object.label === 'Figure found'));
 });
 
 test('a PDF is found by words past the excerpt its row keeps', async (t) => {
