@@ -472,6 +472,8 @@ export class TableIndex {
         for (const index of indexes) {
           if (!names.at(0)) break;
           const map = this.mapOf(tables[index].id);
+          // A table whose rows are not named by this column shares only their text.
+          if (map.termColumn !== column) continue;
           found[index] = this.rowsAt(map, placesNamed(map, names, limit));
         }
       } finally { names.close(); }

@@ -156,8 +156,9 @@ export const linkedValuesMethods = {
       && (object.id !== source.id || dependencySelectsRow || dependencySelectsColumn || dependencyNamesMeasurement)
       && !describesVariable(object) && !columnOfAnotherDocument(object);
     // Values in the source's own table are listed whatever else there is, so
-    // for a probe the first of them is the answer and the rest go unread.
-    if (probe && !tail && !dependencySelectsRow && !dependencySelectsColumn) {
+    // for a probe the first of them is the answer and the rest go unread. With
+    // something written, a value already in the sentence is not listed again.
+    if (probe && !String(input.text ?? '') && !dependencySelectsRow && !dependencySelectsColumn && !dependencyNamesMeasurement) {
       const listed = (object) => object.id !== source.id && isRelated(object)
         && (source.objectType === 'VARIABLE' || inSourceTable(object)) && Boolean(textOf(object));
       if (indexedRelated.some(listed)) return true;

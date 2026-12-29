@@ -250,7 +250,7 @@ export const indexedSearchMethods = {
       }
       return rank && rank + index.pathPriority[pathOf[position]];
     };
-    // Equal ones stay in index order, and only as many are put in order as are read.
+    // Equal ones stay in index order, so only the few ranks there are need sorting.
     const byRank = new Map();
     for (const position of atCaret) {
       const rank = shared[position] ? rankOf(position) : 0;

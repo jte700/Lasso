@@ -94,6 +94,14 @@ test('Searching many tables at once finds in each what searching it alone finds'
     }
   }
   assert.ok(found > 500, `${found} rows were compared`);
+
+  // A data dictionary's rows are not searched, even when another table names the same row.
+  const shared = ['Quay House', '0', '0'];
+  const named = add([header, shared, ['Mill House', '1', '2']]);
+  const dictionary = add([['Variable', 'Description', 'Units'], shared]);
+  assert.equal(index.mapOf(dictionary.id).termColumn, null);
+  const termColumn = index.mapOf(named.id).termColumn;
+  assert.deepEqual(index.searchEach([{ id: named.id, termColumn }, { id: dictionary.id, termColumn }], 'quay').map((rows) => rows.length), [1, 0]);
 });
 
 test('A search left partway keeps no hold on the table index', (t) => {
@@ -176,6 +184,24 @@ for (const [size, overrides] of [['small', {}], ['large', { searchIndexObjects: 
     }
   });
 }
+
+test('A value the sentence already states is not one still to come', (t) => {
+  for (const overrides of [{}, { searchIndexObjects: LARGE_PAST }]) {
+    const { app, project, root } = library(t, 'history', overrides);
+    fs.writeFileSync(path.join(root, 'data', 'consent.csv'), 'person,consented\nAda,yes\n');
+    app.timeline.capture(project.id, actor);
+    const objects = app.dependencies.objectsAt(project.id).filter((object) => object.path === 'data/consent.csv');
+    const column = objects.find((object) => object.label === 'consented' && object.objectType === 'VARIABLE');
+    const value = objects.find((object) => object.valueText === 'yes');
+    const text = 'yes consented';
+    const focus = { id: 'focus', anchor: { blockIndex: 0, start: 4, end: text.length }, source: column };
+    const probe = (input) => Boolean(app.dependencies.valuesFromLinkedProjectObject(project.id, input, input.text.length, focus, { probe: true }));
+
+    assert.equal(probe({ text: '' }), true);
+    assert.equal(probe({ text, cursor: text.length,
+      pendingDependencies: [{ sourceObjectId: value.id, sourceSnapshotId: value.snapshotId, start: 0, end: 3 }] }), false);
+  }
+});
 
 test('Asking whether a column has values records the rows that listing them records', (t) => {
   const recorded = ({ app, project }, ask) => {
