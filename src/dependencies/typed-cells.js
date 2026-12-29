@@ -6,6 +6,7 @@
 
 import { typedWordKeys } from './direct-match.js';
 import { typeCode } from './search-index.js';
+import { lowerBound } from './table-map.js';
 import { normalizedCompletionPhrase } from './workspace-completion.js';
 import { writingSourceContext } from './writing-context.js';
 
@@ -89,9 +90,8 @@ export const typedCellsMethods = {
   /** The same for a folder too large to hold, from its index. */
   indexedCellsHolding(index, keys) {
     const cell = typeCode(TEXT_CELL);
-    const positions = holdingAll(keys, (key) => index.own.get(key))
-      .filter((position) => index.typeOf[position] === cell).slice(0, INDEXED_CELLS_READ);
-    return this.retrievedAt(index, positions);
+    return this.retrievedAt(index, holdingAll(keys, (key) => index.own.get(key),
+      { accept: (position) => index.typeOf[position] === cell, limit: INDEXED_CELLS_READ }));
   },
 
   /** Each value once per file, the whole value typed first, then the shortest. */
@@ -154,10 +154,16 @@ function lookupKeys(phrase) {
   return finished.length ? finished : typedWordKeys(phrase);
 }
 
-/** Positions in every key's list, read from the shortest list. */
-function holdingAll(keys, positionsOf) {
-  const lists = keys.map((key) => [...positionsOf(key)]).sort((left, right) => left.length - right.length);
-  if (!lists.length || !lists[0].length) return [];
-  const rest = lists.slice(1).map((list) => new Set(list));
-  return lists[0].filter((position) => rest.every((set) => set.has(position)));
+/** Up to `limit` positions in every key's list that `accept` takes, in order; each list is ascending. */
+function holdingAll(keys, positionsOf, { accept = () => true, limit = Infinity } = {}) {
+  // A common word's list can be most of the folder, so only the shortest is
+  // read through and the others are looked into.
+  const [shortest = [], ...rest] = keys.map(positionsOf).sort((left, right) => left.length - right.length);
+  const holds = (list, position) => list[lowerBound(list, position)] === position;
+  const held = [];
+  for (const position of shortest) {
+    if (held.length >= limit) break;
+    if (accept(position) && rest.every((list) => holds(list, position))) held.push(position);
+  }
+  return held;
 }

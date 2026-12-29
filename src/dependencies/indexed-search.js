@@ -31,14 +31,77 @@ const RELATED_OBJECTS = 1_500;
 const CLAIM_OBJECTS = 2_000;
 // Objects read back between checks of whether enough have been scored.
 const READ_BATCH = 64;
+// The same while looking for only one of an accepted source's values.
+const PROBE_BATCH = 8;
+
+// More than any flags add up to, and than any file's priority (dependencyFilePriority).
+const FLAG_VALUES = 256;
+const PATH_PRIORITIES = 8;
 
 const VARIABLE = typeCode('VARIABLE');
+const RESULT = typeCode('RESULT');
 const DATASET_ROW = typeCode('DATASET_ROW');
 const DRAWING_ANNOTATION = typeCode('DRAWING_ANNOTATION');
 const codesOf = (types) => Uint8Array.from(TYPE_NAMES, (name) => Number(types.has(name)));
 const IS_RESULT = codesOf(RESULT_TYPES);
 const IS_METHOD = codesOf(METHOD_TYPES);
 const near = (left, right) => Math.abs(left - right) < 1e-9;
+
+// What a mapped object is retrieved and scored by, worked out from its words
+// once and kept for as long as the object itself is: a mapped object is frozen,
+// and the cache holding it (indexedObjectCache) bounds how many there are.
+const retrievedForms = new WeakMap();
+function retrievedForm(mapped) {
+  let form = retrievedForms.get(mapped);
+  if (!form) {
+    const object = retrievalObject(mapped);
+    form = { object, features: object && retrievalFeatures(object) };
+    if (Object.isFrozen(mapped)) retrievedForms.set(mapped, form);
+  }
+  return form;
+}
+
+/** The positions in any of these lists, each once, ascending; each list is ascending already. */
+function positionsOfAny(lists, count) {
+  if (lists.length < 2) return lists[0] ?? [];
+  const seen = new Uint8Array(count);
+  const positions = [];
+  for (const list of lists) {
+    for (const position of list) {
+      if (!seen[position]) { seen[position] = 1; positions.push(position); }
+    }
+  }
+  return Int32Array.from(positions).sort();
+}
+
+/** Where an index holds data dictionaries' variables, found once: an index never changes. */
+function dictionaryPositions(index) {
+  index.dictionary ??= Array.from({ length: index.count }, (_, position) => position)
+    .filter((position) => index.typeOf[position] === VARIABLE && index.has(position, FLAG.DICTIONARY));
+  return index.dictionary;
+}
+
+/** The positions of the objects that can be values of a source, its own file's first, up to RELATED_OBJECTS. */
+function relatedPositions(index, source, variableKey, { wholeDrawing, namedRow, sourceRow, rowsAreValues = false }) {
+  const { count, typeOf, pathOf } = index;
+  const sourcePath = index.pathIds.get(source.path) ?? -1;
+  const inFile = (accept) => {
+    const positions = [];
+    for (let position = 0; position < count; position += 1) {
+      if (pathOf[position] === sourcePath && accept(position)) positions.push(position);
+    }
+    return positions;
+  };
+  const rowName = normalizedRowSearch(sourceRow);
+  const related = wholeDrawing ? inFile((position) => typeOf[position] === DRAWING_ANNOTATION)
+    : !namedRow ? [...index.keys.get(variableKeyOf(variableKey)),
+      // The column naming the rows has the rows of its file as its values.
+      ...(rowsAreValues ? inFile((position) => typeOf[position] === DATASET_ROW) : [])]
+      : rowName ? [...index.keys.get(rowKeyOf(rowName))].filter((position) => pathOf[position] === sourcePath)
+        : inFile(() => true);
+  return [...new Set([...related.filter((position) => pathOf[position] === sourcePath),
+    ...related.filter((position) => pathOf[position] !== sourcePath)].slice(0, RELATED_OBJECTS))];
+}
 
 export const indexedSearchMethods = {
   /** Whether a snapshot holds too many objects to keep as lists, so its search index is used. */
@@ -135,7 +198,7 @@ export const indexedSearchMethods = {
 
   /** The same, as workspace suggestions retrieve them. */
   retrievedAt(index, positions) {
-    return this.indexedObjectsAt(index, positions).map(retrievalObject).filter(Boolean);
+    return this.indexedObjectsAt(index, positions).map((mapped) => retrievedForm(mapped).object).filter(Boolean);
   },
 
   /** Which object keys a search index holds as retrievable objects, as `keysOf` says of a list. */
@@ -160,37 +223,48 @@ export const indexedSearchMethods = {
     const shared = new Uint16Array(count);
     for (const word of typedWords) for (const position of index.own.get(word)) shared[position] += 1;
     // A word of the clause being written must be in the object (see workspaceSuggestions).
-    const atCaret = new Uint8Array(count);
-    for (const word of clauseWords) for (const position of index.own.get(word)) atCaret[position] = 1;
+    const atCaret = positionsOfAny(clauseWords.map((word) => index.own.get(word)), count);
     const endsOnMatch = new Uint8Array(count);
     for (const position of index.own.get(lastWord)) endsOnMatch[position] = 1;
     index.pathPriority ??= index.paths.map((filePath) => dependencyFilePriority({ path: filePath }));
-    const estimate = new Float32Array(count);
-    const candidates = [];
-    for (let position = 0; position < count; position += 1) {
-      if (!shared[position] || !atCaret[position]) continue;
+    // Where an object comes in what is read, as one number: its score, then
+    // results, variables and the folders results are kept in. Objects are
+    // alike in few ways beside the tens of thousands that can share a word,
+    // so each way is scored once; below what is offered it is 0.
+    const ranks = new Map();
+    const rankOf = (position) => {
       const code = typeOf[position];
-      estimate[position] = retrievalScore({
-        coverage: shared[position] / typedWords.length, endsOnMatch: endsOnMatch[position] === 1,
-        intended: (resultIntent && IS_RESULT[code] === 1) || (methodIntent && IS_METHOD[code] === 1),
-        dictionary: index.has(position, FLAG.DICTIONARY),
-        rowCount: index.has(position, FLAG.ROW_COUNT) && !sampleSizeIntent,
-        identifier: index.has(position, FLAG.IDENTIFIER),
-      });
-      if (estimate[position] >= 0.34 && estimate[position] >= minimumScore - 1e-6) candidates.push(position);
+      const kind = ((shared[position] * 2 + endsOnMatch[position]) * TYPE_NAMES.length + code) * FLAG_VALUES + index.flags[position];
+      let rank = ranks.get(kind);
+      if (rank === undefined) {
+        const estimate = retrievalScore({
+          coverage: shared[position] / typedWords.length, endsOnMatch: endsOnMatch[position] === 1,
+          intended: (resultIntent && IS_RESULT[code] === 1) || (methodIntent && IS_METHOD[code] === 1),
+          dictionary: index.has(position, FLAG.DICTIONARY),
+          rowCount: index.has(position, FLAG.ROW_COUNT) && !sampleSizeIntent,
+          identifier: index.has(position, FLAG.IDENTIFIER),
+        });
+        rank = estimate < 0.34 || estimate < minimumScore - 1e-6 ? 0
+          : (Math.round(estimate * 1_000) * 4 + Number(code === RESULT) * 2 + Number(code === VARIABLE)) * PATH_PRIORITIES;
+        ranks.set(kind, rank);
+      }
+      return rank && rank + index.pathPriority[pathOf[position]];
+    };
+    // Equal ones stay in index order, so only the few ranks there are need sorting.
+    const byRank = new Map();
+    for (const position of atCaret) {
+      const rank = shared[position] ? rankOf(position) : 0;
+      if (!rank) continue;
+      if (!byRank.has(rank)) byRank.set(rank, []);
+      byRank.get(rank).push(position);
     }
-    const result = typeCode('RESULT');
-    candidates.sort((left, right) => estimate[right] - estimate[left]
-      || Number(typeOf[right] === result) - Number(typeOf[left] === result)
-      || Number(typeOf[right] === VARIABLE) - Number(typeOf[left] === VARIABLE)
-      || index.pathPriority[pathOf[right]] - index.pathPriority[pathOf[left]]
-      || left - right);
+    const candidates = [...byRank.keys()].sort((left, right) => right - left).flatMap((rank) => byRank.get(rank));
     const scored = [];
     for (let start = 0; start < candidates.length && scored.length < WORKSPACE_MATCHES; start += READ_BATCH) {
       const batch = candidates.slice(start, start + READ_BATCH);
       this.indexedObjectsAt(index, batch).forEach((mapped, at) => {
-        const object = retrievalObject(mapped);
-        const entry = object && scoreOf(object, shared[batch[at]], endsOnMatch[batch[at]] === 1, retrievalFeatures(object));
+        const { object, features } = retrievedForm(mapped);
+        const entry = object && scoreOf(object, shared[batch[at]], endsOnMatch[batch[at]] === 1, features);
         if (entry) scored.push(entry);
       });
     }
@@ -243,8 +317,10 @@ export const indexedSearchMethods = {
     const positions = [...chosen.keys()].sort((left, right) => left - right);
     const objects = this.indexedObjectsAt(index, positions);
     return positions.flatMap((position, at) => {
-      const object = retrievalObject(objects[at]);
-      return object ? [{ object: studyVariable(object), match: chosen.get(position) }] : [];
+      const form = retrievedForm(objects[at]);
+      if (!form.object) return [];
+      form.variable ??= studyVariable(form.object);
+      return [{ object: form.variable, match: chosen.get(position) }];
     });
   },
 
@@ -253,30 +329,25 @@ export const indexedSearchMethods = {
    * object `valuesFromLinkedProjectObject` could relate to it, and the data
    * dictionaries' variables, in index order. The source's own file comes first.
    */
-  relatedIndexedObjects(index, source, variableKey, { wholeDrawing, namedRow, sourceRow, rowsAreValues = false }) {
-    const { count, typeOf, pathOf } = index;
-    const sourcePath = index.pathIds.get(source.path) ?? -1;
-    const inFile = (accept) => {
-      const positions = [];
-      for (let position = 0; position < count; position += 1) {
-        if (pathOf[position] === sourcePath && accept(position)) positions.push(position);
-      }
-      return positions;
-    };
-    const rowName = normalizedRowSearch(sourceRow);
-    const related = wholeDrawing ? inFile((position) => typeOf[position] === DRAWING_ANNOTATION)
-      : !namedRow ? [...index.keys.get(variableKeyOf(variableKey)),
-        // The column naming the rows has the rows of its file as its values.
-        ...(rowsAreValues ? inFile((position) => typeOf[position] === DATASET_ROW) : [])]
-        : rowName ? [...index.keys.get(rowKeyOf(rowName))].filter((position) => pathOf[position] === sourcePath)
-          : inFile(() => true);
-    const chosen = new Set([...related.filter((position) => pathOf[position] === sourcePath),
-      ...related.filter((position) => pathOf[position] !== sourcePath)].slice(0, RELATED_OBJECTS));
-    for (let position = 0; position < count; position += 1) {
-      if (typeOf[position] === VARIABLE && index.has(position, FLAG.DICTIONARY)) chosen.add(position);
-    }
+  relatedIndexedObjects(index, source, variableKey, options) {
+    const chosen = new Set([...relatedPositions(index, source, variableKey, options), ...dictionaryPositions(index)]);
     return this.retrievedAt(index, [...chosen].filter((position) => index.has(position, FLAG.RETRIEVABLE))
       .sort((left, right) => left - right));
+  },
+
+  /** The ones of those in the source's own file, read back a few at a time as they are asked for. */
+  *relatedInOwnFile(index, source, variableKey, options) {
+    const ownPath = index.pathIds.get(source.path) ?? -1;
+    const positions = relatedPositions(index, source, variableKey, options)
+      .filter((position) => index.pathOf[position] === ownPath && index.has(position, FLAG.RETRIEVABLE));
+    for (let start = 0; start < positions.length; start += PROBE_BATCH) {
+      yield* this.retrievedAt(index, positions.slice(start, start + PROBE_BATCH));
+    }
+  },
+
+  /** The variables a large folder's data dictionaries define. */
+  indexedDefinitions(index) {
+    return this.retrievedAt(index, dictionaryPositions(index).filter((position) => index.has(position, FLAG.RETRIEVABLE)));
   },
 
   /**

@@ -84,7 +84,9 @@ export const workspaceSuggestionsMethods = {
       const sharedWords = typedWords.filter((word) => object.retrievalTokens.includes(word));
       // The word still being typed is read as the source word it begins ("requ" as "requisitions").
       const begun = beingTyped && object.retrievalTokens.find((token) => token.startsWith(beingTyped) && !sharedWords.includes(token));
-      if (!sharedWordsEarnCard(begun ? [...sharedWords, begun] : sharedWords, ownWordKeys({ label: object.label }))) return null;
+      const sharedKeys = begun ? [...sharedWords, begun] : sharedWords;
+      // Its name is read only when the words alone are not enough.
+      if (!sharedWordsEarnCard(sharedKeys) && !sharedWordsEarnCard(sharedKeys, ownWordKeys({ label: object.label }))) return null;
       if (input.documentPath && object.path === input.documentPath) return null;
       if (!permitted(object)) return null;
       const retrieved = retrievalScore({
@@ -135,19 +137,20 @@ export const workspaceSuggestionsMethods = {
       seen.add(fingerprint);
       suggestions.push({
         id: `${object.id}:workspace:${suggestions.length}`,
-        ...workspaceInsertion(object, input.text, cursor, context.sentenceStart),
-        category: workspaceSuggestionCategory(object),
         confidence: object.score,
         dependencyCandidate: object,
-        generated: false,
       });
     }
-    // Enrich only the final top-K suggestions after ranking/truncation instead of
-    // running N+1 SQLite lineage queries on every candidate.
+    // Only the final top-K suggestions, after ranking/truncation, are given what
+    // Tab would write and their lineage (N+1 SQLite queries on every candidate).
     return this.rankCompletions(projectId, suggestions, input, { query, limit: options.limit ?? 8 })
-      .map((item) => ({
-        ...item,
-        dependencyCandidate: this.enrichObject(projectId, item.dependencyCandidate),
+      .map(({ id, confidence, dependencyCandidate: object }) => ({
+        id,
+        ...workspaceInsertion(object, input.text, cursor, context.sentenceStart),
+        category: workspaceSuggestionCategory(object),
+        confidence,
+        dependencyCandidate: this.enrichObject(projectId, object),
+        generated: false,
       }));
   },
 };

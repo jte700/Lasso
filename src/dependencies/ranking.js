@@ -25,26 +25,52 @@ export function recommendationRelevanceBand(score) {
   return Math.floor((score + 1e-9) / RELEVANCE_BAND);
 }
 
-export function directRecommendationMatch(candidate, input) {
+const NO_MATCH = Object.freeze({ score: 0, direct: false, reason: null });
+
+/** Text typed, spelled both ways names are compared with it; made once to match many candidates. */
+function preparedQuery(input) {
   const query = normalized(input);
-  if (!query) return { score: 0, direct: false, reason: null };
-  const source = candidate.object ?? candidate;
+  const spelledQuery = spelled(query);
+  const shortest = spelledQuery ? Math.min(query.length, spelledQuery.length) : query.length;
+  // A sentence is longer than nearly every name, so most values are passed
+  // over by their length alone: comparing only ever shortens one, but for the
+  // one letter that takes more room in lower case.
+  const mayBegin = (value) => value != null && (String(value).length >= shortest || String(value).includes('\u0130'));
+  // Being the same also takes a space where the query has one.
+  const spaced = query.includes(' ');
+  return { query, spelledQuery, mayBegin, mayEqual: (value) => mayBegin(value) && (!spaced || /\s/.test(value)) };
+}
+
+export function directRecommendationMatch(candidate, input) {
+  return directMatch(candidate, preparedQuery(input));
+}
+
+/** The names a candidate goes by, as typed text is compared with them. */
+function namesOf(candidate, source) {
   const candidatePath = normalized(candidate.path ?? source.path);
   const filename = path.posix.basename(candidatePath);
   const stem = filename.slice(0, filename.length - path.posix.extname(filename).length);
   // A file is named by its file name. What is inside it (a passage, row,
   // column, cell or measurement) is named only by its own words; otherwise
   // every cell of "pressure_log.csv" would directly match "pres".
-  const passage = ['PDF_EXCERPT', 'TEXT_EXCERPT'].includes(source.metadata?.componentType);
-  const partOfFile = passage || (Boolean(source.objectType) && !isWholeFile(source));
+  const partOfFile = isPartOfFile(source);
   // Some parts are labelled after their file ("pressure_log · included rows",
   // "analysis.ipynb · cell 3"); that much of the label is the file's name too.
   const fileLabels = partOfFile && stem ? [`${filename} · `, `${stem} · `] : [];
   const ownName = (name) => fileLabels.reduce((value, prefix) => (value.startsWith(prefix) ? value.slice(prefix.length) : value), name);
-  const names = [...(partOfFile ? [] : [candidatePath, filename, stem]), candidate.label, candidate.name, source.label]
+  return [...(partOfFile ? [] : [candidatePath, filename, stem]), candidate.label, candidate.name, source.label]
     .map(normalized).map(ownName).filter(Boolean);
-  const spelledQuery = spelled(query);
-  const spelledNames = spelledQuery ? names.map(spelled) : [];
+}
+
+const isPartOfFile = (source) => ['PDF_EXCERPT', 'TEXT_EXCERPT'].includes(source.metadata?.componentType)
+  || (Boolean(source.objectType) && !isWholeFile(source));
+
+function directMatch(candidate, { query, spelledQuery, mayBegin, mayEqual }) {
+  if (!query) return NO_MATCH;
+  const source = candidate.object ?? candidate;
+  const named = [isPartOfFile(source) ? null : candidate.path ?? source.path, candidate.label, candidate.name, source.label];
+  const names = named.some(mayBegin) ? namesOf(candidate, source) : [];
+  const spelledNames = spelledQuery ? names.filter((name) => name.length >= spelledQuery.length).map(spelled) : [];
   if (names.includes(query) || spelledNames.includes(spelledQuery)) {
     return { score: 1, direct: true, exact: true, reason: 'Exact name match' };
   }
@@ -52,20 +78,21 @@ export function directRecommendationMatch(candidate, input) {
   const anchor = source.anchor ?? {};
   const identifiers = [source.id, source.objectKey, metadata.variable, metadata.column, metadata.symbol,
     metadata.identifier, metadata.citationKey, metadata.doi, metadata.pmid,
-    anchor.identifier, anchor.key, anchor.path].map(normalized).filter(Boolean);
+    anchor.identifier, anchor.key, anchor.path].filter(mayEqual).map(normalized);
   if (identifiers.includes(query)) return { score: 1, direct: true, exact: true, reason: 'Exact identifier match' };
-  if (source.valueText != null && normalized(source.valueText) === query) {
+  if (mayEqual(source.valueText) && normalized(source.valueText) === query) {
     return { score: 1, direct: true, exact: true, reason: 'Exact value match' };
   }
   if (query.length >= 2 && (names.some((name) => name.startsWith(query))
     || (spelledQuery.length >= 2 && spelledNames.some((name) => name.startsWith(spelledQuery))))) {
     return { score: 0.9, direct: true, reason: 'Name starts with your query' };
   }
-  return { score: 0, direct: false, reason: null };
+  return NO_MATCH;
 }
 
-function textMatch(candidate, query) {
-  const direct = directRecommendationMatch(candidate, query);
+function textMatch(candidate, prepared) {
+  const { query } = prepared;
+  const direct = directMatch(candidate, prepared);
   if (direct.direct || !query) return direct;
   const queryTokens = tokens(query);
   const source = candidate.object ?? candidate;
@@ -124,6 +151,11 @@ export class RecommendationRanking {
     const listed = !row.indexed || store.indexedCount(snapshotId) <= this.timeline.config.searchIndexObjects;
     const verifiedPaths = listed ? null : new Map();
     const MAX_VERIFIED_PATHS = 8_192;
+    const remember = (objectId, filePath) => {
+      if (verifiedPaths.size >= MAX_VERIFIED_PATHS) verifiedPaths.delete(verifiedPaths.keys().next().value);
+      verifiedPaths.set(objectId, filePath);
+      return filePath;
+    };
     const snapshot = {
       projectId,
       files: new Map(files.map((file) => [file.path, { path: file.path, project_file_id: file.projectFileId }])),
@@ -133,18 +165,13 @@ export class RecommendationRanking {
         size: 0,
         add: (key) => {
           const [objectId, filePath] = key.split('\u0000');
-          if (verifiedPaths.size >= MAX_VERIFIED_PATHS) verifiedPaths.delete(verifiedPaths.keys().next().value);
-          verifiedPaths.set(objectId, filePath);
-        },
-        has: (key) => {
-          const [objectId, filePath] = key.split('\u0000');
-          if (verifiedPaths.has(objectId)) return verifiedPaths.get(objectId) === filePath;
-          const resolvedPath = store.pathAt(snapshotId, objectId);
-          if (verifiedPaths.size >= MAX_VERIFIED_PATHS) verifiedPaths.delete(verifiedPaths.keys().next().value);
-          verifiedPaths.set(objectId, resolvedPath);
-          return resolvedPath === filePath;
+          remember(objectId, filePath);
         },
       },
+      // Asked for every candidate ranked.
+      holds: listed ? (objectId, filePath) => snapshot.objects.has(`${objectId}\u0000${filePath}`)
+        : (objectId, filePath) => (verifiedPaths.has(objectId) ? verifiedPaths.get(objectId)
+          : remember(objectId, store.pathAt(snapshotId, objectId))) === filePath,
     };
     // A partially built index can acquire objects later. Cache only completed,
     // immutable snapshots so validation never rejects newly indexed sources.
@@ -275,7 +302,8 @@ export class RecommendationRanking {
 
   rank(projectId, candidates, options = {}) {
     const project = this.timeline.getProject(projectId);
-    const query = normalized(options.query);
+    const typed = preparedQuery(options.query);
+    const { query } = typed;
     const limit = Math.trunc(finiteOption(options.limit, 8, 0, candidates.length));
     if (!limit || !candidates.length) return [];
     const minimumScore = finiteOption(options.minimumScore, 0, 0, 1);
@@ -301,7 +329,7 @@ export class RecommendationRanking {
       if (!file) return [];
       const sourceId = objectIdentity(source);
       if ((source.objectType || source.objectId != null)
-        && !snapshot.objects.has(`${sourceId}\u0000${filePath}`)) return [];
+        && !snapshot.holds(sourceId, filePath)) return [];
       // Retrieval already supplied the score and explanation for most callers.
       // Preserve direct-match protection without tokenizing the same source a
       // second time merely to calculate an unused fallback score.
@@ -310,7 +338,7 @@ export class RecommendationRanking {
       // minimum is left out before its names are matched.
       if (scored && clamp(candidate.score) < minimumScore) return [];
       const match = scored && candidate.reasons?.[0] != null
-        ? directRecommendationMatch(candidate, query) : textMatch(candidate, query);
+        ? directMatch(candidate, typed) : textMatch(candidate, typed);
       const relevanceScore = scored ? clamp(candidate.score) : match.score;
       if (relevanceScore < minimumScore) return [];
       const usage = usageByFile.get(file.project_file_id);

@@ -53,13 +53,27 @@ export function readTableMap(statements, tableId) {
   // Only the rows of a table whose rows are named have names stored, and only past its header.
   map.termColumn = shape?.searchable && Number.isInteger(shape.labelColumn) ? shape.labelColumn : null;
   map.numbersAscending = ascending(map.rowNumbers);
+  // Which row ids can be in the table at all, so a search for others skips it.
+  map.firstRowId = Infinity;
+  map.lastRowId = -Infinity;
+  for (const rowId of map.rowIds) {
+    if (rowId < map.firstRowId) map.firstRowId = rowId;
+    if (rowId > map.lastRowId) map.lastRowId = rowId;
+  }
   return map;
 }
 
+const NOWHERE = Object.freeze([]);
+
 /** The places in the list where a row id is, in table order. */
 export function placesOf(map, rowId) {
+  // A table's rows were mostly stored together, so nearly every other table's are passed over here.
+  if (rowId < map.firstRowId || rowId > map.lastRowId) return NOWHERE;
   if (!map.byRow) {
-    map.byRow = Int32Array.from(map.rowIds.keys()).sort((left, right) => map.rowIds[left] - map.rowIds[right] || left - right);
+    const places = Int32Array.from(map.rowIds.keys());
+    // A table read for the first time stores its rows in order, so their ids already are.
+    map.byRow = ascending(map.rowIds) ? places
+      : places.sort((left, right) => map.rowIds[left] - map.rowIds[right] || left - right);
   }
   const ids = map.rowIds;
   const byRow = map.byRow;
