@@ -100,7 +100,8 @@ test('The server shrinks its caches after a while without requests', async (t) =
   const path = await import('node:path');
   const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-memory-budget-'));
   const application = createApplication({ dataDir: sandbox, watchProjects: false, port: 0,
-    cacheBytes: kilobytes(400), cacheIdleBytes: kilobytes(40), cacheIdleMs: 20 });
+    // Longer than a busy machine takes to hand over the reply below.
+    cacheBytes: kilobytes(400), cacheIdleBytes: kilobytes(40), cacheIdleMs: 500 });
   t.after(async () => { await application.close(); fs.rmSync(sandbox, { recursive: true, force: true }); });
   const budget = application.timeline.memoryBudget;
   const cache = new BoundedCache({ maxEntries: 100, budget, bytes: (value) => value.length });
@@ -111,7 +112,8 @@ test('The server shrinks its caches after a while without requests', async (t) =
   const active = budget.bytes;
 
   // Act
-  await new Promise((resolve) => setTimeout(resolve, 80));
+  const deadline = Date.now() + 10_000;
+  while (budget.bytes > kilobytes(40) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
 
   // Assert
   assert.ok(active > kilobytes(100));
