@@ -5,7 +5,7 @@ import { normalizedRowSearch } from './row-names.js';
 import { dictionaryColumns, spreadsheetLayout, tableShape, tabularLayout } from './tabular.js';
 import { CLEANUP_BATCH_ROWS, cleanupBatch, dropTable } from './table-cleanup.js';
 import { lowerBound, placeOfOrdinal, placeOfRowNumber, placesBefore, placesOf, readTableMap } from './table-map.js';
-import { MAX_CHUNK_ROWS, MIN_CHUNK_ROWS, TableChunkStore, contentKey, openTableDatabase } from './table-storage.js';
+import { MAX_CHUNK_ROWS, TableChunkStore, chunkEnds, keyed, openTableDatabase } from './table-storage.js';
 import { roomToWrite } from '../write-cache.js';
 import { rowTerms } from './table-terms.js';
 import { pooled } from '../worker-pool.js';
@@ -24,10 +24,6 @@ export { openTableDatabase } from './table-storage.js';
 // Bumped when what the index stores for the same bytes changes.
 // 3: rows record which of their cells hold a formula (formula_columns).
 export const TABLE_INDEX_VERSION = 3;
-// A row is keyed as version 2 keyed it, with its formula columns added only
-// when it has some. A row without formulas is stored as it was, so it keeps
-// its key, the chunk boundaries its key decides, and any stored copy.
-const ROW_KEY_VERSION = 2;
 // The rows the indexer reads a table's shape from, as objectsFromTabular does.
 export const SHAPE_ROWS = 1_000;
 // The last rows of a table, kept for the notes written under it.
@@ -41,6 +37,8 @@ const WRITE_BATCH_ROWS = 20_000;
 // Or fewer, once the rows waiting hold this many characters: a sheet hundreds
 // of columns wide must not wait in a worker's memory 20,000 rows at a time.
 const WRITE_BATCH_CHARACTERS = 16_000_000;
+// The characters of rows that come in before they are cut into chunks, when BATCH_ROWS of them have not.
+const CUT_CHARACTERS = 2_000_000;
 // A worker reading a table is stopped past this, so one damaged file cannot
 // take the server's memory with it.
 const WORKER_MEMORY_MB = 512;
@@ -103,8 +101,12 @@ export class TableWriter {
     this.pending = [];
     this.physical = [];
     this.sheet = sheet;
-    // Rows of the chunk being filled, and chunks waiting to be written.
-    this.chunk = [];
+    // Rows not yet cut into chunks, and chunks waiting to be written.
+    this.uncut = [];
+    this.uncutCharacters = 0;
+    // How many came in since rows were last cut.
+    this.newRows = 0;
+    this.newCharacters = 0;
     this.ready = [];
     this.readyRows = 0;
     this.readyCharacters = 0;
@@ -167,41 +169,82 @@ export class TableWriter {
     this.write(head);
   }
 
-  /** A row as it is stored, with its content key and, past a named table's header, the column its names are read from. */
+  /**
+   * A row as it is stored and, past a named table's header, the column its
+   * names are read from. Its key is made when it is first needed.
+   */
   stored(row) {
     const { dataStart, labelColumn, searchable } = this.shape;
     const cellsJson = JSON.stringify(row.cells);
     const displayJson = row.display && Object.keys(row.display).length ? JSON.stringify(row.display) : null;
     const formulaJson = row.formulas?.size || row.formulas?.length
       ? JSON.stringify([...row.formulas].sort((left, right) => left - right)) : null;
-    const { key, cut } = contentKey(`${ROW_KEY_VERSION}\u0000${cellsJson}\u0000${displayJson ?? ''}${formulaJson ? `\u0000${formulaJson}` : ''}`);
     const named = searchable && row.ordinal >= dataStart && Number.isInteger(labelColumn);
-    return { ordinal: row.ordinal, rowNumber: row.rowNumber, cellsJson, displayJson, formulaJson, key, cut,
+    return { ordinal: row.ordinal, rowNumber: row.rowNumber, cellsJson, displayJson, formulaJson, key: null, cut: false, digest: null,
       termColumn: named ? labelColumn : null, label: named ? row.cells[labelColumn] : null };
   }
 
-  /**
-   * Adds rows to chunks. A chunk ends where a row's content says so, at its
-   * longest, and where the stored rows skip ordinals (before a table's last
-   * rows), so a chunk always holds consecutive rows.
-   */
-  write(rows) {
+  /** Takes a table's next rows and writes them a batch of chunks at a time; `last` says there are no more. */
+  write(rows, last = false) {
     for (const row of rows) {
       const entry = this.stored(row);
-      if (this.chunk.length && entry.ordinal !== this.chunk[this.chunk.length - 1].ordinal + 1) this.endChunk();
-      this.chunk.push(entry);
-      this.readyCharacters += entry.cellsJson.length;
-      if (this.chunk.length >= MAX_CHUNK_ROWS || (entry.cut && this.chunk.length >= MIN_CHUNK_ROWS)) this.endChunk();
-      if (this.readyRows >= WRITE_BATCH_ROWS || this.readyCharacters >= WRITE_BATCH_CHARACTERS) this.writeChunks();
+      this.uncut.push(entry);
+      this.uncutCharacters += entry.cellsJson.length;
+      this.newRows += 1;
+      this.newCharacters += entry.cellsJson.length;
+      if (this.newRows >= BATCH_ROWS || this.newCharacters >= CUT_CHARACTERS) this.cutChunks();
     }
+    if (!last) return;
+    this.cutChunks(true);
     this.writeChunks();
   }
 
-  endChunk() {
-    if (!this.chunk.length) return;
-    this.ready.push(this.chunk);
-    this.readyRows += this.chunk.length;
-    this.chunk = [];
+  /**
+   * Cuts the rows waiting into chunks: the stored chunk that holds the next
+   * rows if there is one, otherwise a new one. A chunk holds consecutive
+   * rows, so it also ends where the stored rows skip ordinals (before a
+   * table's last rows).
+   */
+  cutChunks(last = false) {
+    this.newRows = 0;
+    this.newCharacters = 0;
+    let from = 0;
+    while (from < this.uncut.length) {
+      let run = this.uncut.slice(from, from + MAX_CHUNK_ROWS);
+      const skips = run[run.length - 1].ordinal !== run[0].ordinal + run.length - 1;
+      if (skips) run = run.slice(0, run.findIndex((row, index) => row.ordinal !== run[0].ordinal + index));
+      const ended = skips || (last && from + run.length === this.uncut.length);
+      // Rows of a usual width wait until there are enough for the longest chunk, so none is looked at twice.
+      // Wide ones would take too much memory; they are cut as soon as a chunk ends among them.
+      if (run.length < MAX_CHUNK_ROWS && !ended && this.uncutCharacters < CUT_CHARACTERS) break;
+      const known = this.store.known(run, ended);
+      const count = known?.count ?? this.chunkLength(run, ended);
+      if (!count) break;
+      this.chunkReady(run.slice(0, count), known?.id ?? null);
+      from += count;
+    }
+    this.uncut = this.uncut.slice(from);
+  }
+
+  chunkReady(rows, known) {
+    const characters = rows.reduce((sum, row) => sum + row.cellsJson.length, 0);
+    this.ready.push({ rows, known });
+    this.uncutCharacters -= characters;
+    this.readyCharacters += characters;
+    this.readyRows += rows.length;
+    if (this.readyRows >= WRITE_BATCH_ROWS || this.readyCharacters >= WRITE_BATCH_CHARACTERS) this.writeChunks();
+  }
+
+  /**
+   * How many of these consecutive rows make the next chunk. A chunk ends
+   * where a row's content says so, at its longest, and where the rows end;
+   * 0 when it goes on past them.
+   */
+  chunkLength(rows, ended) {
+    for (const [index, row] of rows.entries()) {
+      if (chunkEnds(index + 1, keyed(row).cut)) return index + 1;
+    }
+    return ended ? rows.length : 0;
   }
 
   /** Writes the chunks ready; once a newer build has replaced this table, they are let go instead. */
@@ -214,10 +257,8 @@ export class TableWriter {
 
   finish(extras = {}) {
     this.flush();
-    this.write(this.tail);
+    this.write(this.tail, true);
     this.tail = [];
-    this.endChunk();
-    this.writeChunks();
     this.db.prepare('UPDATE tables SET complete = 1, row_count = ?, shape_json = ?, extras_json = ?, touched_at = ? WHERE id = ?')
       .run(this.ordinal, JSON.stringify(this.shape ?? shapeOf({ rows: [], rowNumbers: [], sheet: this.sheet, physicalRows: [] })),
         JSON.stringify(extras), Date.now(), this.id);
