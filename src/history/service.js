@@ -18,6 +18,7 @@ import { HttpError, VersionConflictError } from './errors.js';
 import { namedThisMac, normalizeActor, THIS_MAC_PEOPLE } from './actors.js';
 import { agentEditMethods } from './agent-edits.js';
 import { SavedHere } from './saved-here.js';
+import { ReadOnce } from './read-once.js';
 
 // A watcher capture that fails, for example on a locked database, is retried this many times.
 const MAX_WATCHER_RETRIES = 3;
@@ -60,6 +61,8 @@ export class TimelineService {
     this.config = config;
     this.blobs = openTimelineBlobs(db, config);
     this.savedHere = new SavedHere();
+    // Answers shared within one folder's suggestions (workspace-prediction.js).
+    this.readOnce = new ReadOnce();
     // One limit on what every derived-data cache holds together (cache.js).
     this.memoryBudget = new MemoryBudget({ maxBytes: config.cacheBytes, idleBytes: config.cacheIdleBytes });
     this.files = new SnapshotFileStore(db, this.memoryBudget);
@@ -246,11 +249,17 @@ export class TimelineService {
   }
 
   getProject(projectId) {
-    const row = this.db.prepare(`
+    // A copy each time, so one caller's changes never reach another.
+    return { ...this.readOnce.answer(`project:${projectId}`, () => this.readProject(projectId)) };
+  }
+
+  readProject(projectId) {
+    this.projectRow ??= this.db.prepare(`
       SELECT p.*, s.version AS current_version
       FROM projects p LEFT JOIN snapshots s ON s.id = p.current_snapshot_id
       WHERE p.id = ?
-    `).get(projectId);
+    `);
+    const row = this.projectRow.get(projectId);
     if (!row) throw new HttpError(404, 'Project not found.');
     return {
       id: row.id,

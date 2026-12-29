@@ -157,9 +157,9 @@ export const workspacePredictionMethods = {
       for (const project of projects) {
         if (project.id === linkedOwner) continue;
         if (input[CANCELLED]?.()) throw new HttpError(CLIENT_CLOSED_REQUEST, 'Suggestions for this text are no longer wanted.');
-        if (this.dependencies.namesSubjectAfterJoiner(project.id, {
+        if (this.timeline.readOnce.during(() => this.dependencies.namesSubjectAfterJoiner(project.id, {
           ...input, documentPath: input.documentProjectId === project.id ? input.documentPath : null,
-        }, cursor, linkedContext)) {
+        }, cursor, linkedContext))) {
           namedElsewhere = true;
           break;
         }
@@ -197,7 +197,9 @@ export const workspacePredictionMethods = {
       const scopedInput = { ...predictionInput, documentPath: ownDocument ? input.documentPath : null,
         pendingDependencies: ownDocument ? currentPending : currentPending.filter((s) => owners.get(s.sourceObjectId) === project.id),
         acceptedDependencies: availablePending.filter((link) => !link.focused) };
-      predictions.push({ project, prediction: this.dependencies.predict(project.id, scopedInput) });
+      // Other requests run between folders, so each folder is asked about afresh.
+      predictions.push({ project,
+        prediction: this.timeline.readOnce.during(() => this.dependencies.predict(project.id, scopedInput)) });
     }
     // An explicitly linked source narrows suggestions to that source's owner.
     const availablePredictions = predictions.filter(({ prediction }) => !prediction.sourceContext?.source

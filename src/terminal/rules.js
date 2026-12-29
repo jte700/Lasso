@@ -92,8 +92,9 @@ export class RuleService {
   }
 
   list(projectId, options = {}) {
-    return this.db.prepare('SELECT * FROM terminal_rules WHERE project_id = ? ORDER BY created_at')
-      .all(projectId)
+    this.projectRules ??= this.db.prepare(`SELECT id, name, trigger_kind, trigger_value, action_kind,
+      action_value, enabled, created_at FROM terminal_rules WHERE project_id = ? ORDER BY created_at`);
+    return this.projectRules.all(projectId)
       .map((row) => this.map(row))
       .filter((rule) => !options.enabledOnly || rule.enabled);
   }

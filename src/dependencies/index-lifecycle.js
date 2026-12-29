@@ -45,9 +45,9 @@ export const indexLifecycleMethods = {
   /** The snapshot's index row, as `ensureIndex` decides whether it has work to do. */
   indexState(snapshotId) {
     // Do not materialize the entire file manifest on every warm prediction.
-    return this.db.prepare(`SELECT s.project_id, i.snapshot_id AS indexed, i.drawing_index_version, i.spreadsheet_index_version
-      FROM snapshots s LEFT JOIN snapshot_object_indexes i ON i.snapshot_id = s.id WHERE s.id = ?`)
-      .get(snapshotId);
+    this.indexRow ??= this.db.prepare(`SELECT s.project_id, i.snapshot_id AS indexed, i.drawing_index_version, i.spreadsheet_index_version
+      FROM snapshots s LEFT JOIN snapshot_object_indexes i ON i.snapshot_id = s.id WHERE s.id = ?`);
+    return this.indexRow.get(snapshotId);
   },
 
   /** Whether a snapshot's objects can be read without indexing anything first. */
