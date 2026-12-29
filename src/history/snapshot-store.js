@@ -25,14 +25,15 @@ const FILE_CHAIN = `WITH RECURSIVE chain(snapshot_id, depth) AS (
 )`;
 
 // For each file, the entry nearest the snapshot wins: its row, or a removal.
-// SQLite takes bare columns from the row that holds the MIN().
+// SQLite takes bare columns from the row that holds the MIN(). CROSS JOIN starts
+// at the chain: left to choose, SQLite read the files of every folder's history.
 const NEAREST_FILES = `${FILE_CHAIN},
 entries AS (
-  SELECT f.project_file_id, f.rowid AS file_rowid, chain.depth FROM snapshot_files f
-  JOIN chain ON f.snapshot_id = chain.snapshot_id
+  SELECT f.project_file_id, f.rowid AS file_rowid, chain.depth FROM chain
+  CROSS JOIN snapshot_files f ON f.snapshot_id = chain.snapshot_id
   UNION ALL
-  SELECT r.project_file_id, NULL, chain.depth FROM snapshot_file_removals r
-  JOIN chain ON r.snapshot_id = chain.snapshot_id
+  SELECT r.project_file_id, NULL, chain.depth FROM chain
+  CROSS JOIN snapshot_file_removals r ON r.snapshot_id = chain.snapshot_id
 ),
 nearest AS (SELECT project_file_id, file_rowid, MIN(depth) AS depth FROM entries GROUP BY project_file_id)`;
 
@@ -51,7 +52,8 @@ WHERE r.project_file_id = ?
 ORDER BY depth LIMIT 1`;
 
 const FILE_IDS_AT_PATH = `${FILE_CHAIN}
-SELECT DISTINCT f.project_file_id FROM snapshot_files f JOIN chain ON f.snapshot_id = chain.snapshot_id WHERE f.path = ?`;
+SELECT DISTINCT f.project_file_id FROM chain
+CROSS JOIN snapshot_files f ON f.snapshot_id = chain.snapshot_id AND f.path = ?`;
 
 const CHAIN_DEPTH = `${FILE_CHAIN} SELECT MAX(depth) AS depth FROM chain`;
 

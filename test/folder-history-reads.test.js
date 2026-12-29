@@ -1,0 +1,90 @@
+// What a folder held at a snapshot is read from that folder's own history,
+// however much history the library's other folders have.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createApplication } from '../src/server.js';
+import { removeAtExit } from './fixtures/cleanup.js';
+
+const actor = { id: 'human:history', displayName: 'Folder history', actorType: 'HUMAN_SELF' };
+const ledger = (value) => `Metric,Value\nCapacity,${value}\nDemand,19\n`;
+// The tables a snapshot's files, objects and index summary are stored in.
+const HISTORY = /snapshot_files|snapshot_file_removals|snapshot_index_files|scientific_object_versions|scientific_object_removals/;
+
+/** A folder of `files`, imported, then changed by each of `steps` in turn; returns the snapshot of each. */
+function history(app, root, files, steps) {
+  fs.mkdirSync(root);
+  const at = (name) => path.join(root, name);
+  const write = (contents) => { for (const [name, text] of Object.entries(contents)) fs.writeFileSync(at(name), text); };
+  write(files);
+  const project = app.timeline.importProject(root, actor, { watch: false }).project;
+  app.dependencies.ensureIndex(project.id);
+  const snapshots = [{ id: project.currentSnapshotId, files: Object.keys(files) }];
+  for (const step of steps) {
+    step({ at, write });
+    snapshots.push({ id: app.timeline.capture(project.id, actor).snapshot.id, files: fs.readdirSync(root) });
+    app.dependencies.ensureIndex(project.id);
+  }
+  return snapshots;
+}
+
+test('a folder\'s history is read without reading any other folder\'s', (t) => {
+  // Arrange: a small folder, beside one with far more files, objects and removals.
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-history-'));
+  removeAtExit(folder);
+  const app = createApplication({ dataDir: path.join(folder, 'data'), watchProjects: false, syncConnections: false });
+  t.after(() => app.close());
+  const snapshots = history(app, path.join(folder, 'small'), { 'a.csv': ledger(12), 'b.csv': ledger(24), 'notes.md': '# Notes\n\nReviewed.\n' }, [
+    ({ write }) => write({ 'a.csv': ledger(15) }),
+    ({ at }) => fs.unlinkSync(at('b.csv')),
+    ({ write }) => write({ 'b.csv': ledger(24) }),
+    ({ at }) => fs.renameSync(at('a.csv'), at('c.csv')),
+  ]);
+  const many = Array.from({ length: 120 }, (_, file) => `f${file}.csv`);
+  history(app, path.join(folder, 'beside'), Object.fromEntries(many.map((name, file) => [name, ledger(file)])), [
+    ({ at }) => { for (const name of many.slice(0, 60)) fs.unlinkSync(at(name)); },
+    ({ at }) => { for (const name of many.slice(60, 100)) fs.unlinkSync(at(name)); },
+  ]);
+  // With statistics, as Lasso keeps, SQLite has more than the order of a query to go by.
+  app.db.exec('ANALYZE');
+  const { files, objectVersions: versions } = app.timeline;
+  const prepare = app.db.prepare.bind(app.db);
+  const plans = new Map();
+  t.mock.method(app.db, 'prepare', (sql) => {
+    if (HISTORY.test(sql) && /^\s*WITH RECURSIVE/.test(sql)) {
+      const parameters = Array(sql.match(/\?/g).length).fill(null);
+      plans.set(sql, prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...parameters).map((row) => row.detail));
+    }
+    return prepare(sql);
+  });
+
+  // Act and assert: each read, from the database, says what the folder held.
+  const fresh = (read) => { files.clear(); versions.clear(); return read(); };
+  for (const { id, files: names } of snapshots) {
+    assert.deepEqual(fresh(() => files.files(id)).map((file) => file.path), [...names].sort());
+    assert.equal(fresh(() => files.count(id)), names.length);
+    for (const name of ['a.csv', 'b.csv', 'c.csv']) assert.equal(fresh(() => files.fileAtPath(id, name))?.path, names.find((held) => held === name));
+    const { rows } = fresh(() => versions.resolved(id));
+    assert.deepEqual([...new Set(rows.map((row) => row.path))].sort(), [...names].sort());
+    assert.equal(fresh(() => versions.count(id)), rows.length);
+    assert.deepEqual(fresh(() => versions.locations(id)).map((row) => row.object_id).sort(), rows.map((row) => row.object_id).sort());
+    for (const name of names) {
+      assert.deepEqual(fresh(() => versions.forPath(id, name)).map((row) => row.id).sort(),
+        rows.filter((row) => row.path === name).map((row) => row.version_id).sort(), name);
+    }
+    const chain = [...versions.chain(id).keys()];
+    const stored = (table) => chain.reduce((sum, link) =>
+      sum + prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE snapshot_id = ?`).get(link).count, 0);
+    assert.equal(versions.chainEntries(id), stored('scientific_object_versions') + stored('scientific_object_removals'));
+    const { counts } = app.dependencies.loadIndexSummary(id);
+    assert.deepEqual([...counts].sort(), [...names].sort().map((name) => [name, rows.filter((row) => row.path === name).length]));
+  }
+
+  // Assert: every table of the history was searched by snapshot, never read from end to end.
+  assert.ok(plans.size >= 7, `${plans.size} queries were looked at`);
+  for (const [sql, plan] of plans) {
+    for (const step of plan) assert.doesNotMatch(step, /^SCAN (v|r|f)\b|\(ANY\(snapshot_id\)/, sql);
+  }
+});
