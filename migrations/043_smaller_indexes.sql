@@ -1,5 +1,5 @@
 -- Every recorded object version is written to each index of its table, and on
--- a large folder those take three quarters of the room the rows do. These
+-- a large folder those take more than half the room the rows do. These
 -- answered nothing another index does not.
 
 -- An object's versions are found by UNIQUE(object_id, snapshot_id). Only one
