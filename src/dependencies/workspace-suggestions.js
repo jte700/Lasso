@@ -46,6 +46,10 @@ export const workspaceSuggestionsMethods = {
    * not the index, so an explicitly searched source is still reachable.
    */
   autocompleteFilter(projectId) {
+    return this.timeline.readOnce.answer(`autocomplete-filter:${projectId}`, () => this.readAutocompleteFilter(projectId));
+  },
+
+  readAutocompleteFilter(projectId) {
     const prefixes = this.suppressedPathPrefixes?.(projectId) ?? [];
     if (!prefixes.length) return () => true;
     return (object) => !prefixes.some((prefix) => object.path === prefix || object.path.startsWith(`${prefix}/`));

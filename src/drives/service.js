@@ -45,8 +45,9 @@ export class RemovableDriveService {
   }
 
   projectState(projectId) {
-    const row = this.db.prepare(`SELECT d.*, dp.relative_path FROM drive_projects dp
-      JOIN removable_drives d ON d.id = dp.drive_id WHERE dp.project_id = ?`).get(projectId);
+    this.projectDrive ??= this.db.prepare(`SELECT d.*, dp.relative_path FROM drive_projects dp
+      JOIN removable_drives d ON d.id = dp.drive_id WHERE dp.project_id = ?`);
+    const row = this.projectDrive.get(projectId);
     if (!row) return {};
     return { removableDriveId: row.id, driveName: row.name,
       availability: this.projectMounted(row) ? 'online' : 'offline' };
