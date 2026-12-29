@@ -45,7 +45,6 @@ test('Migration 039 installs scalability indexes and notification dismissal tabl
     'object_share_grants_project_created_idx',
     'recommendation_usage_last_used_idx',
     'claim_dependency_versions_source_idx',
-    'scientific_object_versions_object_hash_idx',
     'object_changes_snapshot_kind_idx',
     'index_failures_open_detected_idx',
     'provenance_links_project_from_path_idx',

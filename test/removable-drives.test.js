@@ -117,6 +117,28 @@ test('explicit removal purges local drive history and unique blobs, preserving o
   assert.throws(() => app.db.prepare('DELETE FROM snapshots WHERE id = ?').run(other.currentSnapshotId), /immutable/);
 });
 
+test('removal keeps the bytes an object version of another project still names', async t => {
+  const { app, volume, root } = await fixture(t);
+  const otherRoot = path.join(root, 'local');
+  fs.mkdirSync(otherRoot);
+  fs.writeFileSync(path.join(otherRoot, 'local.md'), '# Local\nThe local value is 7.');
+  const other = app.timeline.importProject(otherRoot, actor).project;
+  const project = app.drives.index(volume.id, ['.'], actor).projects[0];
+  const hashOf = filePath => app.timeline.snapshotFile(project.currentSnapshotId, filePath).contentHash;
+  const named = hashOf('Research/Nested/data.csv');
+  const unnamed = hashOf('Private/unselected.txt');
+  app.db.prepare(`INSERT INTO scientific_objects(id, project_id, object_key, object_type, created_at)
+    VALUES ('kept-object', ?, 'kept', 'VALUE', '')`).run(other.id);
+  app.db.prepare(`INSERT INTO scientific_object_versions(id, object_id, snapshot_id, path, label, search_text, content_hash, created_at)
+    VALUES ('kept-version', 'kept-object', ?, 'local.md', 'Kept', 'kept', ?, '')`).run(other.currentSnapshotId, named);
+  app.drives.sync([]);
+
+  app.drives.decision(volume.id, 'remove');
+
+  assert.equal(app.timeline.blobs.has(named), true, 'only the object version names these bytes');
+  assert.equal(app.timeline.blobs.has(unnamed), false, 'nothing names these');
+});
+
 test('restart requires fresh native inventory before treating cached sources as online', async t => {
   const { app, volume, config } = await fixture(t);
   const project = app.drives.index(volume.id, ['Research'], actor).projects[0];
