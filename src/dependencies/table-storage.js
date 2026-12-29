@@ -43,8 +43,8 @@ const TERM_VALUES = 3;
 // when it has some. A row without formulas is stored as it was, so it keeps
 // its key, the chunk boundaries its key decides, and any stored copy.
 const ROW_KEY_VERSION = 2;
-// The most stored chunks one run of rows is compared with. Each is a version
-// of the same rows, newest first, so the one being edited is at the front.
+// The most stored chunks one run of rows is compared with. Each begins with the
+// same rows, newest first, so the one being edited is at the front.
 const MAX_KNOWN_CHUNKS = 8;
 // The characters of rows joined at a time to make a digest.
 const DIGEST_CHARACTERS = 256 * 1024;
@@ -235,17 +235,21 @@ export function chunkEnds(count, cut) {
 const rowText = ({ cellsJson, displayJson, formulaJson }) =>
   `${ROW_KEY_VERSION}\u0000${cellsJson}\u0000${displayJson ?? ''}${formulaJson ? `\u0000${formulaJson}` : ''}`;
 
+/** How much text a stored row holds: its cells, how they are shown and which have formulas. */
+export const rowCharacters = ({ cellsJson, displayJson, formulaJson }) =>
+  cellsJson.length + (displayJson?.length ?? 0) + (formulaJson?.length ?? 0);
+
 /** The row, with its key, whether a chunk may end after it and, for a long one, its digest. Each is made once. */
 export function keyed(row) {
   if (row.key != null) return row;
   const digest = rowDigest(rowText(row));
   Object.assign(row, keyOf(digest));
-  if (row.cellsJson.length > LONG_ROW_CHARACTERS) row.digest = digest.toString('hex');
+  if (rowCharacters(row) > LONG_ROW_CHARACTERS) row.digest = digest.toString('hex');
   return row;
 }
 
 /** What tells a row from any other: its text or, for a long one, its digest, which no text begins like. */
-const identity = (row) => (row.cellsJson.length > LONG_ROW_CHARACTERS ? `\u0002${keyed(row).digest}` : rowText(row));
+const identity = (row) => (rowCharacters(row) > LONG_ROW_CHARACTERS ? `\u0002${keyed(row).digest}` : rowText(row));
 
 /**
  * A digest of a run of rows as a chunk stores them: each row's identity, how

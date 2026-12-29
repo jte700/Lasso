@@ -5,7 +5,7 @@ import { normalizedRowSearch } from './row-names.js';
 import { dictionaryColumns, spreadsheetLayout, tableShape, tabularLayout } from './tabular.js';
 import { CLEANUP_BATCH_ROWS, cleanupBatch, dropTable } from './table-cleanup.js';
 import { lowerBound, placeOfOrdinal, placeOfRowNumber, placesBefore, placesOf, readTableMap } from './table-map.js';
-import { MAX_CHUNK_ROWS, TableChunkStore, chunkEnds, keyed, openTableDatabase } from './table-storage.js';
+import { MAX_CHUNK_ROWS, TableChunkStore, chunkEnds, keyed, openTableDatabase, rowCharacters } from './table-storage.js';
 import { roomToWrite } from '../write-cache.js';
 import { rowTerms } from './table-terms.js';
 import { pooled } from '../worker-pool.js';
@@ -189,9 +189,10 @@ export class TableWriter {
     for (const row of rows) {
       const entry = this.stored(row);
       this.uncut.push(entry);
-      this.uncutCharacters += entry.cellsJson.length;
+      const characters = rowCharacters(entry);
+      this.uncutCharacters += characters;
       this.newRows += 1;
-      this.newCharacters += entry.cellsJson.length;
+      this.newCharacters += characters;
       if (this.newRows >= BATCH_ROWS || this.newCharacters >= CUT_CHARACTERS) this.cutChunks();
     }
     if (!last) return;
@@ -227,7 +228,7 @@ export class TableWriter {
   }
 
   chunkReady(rows, known) {
-    const characters = rows.reduce((sum, row) => sum + row.cellsJson.length, 0);
+    const characters = rows.reduce((sum, row) => sum + rowCharacters(row), 0);
     this.ready.push({ rows, known });
     this.uncutCharacters -= characters;
     this.readyCharacters += characters;

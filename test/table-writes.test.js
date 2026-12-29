@@ -171,48 +171,58 @@ test('An unchanged run of rows is not looked up row by row', () => {
   index.close();
 });
 
-test('A table of very long rows is written a little at a time, and stored as if every row were looked up', () => {
-  // Arrange: 60 MB of rows, then the same with a cell edited and rows put in and taken out.
-  const quick = new TableIndex(scratch());
-  const slow = new TableIndex(scratch());
-  const rows = [['Ward', ...Array.from({ length: 39 }, (_, column) => `Reading ${column}`)],
-    ...Array.from({ length: 1_500 }, (_, row) => [`Ward ${row}`, ...Array.from({ length: 39 }, (_, column) => `${row}.${column}.`.padEnd(1_000, 'x'))])];
-  const edited = rows.map((cells, row) => (row === 500 ? [...cells.slice(0, 39), 'edited'] : cells));
-  edited.splice(300, 3);
-  edited.splice(800, 0, ...rows.slice(10, 14).map(([name, ...cells]) => [`${name} again`, ...cells]));
-  const characters = (chunks) => chunks.flatMap((chunk) => chunk.rows).reduce((sum, row) => sum + row.cellsJson.length, 0);
+for (const [long, short] of [['cells', 'display text'], ['display text', 'cells']]) {
+  test(`A table of rows with very long ${long} and short ${short} is written a little at a time, and stored as if every row were looked up`, () => {
+    // Arrange: 60 MB of rows, then the same with a cell edited and rows put in and taken out.
+    const quick = new TableIndex(scratch());
+    const slow = new TableIndex(scratch());
+    const text = (row, column) => `${row}.${column}.`.padEnd(1_000, 'x');
+    const cell = long === 'cells' ? text : (row, column) => String((row + column) % 10);
+    const rows = [['Ward', ...Array.from({ length: 39 }, (_, column) => `Reading ${column}`)],
+      ...Array.from({ length: 1_500 }, (_, row) => [`Ward ${row}`, ...Array.from({ length: 39 }, (_, column) => cell(row, column))])];
+    const edited = rows.map((cells, row) => (row === 500 ? [...cells.slice(0, 39), 'edited'] : cells));
+    edited.splice(300, 3);
+    edited.splice(800, 0, ...rows.slice(10, 14).map(([name, ...cells]) => [`${name} again`, ...cells]));
+    // What each cell is shown as goes by its row's name, so it moves with the row.
+    const displayOf = ([name]) => (long === 'cells' || name === 'Ward' ? null
+      : Object.fromEntries(Array.from({ length: 39 }, (_, column) => [column + 1, text(name, column)])));
+    const lengthOf = (row) => row.cellsJson.length + (row.displayJson?.length ?? 0);
+    const characters = (chunks) => chunks.flatMap((chunk) => chunk.rows).reduce((sum, row) => sum + lengthOf(row), 0);
 
-  for (const [version, table] of [rows, edited].entries()) {
-    // Act
-    const writer = new TableWriter(quick.db, `version-${version}`, null, 0);
-    let most = 0;
-    const { write } = writer.store;
-    writer.store.write = function watched(id, chunks) {
-      // The chunk that brings a transaction to its limit is its last.
-      most = Math.max(most, characters(chunks.slice(0, -1)));
-      return write.call(this, id, chunks);
-    };
-    let waiting = 0;
-    for (let from = 0; from < table.length; from += 100) {
-      writer.add(table.slice(from, from + 100).map((cells, row) => ({ rowNumber: from + row, cells })));
-      waiting = Math.max(waiting, writer.uncut.reduce((sum, row) => sum + row.cellsJson.length, 0));
+    for (const [version, table] of [rows, edited].entries()) {
+      // Act
+      const writer = new TableWriter(quick.db, `version-${version}`, null, 0);
+      let most = 0;
+      const { write } = writer.store;
+      writer.store.write = function watched(id, chunks) {
+        // The chunk that brings a transaction to its limit is its last.
+        most = Math.max(most, characters(chunks.slice(0, -1)));
+        return write.call(this, id, chunks);
+      };
+      let waiting = 0;
+      for (let from = 0; from < table.length; from += 100) {
+        writer.add(table.slice(from, from + 100).map((cells, row) => ({ rowNumber: from + row, cells, display: displayOf(cells) })));
+        waiting = Math.max(waiting, writer.uncut.reduce((sum, row) => sum + lengthOf(row), 0));
+      }
+      const early = most;
+      writer.finish({ merges: [] });
+      slow.db.exec('UPDATE table_chunks SET head = NULL, content = NULL');
+      writeTable(slow.db, `version-${version}`, numbered(table, { displayRows: table.map(displayOf) }));
+
+      // Assert
+      assert.ok(most > 0 && most < 16_000_000, `a transaction takes on no more once it has its limit (${most} characters)`);
+      assert.ok(early > 0, 'rows are written before the last of them comes in');
+      assert.ok(waiting < 16_000_000, `few characters wait to be cut into chunks (${waiting})`);
+      const read = quick.rows(writer.id, 0, Number.MAX_SAFE_INTEGER);
+      assert.deepEqual(read.map((row) => row.cells), table);
+      assert.deepEqual(read.map((row) => row.display), table.map(displayOf));
     }
-    const early = most;
-    writer.finish({ merges: [] });
-    slow.db.exec('UPDATE table_chunks SET head = NULL, content = NULL');
-    writeTable(slow.db, `version-${version}`, numbered(table));
-
-    // Assert
-    assert.ok(most > 0 && most < 16_000_000, `a transaction takes on no more once it has its limit (${most} characters)`);
-    assert.ok(early > 0, 'rows are written before the last of them comes in');
-    assert.ok(waiting < 16_000_000, `few characters wait to be cut into chunks (${waiting})`);
-    assert.deepEqual(cellsOf(quick, writer.id), table);
-  }
-  assert.deepEqual(stored(quick.db), stored(slow.db));
-  assertExact(quick.db);
-  quick.close();
-  slow.close();
-});
+    assert.deepEqual(stored(quick.db), stored(slow.db));
+    assertExact(quick.db);
+    quick.close();
+    slow.close();
+  });
+}
 
 test('A stored run of rows removed before it is used again is written anew', () => {
   // Arrange: a new version finds its rows stored, then the only table that used them is cleaned up.
