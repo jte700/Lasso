@@ -15,7 +15,7 @@ function fact(overrides = {}) {
   return { ...object, name: dependencyName(object), locator: sourceLocator(object) };
 }
 function context(objects, overrides = {}) {
-  return { projectId: 'test', graph: { namedObjects: () => objects, resolve: () => ({ status: 'NOT_FOUND' }), search: () => [], ...overrides } };
+  return { projectId: 'test', graph: { objectsLike: () => objects, measurementObjects: () => objects, resolve: () => ({ status: 'NOT_FOUND' }), search: () => [], ...overrides } };
 }
 const ask = (objects, question, overrides) => askCommand(context(objects, overrides), { rest: question });
 
