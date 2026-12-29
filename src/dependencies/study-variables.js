@@ -7,6 +7,7 @@ import { fileReferenceMatch, isWholeFile, typedAsWritten } from './file-referenc
 import { LINKED_VALUES_SHOWN, STUDY_DATA_TYPES, WHOLE_FILE_TYPES } from './constants.js';
 import { pendingObject, studyVariable } from './object-descriptors.js';
 import { rowCompletionFragments } from './row-field-match.js';
+import { occurrencesDown } from './table-reading.js';
 import { recommendationRelevanceBand } from './ranking.js';
 import { nameFragmentEarnsCard } from './show-gate.js';
 import { variableTokens, wordTokens } from './text-similarity.js';
@@ -24,6 +25,8 @@ const INDEXED_ROWS_SHOWN = 8;
 const INDEXED_RELATED_OBJECTS = 64;
 // Rows of a large table read, at most, for a column's values down the table.
 const COLUMN_ROWS_SCANNED = 1_000;
+// Asks a stored row for itself, without its cells.
+const NO_COLUMNS = new Set();
 
 // Words that only say a sentence reports the writer's own work ("these results
 // indicate", "in the current analysis we observed") or where data sits ("the
@@ -120,9 +123,13 @@ export const studyVariablesMethods = {
   indexedStudyVariables(projectId, snapshotId, query, known) {
     const target = snapshotId ?? this.timeline.getProject(projectId).currentSnapshotId;
     const output = [];
-    for (const table of this.snapshotTables(projectId, target)) {
-      for (const row of this.tables.search(table.meta.id, query, INDEXED_MATCHES_PER_TABLE)) {
-        const descriptor = this.indexedRowObjects(table, row).find((candidate) => candidate.type === 'DATASET_ROW');
+    const tables = this.snapshotTables(projectId, target);
+    const found = this.tables.searchEach(tables.map(({ meta }) => ({ id: meta.id, termColumn: meta.shape.labelColumn })),
+      query, INDEXED_MATCHES_PER_TABLE);
+    const names = new Map();
+    for (const [index, table] of tables.entries()) {
+      for (const row of found[index]) {
+        const [descriptor] = this.indexedRowObjects(table, row, { columns: NO_COLUMNS, names });
         if (!descriptor || known.has(descriptor.key)) continue;
         output.push({ ...studyVariable(pendingObject(projectId, target, descriptor)),
           pendingIndex: { table, descriptor, snapshotId: target } });
@@ -184,11 +191,17 @@ export const studyVariablesMethods = {
     const key = `${source.snapshotId}|${table.keyPrefix}|${variableKey}`;
     if (this.columnValuesCache.has(key)) return this.columnValuesCache.get(key);
     const { meta } = table;
+    // Only this column's cells are made, unless the table's rows are its variables.
+    const columns = meta.shape.rowDescribesVariable ? null
+      : new Set(meta.shape.headers.flatMap((header, index) => (normalizedVariable(header || index + 1) === variableKey ? [index] : [])));
+    const occurrenceOf = occurrencesDown();
     const found = [];
     const last = Math.min(meta.rowCount, meta.shape.dataStart + COLUMN_ROWS_SCANNED);
-    for (let ordinal = meta.shape.dataStart; ordinal < last && found.length < LINKED_VALUES_SHOWN; ordinal += 1) {
-      const row = this.tables.row(meta.id, ordinal);
-      if (row) found.push(...this.indexedRowObjects(table, row).filter(ofColumn));
+    for (let from = meta.shape.dataStart; from < last && found.length < LINKED_VALUES_SHOWN; from += LINKED_VALUES_SHOWN) {
+      for (const row of this.tables.rows(meta.id, from, Math.min(last, from + LINKED_VALUES_SHOWN))) {
+        const occurrence = occurrenceOf(String(row.cells[meta.shape.labelColumn] ?? '').trim());
+        if (found.length < LINKED_VALUES_SHOWN) found.push(...this.indexedRowObjects(table, row, { columns, occurrence }).filter(ofColumn));
+      }
     }
     const window = Object.freeze(found.slice(0, LINKED_VALUES_SHOWN));
     this.columnValuesCache.set(key, window);

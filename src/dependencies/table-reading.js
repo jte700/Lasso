@@ -31,6 +31,25 @@ function rowNumberKey(keyPrefix, descriptor) {
   return `${keyPrefix}:cell:${row}:${column}`;
 }
 
+/**
+ * What `rowOccurrence` answers for each row of a table read in order from its
+ * first, without asking the table index: call it with every row's label, once.
+ * As there, a name the index stores a term for is counted among rows that have
+ * one, and any other name among them all. They agree over the first rows only:
+ * past MAX_INDEXED_TABLE_ROWS, or MAX_NAME_MATCHES of one name, `rowOccurrence`
+ * answers null and this goes on counting.
+ */
+export function occurrencesDown() {
+  const named = new Map();
+  const all = new Map();
+  return (label) => {
+    const base = labelIdentity(label);
+    const counts = [all, ...(nameTerm(label) ? [named] : [])];
+    for (const count of counts) count.set(base, (count.get(base) ?? 0) + 1);
+    return counts.at(-1).get(base);
+  };
+}
+
 export const tableReadingMethods = {
   /**
    * The tables of a file the table index answers for: plain tables whose rows
@@ -103,9 +122,12 @@ export const tableReadingMethods = {
 
   /**
    * A stored row's objects, the ones the indexer would have made had it read
-   * that far. The lines of notes under a table are not rows of it.
+   * that far. The lines of notes under a table are not rows of it. A caller
+   * wanting the cells of some columns only names them (by index) in
+   * `columns`, one reading rows in order passes the row's `occurrence`, and
+   * one reading rows of many tables a map to keep `names` in (see rowsNamed).
    */
-  indexedRowObjects(table, row) {
+  indexedRowObjects(table, row, { columns = null, occurrence: known = null, names = undefined } = {}) {
     const { meta, context, sheet } = table;
     const rowIndex = row.ordinal - meta.shape.dataStart;
     if (rowIndex < 0) return [];
@@ -117,11 +139,11 @@ export const tableReadingMethods = {
     // A row without a name is known through the file's previous version,
     // which only the indexer reads; such rows are never looked up by name.
     if (!rowLabel) return [];
-    const occurrence = this.rowOccurrence(table, row, rowLabel);
+    const occurrence = known ?? this.rowOccurrence(table, row, rowLabel, names);
     if (occurrence == null) return [];
     const formulaCells = row.formulas?.length ? new Map([[row.rowNumber, new Set(row.formulas)]]) : null;
     const { rowObject, cells } = tableRowObjects({ ...context, formulaCells }, { row: row.cells, rowIndex, rowNumber: row.rowNumber,
-      rowLabel, identity: withOccurrence(labelIdentity(rowLabel), occurrence) });
+      rowLabel, identity: withOccurrence(labelIdentity(rowLabel), occurrence), columns });
     const objects = rowObject ? [rowObject, ...cells] : cells;
     return sheet != null ? objects.map(worksheetCoordinates) : objects;
   },
@@ -134,14 +156,14 @@ export const tableReadingMethods = {
    * which are the only ones such a row can be reached from; past those, or
    * when too many rows share the name's term, null.
    */
-  rowOccurrence(table, row, label) {
+  rowOccurrence(table, row, label, names = undefined) {
     const { meta } = table;
     const { dataStart, labelColumn } = meta.shape;
     const base = labelIdentity(label);
     const sameName = (other) => labelIdentity(String(other.cells[labelColumn] ?? '').trim()) === base;
     const term = nameTerm(label);
     if (term) {
-      const earlier = this.tables.rowsNamed(meta.id, term, dataStart, row.ordinal, MAX_NAME_MATCHES + 1);
+      const earlier = this.tables.rowsNamed(meta.id, term, dataStart, row.ordinal, MAX_NAME_MATCHES + 1, names);
       return earlier.length > MAX_NAME_MATCHES ? null : earlier.filter(sameName).length + 1;
     }
     if (row.ordinal >= dataStart + MAX_INDEXED_TABLE_ROWS) return null;

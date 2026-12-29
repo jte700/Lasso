@@ -85,6 +85,14 @@ export class SearchIndexStore {
     }
   }
 
+  /** The snapshots of a folder whose index is kept. */
+  keptSnapshots(projectId) {
+    let entries = [];
+    try { entries = fs.readdirSync(this.directory); } catch { /* None yet. */ }
+    return new Set(entries.filter((entry) => entry.startsWith(`${projectId}.`) && entry.endsWith('.idx'))
+      .map((entry) => entry.slice(projectId.length + 1, -'.idx'.length)));
+  }
+
   /** Removes a folder's kept indexes, all of them or all but one snapshot's. */
   remove(projectId, { keep = null, only = null } = {}) {
     let entries = [];

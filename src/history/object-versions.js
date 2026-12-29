@@ -70,10 +70,13 @@ entries AS (
 ),
 nearest AS (SELECT object_id, version_rowid, MIN(depth) AS depth FROM entries GROUP BY object_id)`;
 
-const RESOLVE_OBJECTS = `${RESOLVE_ENTRIES}
+// Versions are read in the order they are stored: by object id, a large
+// index would be read from all over the database.
+const RESOLVE_OBJECTS = `${RESOLVE_ENTRIES},
+stored AS MATERIALIZED (SELECT version_rowid FROM nearest WHERE version_rowid IS NOT NULL ORDER BY version_rowid)
 SELECT ${VERSION_COLUMNS}
-FROM nearest JOIN scientific_object_versions v ON v.rowid = nearest.version_rowid
-JOIN scientific_objects o ON o.id = v.object_id
+FROM stored CROSS JOIN scientific_object_versions v ON v.rowid = stored.version_rowid
+CROSS JOIN scientific_objects o ON o.id = v.object_id
 ORDER BY o.object_type, v.label, o.rowid`;
 
 // The nearest entries of a few objects, listed by a `candidates(id)` table
@@ -214,6 +217,36 @@ export class ObjectVersionStore {
     return set;
   }
 
+  /**
+   * The versions at a snapshot that `condition` (SQL over a version row `v`)
+   * picks, as and in the order `resolved` lists them, with `version_rowid`.
+   * SQLite checks each row where it is stored, so nothing else is read into
+   * memory. Null when it picks more than `limit`.
+   */
+  matching(snapshotId, condition, parameters, limit) {
+    const chain = this.chain(snapshotId);
+    const rows = this.db.prepare(`${INDEX_CHAIN}
+      SELECT ${VERSION_COLUMNS}, v.rowid AS version_rowid FROM chain
+      CROSS JOIN scientific_object_versions v ON v.snapshot_id = chain.snapshot_id
+      CROSS JOIN scientific_objects o ON o.id = v.object_id
+      WHERE ${condition} LIMIT ?`).all(snapshotId, ...parameters, limit + 1);
+    if (rows.length > limit) return null;
+    // Put in order here, so SQLite can stop as soon as there are too many.
+    rows.sort(compareResolved);
+    if (chain.size === 1 || !rows.length) return rows;
+    // An index nearer the snapshot may have replaced or removed what was picked.
+    const ids = JSON.stringify([...new Set(rows.map((row) => row.object_id))]);
+    const nearest = new Map();
+    for (const entry of this.db.prepare(`SELECT v.object_id, v.snapshot_id FROM json_each(?) picked
+      CROSS JOIN scientific_object_versions v ON v.object_id = picked.value
+      UNION ALL SELECT r.object_id, r.snapshot_id FROM json_each(?) picked
+      CROSS JOIN scientific_object_removals r ON r.object_id = picked.value`).iterate(ids, ids)) {
+      const depth = chain.get(entry.snapshot_id);
+      if (depth < (nearest.get(entry.object_id) ?? Infinity)) nearest.set(entry.object_id, depth);
+    }
+    return rows.filter((row) => chain.get(row.recorded_snapshot_id) === nearest.get(row.object_id));
+  }
+
   /** Where each object at a snapshot is, { object_id, project_id, path }, without reading its content. */
   locations(snapshotId) {
     const cached = this.sets.get(snapshotId);
@@ -272,7 +305,10 @@ export class ObjectVersionStore {
     // history dwarfs it, as after a large subfolder stopped being indexed.
     const candidates = this.db.prepare(`SELECT COUNT(*) AS count FROM scientific_objects
       WHERE project_id = ? AND object_type IN (${placeholders})`).get(snapshot.project_id, ...types).count;
-    const fromIndex = candidates * CANDIDATE_SHARE >= this.chainEntries(snapshotId);
+    // Counting those entries takes a while on a large index, and there are
+    // never fewer of them than objects, so most answers need only the objects.
+    const share = candidates * CANDIDATE_SHARE;
+    const fromIndex = share >= this.indexedCount(snapshotId) && share >= this.chainEntries(snapshotId);
     const query = `${INDEX_CHAIN},
       entries AS (${fromIndex ? `
         SELECT v.object_id, v.rowid AS version_rowid, chain.depth FROM chain
@@ -334,6 +370,48 @@ export class ObjectVersionStore {
     }
   }
 
+  /**
+   * The objects an index may hold differently from `baseId`, an index it
+   * resolves through, each with the rowid of its version here, or null when
+   * it is not here. Only the entries recorded since that index are read, and
+   * null is returned once there are more than `most`.
+   */
+  entriesSince(snapshotId, baseId, most = Infinity) {
+    const versions = this.db.prepare('SELECT object_id, rowid AS version_rowid FROM scientific_object_versions WHERE snapshot_id = ?');
+    const removals = this.db.prepare('SELECT object_id, NULL AS version_rowid FROM scientific_object_removals WHERE snapshot_id = ?');
+    const nearest = new Map();
+    for (const link of this.chain(snapshotId).keys()) {
+      if (link === baseId) break;
+      for (const entries of [versions, removals]) {
+        for (const { object_id: objectId, version_rowid: rowid } of entries.iterate(link)) {
+          if (!nearest.has(objectId)) nearest.set(objectId, rowid);
+          if (nearest.size > most) return null;
+        }
+      }
+    }
+    return nearest;
+  }
+
+  /**
+   * The rowid of the last version row a snapshot can resolve to. Rows added to
+   * it later (addAt) come after: SQLite gives out rowids again only from the
+   * end of the table, and a folder's rows go only with the folder.
+   */
+  lastRowid(snapshotId) {
+    const last = this.db.prepare('SELECT MAX(rowid) AS last FROM scientific_object_versions WHERE snapshot_id = ?');
+    return Math.max(0, ...[...this.chain(snapshotId).keys()].map((link) => last.get(link).last ?? 0));
+  }
+
+  /** The last `count` objects recorded at a snapshot, as [object id, rowid] (see addAt). */
+  lastRecorded(snapshotId, count) {
+    return this.db.prepare(`SELECT object_id, rowid AS version_rowid FROM scientific_object_versions
+      WHERE snapshot_id = ? ORDER BY rowid DESC LIMIT ?`).all(snapshotId, count).map((row) => [row.object_id, row.version_rowid]);
+  }
+
+  hasSnapshot(snapshotId) {
+    return this.db.prepare('SELECT 1 FROM snapshots WHERE id = ?').get(snapshotId) !== undefined;
+  }
+
   /** Version rows by rowid, as `resolved` returns them, for objects found in an index kept apart from their rows. */
   rowsByRowid(rowids) {
     if (!rowids.length) return [];
@@ -392,6 +470,14 @@ export class ObjectVersionStore {
     if (cached) return cached.rows.length;
     return this.db.prepare('SELECT object_count FROM snapshot_object_indexes WHERE snapshot_id = ?').get(snapshotId)?.object_count
       ?? this.count(snapshotId);
+  }
+
+  /**
+   * The same as the database has it now. The set in memory can lack objects
+   * another process added, so counts to be compared are all read from here.
+   */
+  recordedCount(snapshotId) {
+    return this.db.prepare('SELECT object_count FROM snapshot_object_indexes WHERE snapshot_id = ?').get(snapshotId)?.object_count ?? null;
   }
 
   /** The content hash of the file at `filePath` as of a snapshot, or null when it is absent there. */
@@ -750,7 +836,12 @@ export class ObjectVersionStore {
     const removed = this.db.prepare('SELECT 1 FROM scientific_object_removals WHERE snapshot_id = ? AND object_id = ?');
     const added = [];
     for (const entry of entries) {
-      if (this.nearestVersion(snapshotId, entry.object.id) || removed.get(snapshotId, entry.object.id)) continue;
+      // Asked of the database: another process may have recorded it since the rows held here were read.
+      if (this.versionRowidAt(snapshotId, entry.object.id) !== null) {
+        if (!this.nearestVersion(snapshotId, entry.object.id)) this.sets.delete(snapshotId);
+        continue;
+      }
+      if (removed.get(snapshotId, entry.object.id)) continue;
       insert.run(crypto.randomUUID(), entry.object.id, snapshotId, ...storedFields(entry.descriptor), now());
       added.push(entry);
     }

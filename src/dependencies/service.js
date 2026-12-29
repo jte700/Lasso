@@ -63,6 +63,8 @@ function installMethods(prototype, ...groups) {
 // About what one mapped source object takes in memory (label, search text,
 // metadata), for the shared cache budget.
 const MAPPED_OBJECT_BYTES = 1_200;
+// The same with the form it is retrieved by, which is kept beside it (indexed-search.js).
+const RETRIEVED_OBJECT_BYTES = 1_800;
 
 export class PredictiveProvenanceService {
   constructor(timeline, rfi = null) {
@@ -90,12 +92,16 @@ export class PredictiveProvenanceService {
     // objects read back for the suggestions just offered, and the index on
     // disk, which a launch reads instead of every version row.
     this.searchIndexCache = new BoundedCache({ maxEntries: 512, budget, bytes: (index) => index.bytes });
-    this.indexedObjectCache = new BoundedCache({ maxEntries: 12_000, budget, bytes: () => MAPPED_OBJECT_BYTES });
+    this.indexedObjectCache = new BoundedCache({ maxEntries: 12_000, budget, bytes: () => RETRIEVED_OBJECT_BYTES });
     this.largeSnapshots = new BoundedCache({ maxEntries: 2_048 });
     this.searchIndexStore = new SearchIndexStore(path.join(timeline.config.dataDir, 'derived', 'search-index'));
+    // A mark for each snapshot whose search index was dropped, new each time, so one being made in steps can tell.
+    this.searchIndexForgets = new BoundedCache({ maxEntries: 2_048 });
     // Whether an object has values below it, kept with the retrieval objects
     // it was worked out from, so it goes when they are read again.
     this.narrowingCache = new WeakMap();
+    // Which tables are data dictionaries, kept the same way.
+    this.dictionaryTables = new WeakMap();
     // Raw descriptors are cached before dictionary enrichment. Changing a
     // dictionary must still update unchanged source files in the next snapshot.
     // A workbook sheet's objects by its part signature, so an edit to one sheet reads only that sheet.

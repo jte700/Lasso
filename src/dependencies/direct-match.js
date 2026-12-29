@@ -86,11 +86,33 @@ function strings(value, output = [], depth = 0) {
  * @returns {string[]}
  */
 export function ownWordKeys(object, offeredText = '') {
+  return textKeys(ownText(object, offeredText));
+}
+
+function ownText(object, offeredText) {
   const metadata = object.metadata ?? {};
-  const text = WHOLE_FILE_TYPES.has(object.objectType) && !object.anchor ? `${object.label} ${offeredText}`
+  return WHOLE_FILE_TYPES.has(object.objectType) && !object.anchor ? `${object.label} ${offeredText}`
     : [object.label, object.valueText, offeredText, ...CONTENT_METADATA_KEYS.flatMap((key) => strings(metadata[key]))].join(' ');
-  // "not" in a source is never the "not" of a typed "notes".
-  return [...new Set(words(text).filter((word) => !FUNCTION_WORDS.has(word)).map(matchKey))];
+}
+
+// "not" in a source is never the "not" of a typed "notes".
+const textKeys = (text) => [...new Set(words(text).filter((word) => !FUNCTION_WORDS.has(word)).map(matchKey))];
+
+/**
+ * Whether all of `keys` are among an object's own words (ownWordKeys). A key
+ * is how its word begins, but for the "y" that "studies" is given, so an
+ * object without those letters is passed over without reading its words.
+ * @param {Parameters<typeof ownWordKeys>[0]} object
+ * @param {string} offeredText
+ * @param {string[]} keys
+ * @returns {boolean}
+ */
+export function hasOwnWords(object, offeredText, keys) {
+  const text = ownText(object, offeredText);
+  const letters = text.toLowerCase();
+  if (!keys.every((key) => letters.includes(key.replace(/y$/, '')))) return false;
+  const own = textKeys(text);
+  return keys.every((key) => own.includes(key));
 }
 
 /**
