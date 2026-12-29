@@ -30,7 +30,7 @@ export const MAX_CHUNK_ROWS = 1_024;
 const VARINT_BASE = 128;
 // Pages the write-ahead log holds before it is folded into the index. At
 // SQLite's default of 1,000 nearly every commit of a table's rows stopped to
-// do that. Once folded, the file is cut back to the size limit in db.js.
+// do that. The next write after that cuts the file back to the limit in db.js.
 const CHECKPOINT_PAGES = 16_384;
 
 const SCHEMA = `
