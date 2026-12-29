@@ -691,9 +691,10 @@ export class ObjectVersionStore {
   /**
    * The part of an index that one built on it can change, as a resolved set:
    * the objects of `entries`, and every object in a file outside
-   * `carriedPaths`. Null when that is much of the index, which is then
-   * quicker to read whole. An index holds objects only in files its snapshot
-   * lists, so files deleted or renamed before it are not looked at again.
+   * `carriedPaths`. Null when no file was carried over, or when that is much
+   * of the index, which is then quicker to read whole. An index holds objects
+   * only in files its snapshot lists, so files deleted or renamed before it
+   * are not looked at again.
    */
   changedFrom(snapshotId, objectCount, entries, carriedPaths) {
     const most = Math.floor(objectCount / CHANGED_SHARE);
