@@ -4,7 +4,9 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { createApplication } from '../src/server.js';
@@ -337,30 +339,33 @@ test('a PDF whose reading ran out of time is read again by a worker, once', asyn
 });
 
 /** A stand-in for the Mac's reader: it answers with the line's own path, or misbehaves by name. */
-function fakeReader(serves = true, startsAfter = 0) {
+function fakeReader(serves = true) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-pdf-reader-'));
   removeAtExit(directory);
   const starts = path.join(directory, 'starts');
+  // While this file is there, a reader started takes too long to say it is ready.
+  const slow = path.join(directory, 'slow');
   const executable = path.join(directory, 'reader');
   fs.writeFileSync(executable, `#!${process.execPath}
 const fs = require('node:fs');
 fs.appendFileSync(${JSON.stringify(starts)}, 'x');
 if (!${serves}) { process.stdout.write('{"error":"could not open"}'); process.exitCode = 2; return; }
-const first = fs.readFileSync(${JSON.stringify(starts)}, 'utf8').length === 1;
-setTimeout(() => process.stdout.write('{"serving":true}\\n'), first ? ${startsAfter} : 0);
+if (fs.existsSync(${JSON.stringify(slow)})) { setTimeout(() => {}, 60_000); return; }
+process.stdout.write('{"serving":true}\\n');
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
   if (line === 'crash') process.exit(1);
   if (line === 'hang') return;
   if (line === 'long') { process.stdout.write('x'.repeat(5000)); return; }
   if (line === 'long line') { process.stdout.write('x'.repeat(5000) + '\\n'); return; }
-  const answer = Buffer.from(JSON.stringify({ path: line }) + '\\n');
+  if (line === '/stray.pdf') process.stdout.write('PDFKit has something to say\\n');
+  const answer = Buffer.from(line + '\\t' + JSON.stringify({ path: line }) + '\\n');
   const cut = answer.length >> 1;
   process.stdout.write(answer.subarray(0, cut));
   setTimeout(() => process.stdout.write(answer.subarray(cut)), 5);
 }).on('close', () => process.exit(0));
 `, { mode: 0o755 });
   const ask = (input, { pageLimit = 80, ...limits } = {}) => servedLayout(executable, input, pageLimit, { timeoutMs: 10_000, maxOutput: 1000, ...limits });
-  return { ask, starts: () => fs.readFileSync(starts, 'utf8').length };
+  return { ask, slow, starts: () => fs.readFileSync(starts, 'utf8').length };
 }
 
 const posix = { skip: process.platform === 'win32' };
@@ -403,12 +408,48 @@ test('a reader built before it could stay started is asked once, then left to th
 });
 
 test('a reader too slow to start once is asked again, and another page limit starts another', posix, async () => {
-  const { ask, starts } = fakeReader(true, 5_000);
+  const { ask, starts, slow } = fakeReader();
+  fs.writeFileSync(slow, '');
   assert.match((await ask('/slow.pdf', { timeoutMs: 300 })).error.message, /ETIMEDOUT/);
+  // Long enough for the stopped one to be seen to end.
   await new Promise((resolve) => { setTimeout(resolve, 200); });
+  fs.rmSync(slow);
   assert.deepEqual(JSON.parse((await ask('/next.pdf')).stdout), { path: '/next.pdf' });
-  assert.equal(starts(), 2);
+  const before = starts();
   assert.deepEqual(JSON.parse((await ask('/short.pdf', { pageLimit: 10 })).stdout), { path: '/short.pdf' });
-  assert.equal(starts(), 3);
+  assert.equal(starts(), before + 1);
   stopReader();
+});
+
+test('a line the reader was not asked for never puts one PDF\'s answer on another', posix, async () => {
+  const { ask } = fakeReader();
+  assert.deepEqual(JSON.parse((await ask('/first.pdf')).stdout), { path: '/first.pdf' });
+  assert.equal(await ask('/stray.pdf'), null);
+  for (const input of ['/next.pdf', '/last.pdf']) assert.deepEqual(JSON.parse((await ask(input)).stdout), { path: input });
+  stopReader();
+});
+
+test('a reader is replaced after enough PDFs, between two of them', posix, async () => {
+  const { ask, starts } = fakeReader();
+  for (let index = 0; index < 201; index += 1) {
+    assert.deepEqual(JSON.parse((await ask(`/${index}.pdf`)).stdout), { path: `/${index}.pdf` });
+  }
+  assert.equal(starts(), 2);
+  stopReader();
+});
+
+test('a PDF the Mac\'s reader ran out of time on says so, though another reader read it', { skip: process.platform !== 'darwin' }, (t) => {
+  const bytes = linesPdf(['The ferry leaves at noon on Sundays.']);
+  const { spawnSync } = childProcess;
+  t.mock.method(childProcess, 'spawnSync', (command, ...rest) => (command === process.execPath ? spawnSync(command, ...rest)
+    : { error: new Error('spawnSync reader ETIMEDOUT') }));
+  syncBuiltinESMExports();
+  let kept = null;
+  const drawing = extractDrawingDocument(bytes);
+  t.mock.restoreAll();
+  syncBuiltinESMExports();
+  assert.notEqual(drawing.status, 'error', 'the reader that needs no helper read it');
+  objectsFromFile({ projectFileId: 'f', path: 'ferry.pdf', fileType: 'pdf', contentHash: 'h' }, bytes, () => {}, { drawing, keepText: (text) => { kept = text; } });
+  assert.match(kept.all, /leaves at noon/);
+  assert.equal(kept.timedOut, true);
 });

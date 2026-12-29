@@ -193,7 +193,8 @@ function textPassageDescriptors(file, text, parentMetadata, outline = null) {
  * `drawing` a PDF's layout when it was already read. `keepText` is given the
  * PDF's text as search asks for it, so nothing has to read the PDF again:
  * `{ all, pages, failed, timedOut }`, whole, by page for a drawing (null
- * otherwise), whether the reading failed, and whether for lack of time.
+ * otherwise), whether the reading failed, and whether the Mac's reader ran out
+ * of time, which another reader's text may have stood in for.
  */
 export function objectsFromFile(file, buffer, report = () => {}, { slideCache = null, drawing: known = null, keepText = null } = {}) {
   const objects = [];
@@ -212,9 +213,8 @@ export function objectsFromFile(file, buffer, report = () => {}, { slideCache = 
       pdfLayout = drawing;
       syntaxPages = pdfSyntaxPages(buffer);
       if (keepText || !drawing.isDrawing) pdfText = extractPdfFullText(buffer, { layout: drawing, syntaxPages });
-      const failed = drawing.status === 'error';
-      keepText?.({ all: pdfText, pages: drawing.isDrawing ? pagesText(drawing.pages) : null, failed,
-        timedOut: failed && drawing.warnings.some((warning) => warning.includes('ETIMEDOUT')) });
+      keepText?.({ all: pdfText, pages: drawing.isDrawing ? pagesText(drawing.pages) : null, failed: drawing.status === 'error',
+        timedOut: drawing.warnings.some((warning) => warning.includes('ETIMEDOUT')) });
     }
     if (drawing.isDrawing) return [
       ...descriptors.map(objectDescriptor),

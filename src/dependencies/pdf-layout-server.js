@@ -13,6 +13,8 @@ import { spawn } from 'node:child_process';
 // reader has ended before its worker is stopped.
 const IDLE_MS = 1_500;
 const NEWLINE = 0x0a;
+// PDFKit keeps a little of each PDF it reads, so a reader is replaced now and then.
+const MAX_ANSWERS = 200;
 
 let reader = null;
 // A reader from before `--serve`, by path: it takes the word for a PDF's path.
@@ -20,7 +22,7 @@ const cannotServe = new Set();
 
 function startReader(executable, pageLimit) {
   const child = spawn(executable, ['--serve', String(pageLimit)], { stdio: ['pipe', 'pipe', 'ignore'] });
-  const started = { child, executable, pageLimit, chunks: [], bytes: 0, serving: false, stopped: false, ask: null, idle: null };
+  const started = { child, executable, pageLimit, chunks: [], bytes: 0, serving: false, stopped: false, answers: 0, ask: null, idle: null };
   const finish = (answer) => {
     const { ask } = started;
     started.ask = null;
@@ -33,6 +35,9 @@ function startReader(executable, pageLimit) {
     child.kill('SIGKILL');
     finish(null);
   };
+  // Out of file handles or memory: a later PDF may start one. There are no streams then.
+  child.on('error', started.stop);
+  if (!child.stdout) return null;
   child.stdout.on('data', (chunk) => {
     let rest = chunk;
     for (let end = rest.indexOf(NEWLINE); end >= 0; end = rest.indexOf(NEWLINE)) {
@@ -54,7 +59,6 @@ function startReader(executable, pageLimit) {
     if (!started.serving && !started.stopped) cannotServe.add(executable);
     started.stop();
   };
-  child.on('error', ended);
   child.on('close', ended);
   child.stdin.on('error', () => { /* `close` says so too */ });
   return started;
@@ -69,6 +73,7 @@ export function servedLayout(executable, input, pageLimit, { timeoutMs, maxOutpu
   if (cannotServe.has(executable) || reader?.ask || /[\r\n]/.test(input)) return Promise.resolve(null);
   if (reader && (reader.executable !== executable || reader.pageLimit !== pageLimit)) stopReader();
   reader ??= startReader(executable, pageLimit);
+  if (!reader) return Promise.resolve(null);
   const asked = reader;
   asked.maxOutput = maxOutput;
   clearTimeout(asked.idle);
@@ -81,8 +86,13 @@ export function servedLayout(executable, input, pageLimit, { timeoutMs, maxOutpu
     }, timeoutMs);
     asked.ask = (line) => {
       clearTimeout(limit);
-      if (line !== null) asked.idle = setTimeout(stopReader, IDLE_MS);
-      resolve(line === null ? null : { stdout: line, status: 0 });
+      if (line === null) return resolve(null);
+      // Each answer names its PDF. One out of step would give a PDF another's text.
+      if (!line.startsWith(`${input}\t`)) { asked.stop(); return resolve(null); }
+      asked.answers += 1;
+      if (asked.answers >= MAX_ANSWERS) stopReader();
+      else asked.idle = setTimeout(stopReader, IDLE_MS);
+      return resolve({ stdout: line.slice(input.length + 1), status: 0 });
     };
     asked.child.stdin.write(`${input}\n`);
   });

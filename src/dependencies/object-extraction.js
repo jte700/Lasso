@@ -314,8 +314,9 @@ export const objectExtractionMethods = {
    * Keeps the text a reading of a PDF gave, for search, which asks for it
    * right after the folder is indexed. A reading that failed, such as a locked
    * or damaged PDF's, is held in memory only: it is not read again on this
-   * thread now, but is by the next launch. One that ran out of time (`timedOut`)
-   * is not held, so a worker tries it again right after (pdfTextSteps).
+   * thread now, but is by the next launch. When the Mac's reader ran out of
+   * time (`timedOut`), nothing is kept, and a worker reads it again right after
+   * (pdfTextSteps).
    */
   keepPdfText(contentHash, text) {
     if (text.timedOut) return;
