@@ -95,6 +95,8 @@ export class PredictiveProvenanceService {
     this.indexedObjectCache = new BoundedCache({ maxEntries: 12_000, budget, bytes: () => RETRIEVED_OBJECT_BYTES });
     this.largeSnapshots = new BoundedCache({ maxEntries: 2_048 });
     this.searchIndexStore = new SearchIndexStore(path.join(timeline.config.dataDir, 'derived', 'search-index'));
+    // A mark for each snapshot whose search index was dropped, new each time, so one being made in steps can tell.
+    this.searchIndexForgets = new BoundedCache({ maxEntries: 2_048 });
     // Whether an object has values below it, kept with the retrieval objects
     // it was worked out from, so it goes when they are read again.
     this.narrowingCache = new WeakMap();
