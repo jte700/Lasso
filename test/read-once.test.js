@@ -127,6 +127,26 @@ test("a folder's own suggestions read its record and its rules once", async () =
   assert.deepEqual(perFolder.get(workshop.id), ['readProject', 'suppressedPathPrefixes']);
 });
 
+test('a folder asked whether it names the next subject reads its record once', async () => {
+  const { app, orchard, workshop } = await library();
+  const [pumps] = offered(await ask(app, 'The irrigation pumps', { onlyProjectId: orchard.id }));
+  const pendingDependencies = [{ projectId: pumps.projectId, blockIndex: 0, start: 4, end: 20,
+    sourceObjectId: pumps.id, sourceSnapshotId: pumps.snapshotId }];
+  let reads = 0;
+  const { readProject } = app.timeline;
+  app.timeline.readProject = function counted(...input) { reads += 1; return readProject.apply(this, input); };
+  const { namesSubjectAfterJoiner } = app.dependencies;
+  const perFolder = new Map();
+  app.dependencies.namesSubjectAfterJoiner = function counted(projectId, ...input) {
+    reads = 0;
+    const named = namesSubjectAfterJoiner.call(this, projectId, ...input);
+    perFolder.set(projectId, reads);
+    return named;
+  };
+  await ask(app, 'The Irrigation pumps cost 8000 and the lathe service', { pendingDependencies });
+  assert.equal(perFolder.get(workshop.id), 1);
+});
+
 test('a change another process makes is in the next key', async () => {
   const { app, dataDir, roots, orchard, workshop } = await library();
   const value = async () => offered(await ask(app, 'Harvest labour was ', { onlyProjectId: orchard.id }));
