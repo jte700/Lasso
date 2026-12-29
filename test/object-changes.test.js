@@ -392,7 +392,7 @@ test('A store from before change records upgrades cleanly', () => {
     assert.deepEqual(columns, ['snapshot_id', 'object_id', 'kind', 'before_version_id', 'after_version_id']);
     const table = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'object_changes'").get().sql;
     assert.match(table, /WITHOUT ROWID/i);
-    assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'object_changes_snapshot_idx'").get());
+    assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'object_changes_snapshot_kind_idx'").get());
     assert.ok(db.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get(CHANGE_RECORDS_MIGRATION));
     assert.throws(() => db.prepare(`INSERT INTO object_changes(snapshot_id, object_id, kind) VALUES ('s', 'o', 'renamed')`).run(),
       /CHECK constraint/);
