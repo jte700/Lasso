@@ -22,7 +22,12 @@ import { measuredPartWords } from './variable-match.js';
 import { isPassageExcerpt } from './workspace-completion.js';
 import { retrievalFeatures, retrievalObject } from './workspace-retrieval.js';
 
-/** Bumped when what the index holds changes, so a kept file from before is built again. */
+/**
+ * Bumped when what the index holds changes, so a kept file from before is
+ * built again. That includes how an object's words, name or number are read:
+ * a save changes only its own objects' entries and carries the rest forward
+ * (succeedingSteps), so entries read the old way would otherwise stay.
+ */
 export const SEARCH_INDEX_VERSION = 2;
 
 /** Types by number, in the order `resolved` sorts their names. */
@@ -33,6 +38,12 @@ export const typeCode = (name) => TYPE_CODES.get(name) ?? -1;
 export const FLAG = Object.freeze({
   RETRIEVABLE: 1, IDENTIFIER: 2, DICTIONARY: 4, ROW_COUNT: 8, WHOLE_PDF: 16, WHOLE_FILE: 32,
 });
+
+/** The order `resolved` lists version rows in, which positions follow. */
+export function compareIndexed(left, right) {
+  return typeCode(left.object_type) - typeCode(right.object_type) || compareText(left.label, right.label)
+    || left.object_rowid - right.object_rowid;
+}
 
 /** How a key of the `keys` column is told apart: a variable or column name, or a row's name. */
 export const variableKeyOf = (key) => `v:${key}`;
@@ -71,6 +82,17 @@ export class Postings {
   }
 
   get bytes() { return this.offsets.byteLength + this.positions.byteLength + stringBytes(this.tokens); }
+}
+
+/** The positions of the entries with each name, ascending, and where each name's begin. */
+function positionsByName(nameOf, count) {
+  const nameOffsets = new Int32Array(count + 1);
+  for (const id of nameOf) if (id >= 0) nameOffsets[id + 1] += 1;
+  for (let id = 0; id < count; id += 1) nameOffsets[id + 1] += nameOffsets[id];
+  const next = nameOffsets.slice(0, count);
+  const namePositions = new Int32Array(nameOffsets[count]);
+  nameOf.forEach((id, position) => { if (id >= 0) namePositions[next[id]++] = position; });
+  return { nameOffsets, namePositions };
 }
 
 /** Each entry's tokens as they are read, before entries have their positions. */
@@ -282,12 +304,7 @@ export class SearchIndexBuilder {
       return out;
     };
     const nameOf = column(Int32Array, this.nameOf);
-    const nameOffsets = new Int32Array(this.variables.length + 1);
-    for (const id of nameOf) if (id >= 0) nameOffsets[id + 1] += 1;
-    for (let id = 0; id < this.variables.length; id += 1) nameOffsets[id + 1] += nameOffsets[id];
-    const next = nameOffsets.slice(0, this.variables.length);
-    const namePositions = new Int32Array(nameOffsets[this.variables.length]);
-    nameOf.forEach((id, position) => { if (id >= 0) namePositions[next[id]++] = position; });
+    const { nameOffsets, namePositions } = positionsByName(nameOf, this.variables.length);
     yield;
     const positionOfEntry = new Int32Array(order.length);
     order.forEach((entry, position) => { positionOfEntry[entry] = position; });
@@ -308,4 +325,111 @@ export class SearchIndexBuilder {
       own, text, keys,
     });
   }
+}
+
+/**
+ * The strings two indexes use, each once: those of `base` marked in `used`,
+ * then those only `fresh` has, with the number each index's strings now have.
+ * One nothing uses any more is left out, as a new build would never meet it.
+ */
+function mergedStrings(base, used, fresh) {
+  const strings = [];
+  const fromBase = new Int32Array(base.length).fill(-1);
+  base.forEach((text, id) => { if (used[id]) fromBase[id] = strings.push(text) - 1; });
+  const ids = new Map(strings.map((text, id) => [text, id]));
+  const fromFresh = Int32Array.from(fresh, (text) => ids.get(text) ?? strings.push(text) - 1);
+  return { strings, fromBase, fromFresh };
+}
+
+/** Two indexes' postings as one, given the position each entry now has (-1 for one that is gone). */
+function mergedPostings(base, basePositions, fresh, freshPositions) {
+  const kept = new Int32Array(base.tokens.length);
+  for (let id = 0; id < kept.length; id += 1) {
+    for (let at = base.offsets[id]; at < base.offsets[id + 1]; at += 1) if (basePositions[base.positions[at]] >= 0) kept[id] += 1;
+  }
+  const { strings, fromBase, fromFresh } = mergedStrings(base.tokens, kept, fresh.tokens);
+  const offsets = new Int32Array(strings.length + 1);
+  fromBase.forEach((token, id) => { if (token >= 0) offsets[token + 1] += kept[id]; });
+  fromFresh.forEach((token, id) => { offsets[token + 1] += fresh.offsets[id + 1] - fresh.offsets[id]; });
+  for (let token = 0; token < strings.length; token += 1) offsets[token + 1] += offsets[token];
+  const positions = new Int32Array(offsets[strings.length]);
+  const next = offsets.slice(0, strings.length);
+  fromBase.forEach((token, id) => {
+    if (token < 0) return;
+    for (let at = base.offsets[id]; at < base.offsets[id + 1]; at += 1) {
+      const position = basePositions[base.positions[at]];
+      if (position >= 0) positions[next[token]++] = position;
+    }
+  });
+  fromFresh.forEach((token, id) => {
+    // Merged from the end, so the positions already there move only once.
+    let left = next[token] - 1;
+    let at = offsets[token + 1] - 1;
+    for (let right = fresh.offsets[id + 1] - 1; right >= fresh.offsets[id]; at -= 1) {
+      const position = freshPositions[fresh.positions[right]];
+      if (left >= offsets[token] && positions[left] > position) positions[at] = positions[left--];
+      else { positions[at] = position; right -= 1; }
+    }
+  });
+  return new Postings(strings, offsets, positions);
+}
+
+/**
+ * The index of a snapshot whose objects are mostly those of `base`, an
+ * earlier snapshot's index, in steps: `base` without the version rows in
+ * `gone`, and with the objects of `fresh`, an index of only the new ones.
+ * `before[position]` is the position in `base` each of those comes before.
+ * It holds what building the snapshot's index from every row would, though
+ * its strings may be numbered in another order.
+ */
+export function* succeedingSteps(base, gone, fresh, before, identity) {
+  const basePositions = new Int32Array(base.count);
+  const freshPositions = new Int32Array(fresh.count);
+  let count = 0;
+  let next = 0;
+  for (let position = 0; position <= base.count; position += 1) {
+    while (next < fresh.count && before[next] === position) freshPositions[next++] = count++;
+    if (position < base.count) basePositions[position] = gone.has(base.rowids[position]) ? -1 : count++;
+  }
+  const column = (name, baseIds = null, freshIds = null) => {
+    const out = new base[name].constructor(count);
+    const fill = (values, positions, ids) => {
+      for (let entry = 0; entry < values.length; entry += 1) {
+        const value = values[entry];
+        if (positions[entry] >= 0) out[positions[entry]] = ids && value >= 0 ? ids[value] : value;
+      }
+    };
+    fill(base[name], basePositions, baseIds);
+    fill(fresh[name], freshPositions, freshIds);
+    return out;
+  };
+  const usedIn = (name, strings) => {
+    const used = new Uint8Array(strings.length);
+    base[name].forEach((id, position) => { if (id >= 0 && basePositions[position] >= 0) used[id] = 1; });
+    return used;
+  };
+  const paths = mergedStrings(base.paths, usedIn('pathOf', base.paths), fresh.paths);
+  const pathWords = new Array(paths.strings.length);
+  paths.fromBase.forEach((id, from) => { if (id >= 0) pathWords[id] = base.pathWords[from]; });
+  paths.fromFresh.forEach((id, from) => { pathWords[id] = fresh.pathWords[from]; });
+  const variables = mergedStrings(base.variables, usedIn('nameOf', base.variables), fresh.variables);
+  const nameOf = column('nameOf', variables.fromBase, variables.fromFresh);
+  yield;
+  const own = mergedPostings(base.own, basePositions, fresh.own, freshPositions);
+  yield;
+  const text = mergedPostings(base.text, basePositions, fresh.text, freshPositions);
+  yield;
+  const keys = mergedPostings(base.keys, basePositions, fresh.keys, freshPositions);
+  yield;
+  return new SnapshotSearchIndex({
+    ...identity,
+    rowids: column('rowids'), typeOf: column('typeOf'), pathOf: column('pathOf', paths.fromBase, paths.fromFresh),
+    flags: column('flags'), numberOf: column('numberOf'), nameOf,
+    ...positionsByName(nameOf, variables.strings.length),
+    paths: paths.strings, pathWords, variables: variables.strings,
+    parts: [...base.parts.map(({ position, part }) => ({ position: basePositions[position], part })),
+      ...fresh.parts.map(({ position, part }) => ({ position: freshPositions[position], part }))]
+      .filter(({ position }) => position >= 0).sort((left, right) => left.position - right.position),
+    own, text, keys,
+  });
 }

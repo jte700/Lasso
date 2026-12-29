@@ -64,7 +64,8 @@ function cannotVerify(question, reason, hints = []) {
 /** Resolves the subject of a question, or explains why it could not. */
 function subjectOf(context, subject, kind = null) {
   if (!subject) return { error: 'The question does not name a dependency or source.' };
-  const resolution = context.graph.resolve(context.projectId, subject);
+  const among = context.graph.objectsLike(context.projectId, subject);
+  const resolution = context.graph.resolve(context.projectId, subject, { near: false, among });
   if (resolution.status === 'RESOLVED') return { object: resolution.object };
   if (resolution.status === 'AMBIGUOUS') {
     return {
@@ -74,7 +75,7 @@ function subjectOf(context, subject, kind = null) {
   }
   // A question may describe a value rather than name it. One clearly best
   // search hit is accepted; a tie is not.
-  let matches = context.graph.search(context.projectId, subject, { limit: 12, maxPerFile: 4 });
+  let matches = context.graph.search(context.projectId, subject, { limit: 12, maxPerFile: 4, among });
   // A whole document is not the value of anything. Its passages may be.
   if (kind === 'VALUE_OF') {
     matches = matches.filter(({ object }) => !['PAPER', 'DOCUMENT'].includes(object.objectType) || isPassage(object));

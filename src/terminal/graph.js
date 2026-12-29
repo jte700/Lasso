@@ -18,14 +18,19 @@ import { BlobReleasedError } from '../history/errors.js';
 import { runSliced, runSync } from '../history/work.js';
 import { NEWEST_VERSION, readChangedObjects } from './changed-objects.js';
 import { extractSpreadsheetTables } from '../dependencies/document-extraction.js';
-import { directRecommendationMatch } from '../dependencies/ranking.js';
+import { directMatcher } from '../dependencies/ranking.js';
 import { drawingContext } from '../dependencies/drawing-objects.js';
+import { possibleMatches } from './possible-matches.js';
 import {
   canonicalAddress, dependencyName, describeObject, slug, sourceDirectory, sourceFileName, sourceLocator,
 } from './names.js';
 
 /** Objects that are containers rather than addressable values. */
 const CONTAINER_TYPES = new Set(['DATASET', 'DOCUMENT', 'TABLE', 'CODE_BLOCK', 'DRAWING']);
+
+// A query that could match more of a folder than this is answered from the
+// list of all its objects, which is then kept for the next one.
+const MATCHES_SHARE = 1 / 3;
 
 /** Every version one folder recorded, as value history reads it. */
 const FOLDER_HISTORY = 'o.project_id = ?';
@@ -57,7 +62,8 @@ function termMatcher(term) {
   const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const whole = new RegExp(`(?:^|[^a-z0-9])${escaped}(?:s|es)?(?![a-z0-9])`);
   const prefix = term.length >= 4 ? new RegExp(`(?:^|[^a-z0-9])${escaped}`) : null;
-  return (haystack) => whole.test(haystack) ? 1 : prefix?.test(haystack) ? 0.5 : 0;
+  // Most sources do not hold the term at all, which is quicker to see plainly.
+  return (haystack) => !haystack.includes(term) ? 0 : whole.test(haystack) ? 1 : prefix?.test(haystack) ? 0.5 : 0;
 }
 
 function normalizeQueryName(value) {
@@ -154,35 +160,74 @@ export class DependencyGraph {
       ownObjects = this.dependencies.objectsAt(projectId, target).map(namedObject);
       this.namedObjectCache.set(target, ownObjects);
     }
-    // Sources remain in their owning version chain. A destination needs the
-    // sources it references for trace/update/unlink without importing their
-    // complete corpus or confusing equal paths from different roots.
-    const foreign = new Map();
+    const foreignKey = this.foreignKey(projectId, target, snapshotId);
+    if (!foreignKey) return ownObjects;
+    const combined = this.namedObjectCache.get(foreignKey);
+    if (combined) return combined;
+    const foreign = this.foreignSources(projectId, snapshotId);
+    const objects = foreign.length ? [...ownObjects, ...foreign] : ownObjects;
+    this.namedObjectCache.set(foreignKey, objects);
+    return objects;
+  }
+
+  /**
+   * The objects at a snapshot that `query` could match, in the order
+   * `namedObjects` lists them. When that list is not already in memory they
+   * are looked up in the database instead, and no list of them is kept.
+   */
+  objectsLike(projectId, query, snapshotId = null) {
+    return this.objectsWhere(projectId, possibleMatches(query), snapshotId);
+  }
+
+  /** Every object that says what kind of measurement it holds ("area", "pipe_length"), and perhaps others. */
+  measurementObjects(projectId) {
+    return this.objectsWhere(projectId, { condition: `instr(v.metadata_json, '"kind":')`, parameters: [] });
+  }
+
+  /** The objects `possible` picks, looked up unless the whole list is in memory or it picks much of it. */
+  objectsWhere(projectId, possible, snapshotId = null) {
+    const target = snapshotId ?? this.currentSnapshotId(projectId);
+    const found = possible && !this.namedObjectCache.get(target)
+      && this.dependencies.objectsMatching(projectId, target, possible, MATCHES_SHARE);
+    return found ? [...found.map(namedObject), ...this.foreignSources(projectId, snapshotId)]
+      : this.namedObjects(projectId, snapshotId);
+  }
+
+  foreignDependencies(projectId, target) {
     let foreignDependencies = this.foreignDependencyCache.get(target);
     if (!foreignDependencies) {
       foreignDependencies = this.dependencies.currentDependencies(projectId, { snapshotId: target })
         .filter((dependency) => dependency.source.projectId !== projectId);
       this.foreignDependencyCache.set(target, foreignDependencies);
     }
-    if (!foreignDependencies.length) return ownObjects;
-    const sourceHeads = new Map();
-    for (const dependency of foreignDependencies) {
-      const ownerId = this.dependencies.sourceProjectId(dependency.source);
-      if (!sourceHeads.has(ownerId)) sourceHeads.set(ownerId, this.currentSnapshotId(ownerId));
-    }
-    const foreignKey = `${target}|${snapshotId ? 'historical' : [...sourceHeads.values()].join('|')}`;
-    const combined = this.namedObjectCache.get(foreignKey);
-    if (combined) return combined;
-    for (const dependency of foreignDependencies) {
+    return foreignDependencies;
+  }
+
+  /** What a list with its foreign sources is kept by: their folders' current snapshots. Null when it has none. */
+  foreignKey(projectId, target, snapshotId) {
+    const owners = new Set(this.foreignDependencies(projectId, target)
+      .map((dependency) => this.dependencies.sourceProjectId(dependency.source)));
+    if (!owners.size) return null;
+    return `${target}|${snapshotId ? 'historical' : [...owners].map((ownerId) => this.currentSnapshotId(ownerId)).join('|')}`;
+  }
+
+  /**
+   * Sources remain in their owning version chain. A destination needs the
+   * sources it references for trace/update/unlink without importing their
+   * complete corpus or confusing equal paths from different roots. `wanted`
+   * says which are read.
+   */
+  foreignSources(projectId, snapshotId = null, wanted = () => true) {
+    const foreign = new Map();
+    for (const dependency of this.foreignDependencies(projectId, snapshotId ?? this.currentSnapshotId(projectId))) {
+      if (!wanted(dependency.source)) continue;
       const ownerId = this.dependencies.sourceProjectId(dependency.source);
       if (!ownerId || ownerId === projectId || foreign.has(dependency.source.id)) continue;
-      const sourceSnapshotId = snapshotId ? dependency.source.snapshotId : sourceHeads.get(ownerId);
+      const sourceSnapshotId = snapshotId ? dependency.source.snapshotId : this.currentSnapshotId(ownerId);
       const current = this.dependencies.objectAt(ownerId, sourceSnapshotId, dependency.source.id);
       foreign.set(dependency.source.id, current ?? { ...dependency.source, currentSourceAvailable: false });
     }
-    const objects = foreign.size ? [...ownObjects, ...[...foreign.values()].map(namedObject)] : ownObjects;
-    this.namedObjectCache.set(foreignKey, objects);
-    return objects;
+    return [...foreign.values()].map(namedObject);
   }
 
   /** Addressable objects only — containers are reachable through `impact`. */
@@ -192,7 +237,15 @@ export class DependencyGraph {
   }
 
   objectByKey(projectId, objectKey, snapshotId = null) {
-    return this.namedObjects(projectId, snapshotId).find((object) => object.objectKey === objectKey) ?? null;
+    const keyed = { condition: 'v.object_id = (SELECT id FROM scientific_objects WHERE project_id = ? AND object_key = ?)',
+      parameters: [projectId, objectKey] };
+    const same = (object) => object.objectKey === objectKey;
+    const target = snapshotId ?? this.currentSnapshotId(projectId);
+    // The folder's own first: only a key it does not have can be a source linked from another folder.
+    const own = this.namedObjectCache.get(target)
+      ?? this.dependencies.objectsMatching(projectId, target, keyed, MATCHES_SHARE)?.map(namedObject)
+      ?? this.namedObjects(projectId, snapshotId);
+    return own.find(same) ?? this.foreignSources(projectId, snapshotId, same)[0] ?? null;
   }
 
   objectById(projectId, objectId, snapshotId = null) {
@@ -204,10 +257,8 @@ export class DependencyGraph {
     }
     const direct = this.dependencies.objectAt(projectId, target, objectId);
     if (direct) return namedObject(direct);
-    // Fall back to foreign linked sources only when the project has them.
-    const foreign = this.foreignDependencyCache.get(target);
-    if (foreign && !foreign.length) return null;
-    return this.namedObjects(projectId, snapshotId).find((object) => object.id === objectId) ?? null;
+    // It may still be a source linked from another folder.
+    return this.foreignSources(projectId, snapshotId, (source) => source.id === objectId)[0] ?? null;
   }
 
   suggestionFilter(projectId, options = {}) {
@@ -282,10 +333,11 @@ export class DependencyGraph {
     const contextTerms = tokens(options.context);
     const alias = raw ? this.aliases?.find(projectId, raw) : null;
     const aliasObject = alias ? this.objectByKey(projectId, alias.objectKey, options.snapshotId) : null;
-    const pool = options.includeContainers
-      ? this.namedObjects(projectId, options.snapshotId)
-      : this.namedObjects(projectId, options.snapshotId)
-        .filter((object) => object.name && (!CONTAINER_TYPES.has(object.objectType) || isPassage(object)));
+    // An alias can name an object that shares no word with it.
+    const objects = options.among ?? (alias ? this.namedObjects(projectId, options.snapshotId)
+      : this.objectsLike(projectId, raw, options.snapshotId));
+    const pool = options.includeContainers ? objects
+      : objects.filter((object) => object.name && (!CONTAINER_TYPES.has(object.objectType) || isPassage(object)));
     if (aliasObject && !pool.some((object) => object.id === aliasObject.id)) pool.push(aliasObject);
 
     // Naming an indexed file means that file. Scoring its path word by word
@@ -304,11 +356,17 @@ export class DependencyGraph {
       }
       return true;
     };
-    const inFile = (object) => (object.path.toLowerCase() === named || object.fileName.toLowerCase() === named);
-    const exactSource = named && (pool.filter(inFile).length
-      ? pool.filter(inFile)
-      : this.namedObjects(projectId, options.snapshotId).filter(inFile));
-    if (exactSource && exactSource.length) {
+    // Most files end in another letter than the query, which is quicker to see
+    // than a lower-cased copy of the path of every object.
+    const endsAlike = (text) => {
+      const code = text.charCodeAt(text.length - 1);
+      return code > 127 || (code >= 65 && code <= 90 ? code + 32 : code) === named.charCodeAt(named.length - 1);
+    };
+    const inFile = (object) => (endsAlike(object.path) && object.path.toLowerCase() === named)
+      || (endsAlike(object.fileName) && object.fileName.toLowerCase() === named);
+    let exactSource = named ? pool.filter(inFile) : [];
+    if (named && !exactSource.length) exactSource = objects.filter(inFile);
+    if (exactSource.length) {
       return this.rankRecommendations(projectId, exactSource.filter(permitted).map((object) => ({
         object, path: object.path, id: object.id, label: object.name,
         diversityKey: object.objectType === 'REFERENCE' ? object.id : object.path,
@@ -316,6 +374,7 @@ export class DependencyGraph {
       })), { ...options, query: raw, diversify: false, limit: options.limit ?? 25 });
     }
 
+    const directMatchOf = directMatcher(raw);
     const scored = [];
     for (const object of pool) {
       if (!permitted(object)) continue;
@@ -324,7 +383,7 @@ export class DependencyGraph {
       let matchKind = null;
       // File completion has its own surface. A directory/filename prefix must
       // not turn every cell in that file into a strong dependency-name match.
-      const direct = directRecommendationMatch({ ...object, path: '' }, raw);
+      const direct = directMatchOf({ object, path: '', label: object.label, name: object.name });
       const aliasMatch = aliasObject && object.id === aliasObject.id;
       if (aliasMatch) { score = 1; matchKind = 'identifier'; }
       else if (direct.direct && direct.exact) {
@@ -397,9 +456,10 @@ export class DependencyGraph {
     }
 
     const wanted = normalizeQueryName(raw);
-    const pool = this.addressableObjects(projectId, options.snapshotId)
-      .filter((object) => !options.directory
-        || `${object.path}/`.toLowerCase().startsWith(`${String(options.directory).replace(/\/+$/, '').toLowerCase()}/`));
+    const objects = options.among ?? this.objectsLike(projectId, raw, options.snapshotId);
+    const pool = objects.filter((object) => object.name && !CONTAINER_TYPES.has(object.objectType)
+      && (!options.directory
+        || `${object.path}/`.toLowerCase().startsWith(`${String(options.directory).replace(/\/+$/, '').toLowerCase()}/`)));
 
     const exact = pool.filter((object) => object.name === wanted);
     if (exact.length === 1) return { status: 'RESOLVED', query: raw, object: exact[0], candidates: exact };
@@ -416,7 +476,9 @@ export class DependencyGraph {
     if (prefix.length === 1) return { status: 'RESOLVED', query: raw, object: prefix[0], candidates: prefix };
     if (prefix.length > 1) return { status: 'AMBIGUOUS', query: raw, candidates: prefix.slice(0, 25) };
 
-    const near = this.search(projectId, raw, { limit: 8, snapshotId: options.snapshotId })
+    // Looking for what is close searches the same objects again.
+    if (options.near === false) return { status: 'NOT_FOUND', query: raw, candidates: [] };
+    const near = this.search(projectId, raw, { limit: 8, snapshotId: options.snapshotId, among: objects })
       .map(({ object }) => object);
     return { status: 'NOT_FOUND', query: raw, candidates: near };
   }
@@ -791,7 +853,7 @@ export class DependencyGraph {
         .sort((left, right) => right.version - left.version || compareIds(left.object_id, right.object_id));
 
     if (!options.previousSnapshotId && !options.ownSourcesOnly) {
-      const foreignIds = this.namedObjects(projectId)
+      const foreignIds = this.foreignSources(projectId)
         .filter((object) => object.projectId !== projectId).map((object) => object.id);
       if (foreignIds.length) rows.push(...this.recordedChanges(`o.id IN (${foreignIds.map(() => '?').join(',')})`, foreignIds));
       rows.sort((left, right) => String(right.created_at).localeCompare(String(left.created_at))

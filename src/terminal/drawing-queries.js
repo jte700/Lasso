@@ -122,10 +122,10 @@ export function answerDrawingQuestion(context, question) {
   // Keep existing named business/scientific values such as 'campaign length'.
   // The drawing vocabulary must not take over an already resolved source.
   const genericSubject = stripScope(String(question).trim()).subject.replace(VALUE_PREFIX, '').replace(/^(?:current|latest)\s+/i, '');
-  const legacy = context.graph.resolve(context.projectId, genericSubject);
+  const legacy = context.graph.resolve(context.projectId, genericSubject, { near: false });
   if (legacy.status === 'RESOLVED' && !['drawing-annotation', 'cad-property'].includes(legacy.object.anchor?.kind)
     && legacy.object.objectType !== 'DRAWING_ANNOTATION' && !legacy.object.metadata?.drawing) return null;
-  const objects = context.graph.namedObjects(context.projectId);
+  const objects = context.graph.measurementObjects(context.projectId);
   const matches = objects.filter((object) => {
     const metadata = object.metadata ?? {};
     return (['drawing-annotation', 'cad-property'].includes(object.anchor?.kind) || object.objectType === 'DRAWING_ANNOTATION')
