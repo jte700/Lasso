@@ -290,8 +290,54 @@ test('reading ahead starts each PDF once, a few at a time, and none already read
   assert.equal(opened.filter((name) => name === 'paper-8.pdf').length, 1);
 });
 
+test('PDFs read ahead whose turn never came make room for the next', async (t) => {
+  // Arrange
+  const files = Object.fromEntries(Array.from({ length: 9 }, (_, index) => [`paper-${index}.pdf`, linesPdf([`Trial ${index} raised the grain yield.`])]));
+  const { root, dataDir } = folder(files);
+  const app = open(t, dataDir);
+  const { project } = app.timeline.importProject(root, { id: 'human:pdf', displayName: 'Reader', actorType: 'HUMAN_SELF' });
+  app.dependencies.extractionCache.clear();
+  const pdfs = app.timeline.snapshotFiles(project.currentSnapshotId);
+  const opened = [];
+  const { get } = app.timeline.blobs;
+  app.timeline.blobs.get = function counted(hash) { opened.push(pdfs.find((file) => file.contentHash === hash).path); return get.call(this, hash); };
+  const ahead = app.dependencies.pdfsAhead(pdfs);
+  await ahead(pdfs[0], files['paper-0.pdf']);
+
+  // Act: something else had answers for the four read ahead.
+  await ahead(pdfs[5], files['paper-5.pdf']);
+
+  // Assert
+  assert.deepEqual(opened.slice(4), ['paper-6.pdf', 'paper-7.pdf', 'paper-8.pdf']);
+});
+
+test('a PDF whose reading ran out of time is read again by a worker, once', async (t) => {
+  const { root, dataDir } = folder({ 'letter.pdf': PDFS['letter.pdf'] });
+  const app = open(t, dataDir);
+  const { id, currentSnapshotId } = app.timeline.importProject(root, { id: 'human:pdf', displayName: 'Reader', actorType: 'HUMAN_SELF' }, { watch: false }).project;
+  const [file] = filesOf(app);
+  const { dependencies } = app;
+  const key = `${file.contentHash}|pdf|all`;
+  const steps = () => runSliced(dependencies.pdfTextSteps(id, currentSnapshotId));
+  const forget = () => { dependencies.extractedTextCache.clear(); fs.rmSync(dependencies.textStore.pathFor(key), { force: true }); };
+  await new Promise(setImmediate);
+  const read = countReadings(dependencies);
+
+  forget();
+  dependencies.keepPdfText(file.contentHash, { all: '', pages: null, failed: true, timedOut: true });
+  await steps();
+  assert.equal(dependencies.fileText(file, 'PAPER'), readAlone(PDFS['letter.pdf']).all);
+  assert.equal(dependencies.textStore.get(key), readAlone(PDFS['letter.pdf']).all);
+
+  // The worker ran out of time as well: the server's own thread does not wait for it a third time.
+  forget();
+  dependencies.readPdfTexts = async () => { dependencies.keepPdfText(file.contentHash, { all: '', pages: null, failed: true }); return true; };
+  await steps();
+  assert.deepEqual(read, []);
+});
+
 /** A stand-in for the Mac's reader: it answers with the line's own path, or misbehaves by name. */
-function fakeReader(serves = true) {
+function fakeReader(serves = true, startsAfter = 0) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-pdf-reader-'));
   removeAtExit(directory);
   const starts = path.join(directory, 'starts');
@@ -300,18 +346,20 @@ function fakeReader(serves = true) {
 const fs = require('node:fs');
 fs.appendFileSync(${JSON.stringify(starts)}, 'x');
 if (!${serves}) { process.stdout.write('{"error":"could not open"}'); process.exitCode = 2; return; }
-process.stdout.write('{"serving":true}\\n');
+const first = fs.readFileSync(${JSON.stringify(starts)}, 'utf8').length === 1;
+setTimeout(() => process.stdout.write('{"serving":true}\\n'), first ? ${startsAfter} : 0);
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
   if (line === 'crash') process.exit(1);
   if (line === 'hang') return;
   if (line === 'long') { process.stdout.write('x'.repeat(5000)); return; }
+  if (line === 'long line') { process.stdout.write('x'.repeat(5000) + '\\n'); return; }
   const answer = Buffer.from(JSON.stringify({ path: line }) + '\\n');
   const cut = answer.length >> 1;
   process.stdout.write(answer.subarray(0, cut));
   setTimeout(() => process.stdout.write(answer.subarray(cut)), 5);
 }).on('close', () => process.exit(0));
 `, { mode: 0o755 });
-  const ask = (input, limits = {}) => servedLayout(executable, input, 80, { timeoutMs: 10_000, maxOutput: 1000, ...limits });
+  const ask = (input, { pageLimit = 80, ...limits } = {}) => servedLayout(executable, input, pageLimit, { timeoutMs: 10_000, maxOutput: 1000, ...limits });
   return { ask, starts: () => fs.readFileSync(starts, 'utf8').length };
 }
 
@@ -338,6 +386,10 @@ test('a reader that crashes, hangs or says too much never answers for the next P
   assert.deepEqual(JSON.parse((await ask('/after-crash.pdf')).stdout), { path: '/after-crash.pdf' });
   assert.equal(await ask('long'), null);
   assert.deepEqual(JSON.parse((await ask('/after-long.pdf')).stdout), { path: '/after-long.pdf' });
+  assert.equal(await ask('long line'), null, 'too much is too much when it ends at once too');
+  assert.deepEqual(JSON.parse((await ask('/after-line.pdf')).stdout), { path: '/after-line.pdf' });
+  assert.equal(await ask('/two\n/lines.pdf'), null, 'a path of two lines would be answered twice');
+  assert.deepEqual(JSON.parse((await ask('/after-two.pdf')).stdout), { path: '/after-two.pdf' });
   assert.match((await ask('hang', { timeoutMs: 300 })).error.message, /ETIMEDOUT/);
   assert.deepEqual(JSON.parse((await ask('/after-hang.pdf')).stdout), { path: '/after-hang.pdf' });
   stopReader();
@@ -348,4 +400,15 @@ test('a reader built before it could stay started is asked once, then left to th
   assert.equal(await ask('/one.pdf'), null);
   assert.equal(await ask('/two.pdf'), null);
   assert.equal(starts(), 1);
+});
+
+test('a reader too slow to start once is asked again, and another page limit starts another', posix, async () => {
+  const { ask, starts } = fakeReader(true, 5_000);
+  assert.match((await ask('/slow.pdf', { timeoutMs: 300 })).error.message, /ETIMEDOUT/);
+  await new Promise((resolve) => { setTimeout(resolve, 200); });
+  assert.deepEqual(JSON.parse((await ask('/next.pdf')).stdout), { path: '/next.pdf' });
+  assert.equal(starts(), 2);
+  assert.deepEqual(JSON.parse((await ask('/short.pdf', { pageLimit: 10 })).stdout), { path: '/short.pdf' });
+  assert.equal(starts(), 3);
+  stopReader();
 });

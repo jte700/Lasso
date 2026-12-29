@@ -314,10 +314,11 @@ export const objectExtractionMethods = {
    * Keeps the text a reading of a PDF gave, for search, which asks for it
    * right after the folder is indexed. A reading that failed, such as a locked
    * or damaged PDF's, is held in memory only: it is not read again on this
-   * thread now, and a failure that will pass, such as a timeout under load, is
-   * retried by the next launch.
+   * thread now, but is by the next launch. One that ran out of time (`timedOut`)
+   * is not held, so a worker tries it again right after (pdfTextSteps).
    */
   keepPdfText(contentHash, text) {
+    if (text.timedOut) return;
     this.extractedTextCache.set(pdfTextKey(contentHash, 'all'), text.all);
     if (!text.failed) keepPdfText(this.textStore, contentHash, text);
   },
@@ -330,12 +331,15 @@ export const objectExtractionMethods = {
    * asks for go before those that have not started.
    */
   pdfsAhead(files) {
-    const waiting = files.filter((file) => file.fileType === 'pdf').reverse();
+    const pdfs = files.filter((file) => file.fileType === 'pdf');
+    const order = new Map(pdfs.map((file, index) => [file, index]));
+    const waiting = pdfs.reverse();
     const started = new Map();
     const read = (file, buffer) => extractFileOffThread(file, buffer).catch(() => null);
     return (file, buffer) => {
       const reading = started.get(file) ?? read(file, buffer);
-      started.delete(file);
+      // Those before it had other answers and are not asked for now.
+      for (const item of started.keys()) if (order.get(item) <= order.get(file)) started.delete(item);
       // Not started on: neither it nor those before it, which had other answers, are waiting now.
       const position = waiting.indexOf(file);
       if (position >= 0) waiting.length = position;

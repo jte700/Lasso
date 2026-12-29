@@ -20,7 +20,7 @@ const cannotServe = new Set();
 
 function startReader(executable, pageLimit) {
   const child = spawn(executable, ['--serve', String(pageLimit)], { stdio: ['pipe', 'pipe', 'ignore'] });
-  const started = { child, chunks: [], bytes: 0, serving: false, ask: null, idle: null };
+  const started = { child, executable, pageLimit, chunks: [], bytes: 0, serving: false, stopped: false, ask: null, idle: null };
   const finish = (answer) => {
     const { ask } = started;
     started.ask = null;
@@ -29,12 +29,14 @@ function startReader(executable, pageLimit) {
   started.stop = () => {
     clearTimeout(started.idle);
     if (reader === started) reader = null;
+    started.stopped = true;
     child.kill('SIGKILL');
     finish(null);
   };
   child.stdout.on('data', (chunk) => {
     let rest = chunk;
     for (let end = rest.indexOf(NEWLINE); end >= 0; end = rest.indexOf(NEWLINE)) {
+      if (started.bytes + end > started.maxOutput) { started.stop(); return; }
       const line = Buffer.concat([...started.chunks, rest.subarray(0, end)]).toString('utf8');
       started.chunks = [];
       started.bytes = 0;
@@ -49,7 +51,7 @@ function startReader(executable, pageLimit) {
   });
   // It ended without being asked to: an older reader, or a PDF that crashed it.
   const ended = () => {
-    if (!started.serving) cannotServe.add(executable);
+    if (!started.serving && !started.stopped) cannotServe.add(executable);
     started.stop();
   };
   child.on('error', ended);
@@ -63,7 +65,9 @@ function startReader(executable, pageLimit) {
  * or null when it could not be asked, for the caller to start one of its own.
  */
 export function servedLayout(executable, input, pageLimit, { timeoutMs, maxOutput }) {
-  if (cannotServe.has(executable) || reader?.ask) return Promise.resolve(null);
+  // A path is one line: one that holds a line break would be answered twice.
+  if (cannotServe.has(executable) || reader?.ask || /[\r\n]/.test(input)) return Promise.resolve(null);
+  if (reader && (reader.executable !== executable || reader.pageLimit !== pageLimit)) stopReader();
   reader ??= startReader(executable, pageLimit);
   const asked = reader;
   asked.maxOutput = maxOutput;
