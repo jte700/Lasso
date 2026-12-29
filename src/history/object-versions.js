@@ -61,14 +61,17 @@ const INDEX_CHAIN = `WITH RECURSIVE chain(snapshot_id, depth) AS (
 // order is the one full indexes were read in: by type and label, then by when
 // each object was first indexed. compareResolved below sorts the same way.
 // CROSS JOIN starts at the chain: left to choose, SQLite read the entries of
-// every folder in the library to find those of one.
+// every folder in the library to find those of one. unlikely() has a
+// snapshot's removals looked up in their index: when one large deletion made
+// nearly all of them, SQLite's statistics had it read the whole table again
+// for each snapshot of the chain.
 const RESOLVE_ENTRIES = `${INDEX_CHAIN},
 entries AS (
   SELECT v.object_id, v.rowid AS version_rowid, chain.depth FROM chain
   CROSS JOIN scientific_object_versions v ON v.snapshot_id = chain.snapshot_id
   UNION ALL
   SELECT r.object_id, NULL, chain.depth FROM chain
-  CROSS JOIN scientific_object_removals r ON r.snapshot_id = chain.snapshot_id
+  CROSS JOIN scientific_object_removals r ON unlikely(r.snapshot_id = chain.snapshot_id)
 ),
 nearest AS (SELECT object_id, version_rowid, MIN(depth) AS depth FROM entries GROUP BY object_id)`;
 
@@ -270,7 +273,7 @@ export class ObjectVersionStore {
       ),
       removals AS (
         SELECT r.object_id, c.depth
-        FROM chain c CROSS JOIN scientific_object_removals r ON r.snapshot_id = c.snapshot_id
+        FROM chain c CROSS JOIN scientific_object_removals r ON unlikely(r.snapshot_id = c.snapshot_id)
       ),
       latest_version AS (
         SELECT object_id, MIN(depth) AS depth FROM versions GROUP BY object_id
@@ -319,7 +322,7 @@ export class ObjectVersionStore {
         WHERE candidate.project_id = ? AND candidate.object_type IN (${placeholders})
         UNION ALL
         SELECT r.object_id, NULL, chain.depth FROM chain
-        CROSS JOIN scientific_object_removals r ON r.snapshot_id = chain.snapshot_id
+        CROSS JOIN scientific_object_removals r ON unlikely(r.snapshot_id = chain.snapshot_id)
         CROSS JOIN scientific_objects candidate ON candidate.id = r.object_id
         WHERE candidate.project_id = ? AND candidate.object_type IN (${placeholders})` : `
         SELECT v.object_id, v.rowid AS version_rowid, chain.depth FROM scientific_objects candidate
@@ -444,7 +447,7 @@ export class ObjectVersionStore {
   chainEntries(snapshotId) {
     return this.db.prepare(`${INDEX_CHAIN}
       SELECT (SELECT COUNT(*) FROM chain CROSS JOIN scientific_object_versions v ON v.snapshot_id = chain.snapshot_id)
-        + (SELECT COUNT(*) FROM chain CROSS JOIN scientific_object_removals r ON r.snapshot_id = chain.snapshot_id) AS count`)
+        + (SELECT COUNT(*) FROM chain CROSS JOIN scientific_object_removals r ON unlikely(r.snapshot_id = chain.snapshot_id)) AS count`)
       .get(snapshotId).count;
   }
 

@@ -27,13 +27,14 @@ const FILE_CHAIN = `WITH RECURSIVE chain(snapshot_id, depth) AS (
 // For each file, the entry nearest the snapshot wins: its row, or a removal.
 // SQLite takes bare columns from the row that holds the MIN(). CROSS JOIN starts
 // at the chain: left to choose, SQLite read the files of every folder's history.
+// unlikely() is as in RESOLVE_ENTRIES (object-versions.js).
 const NEAREST_FILES = `${FILE_CHAIN},
 entries AS (
   SELECT f.project_file_id, f.rowid AS file_rowid, chain.depth FROM chain
   CROSS JOIN snapshot_files f ON f.snapshot_id = chain.snapshot_id
   UNION ALL
   SELECT r.project_file_id, NULL, chain.depth FROM chain
-  CROSS JOIN snapshot_file_removals r ON r.snapshot_id = chain.snapshot_id
+  CROSS JOIN snapshot_file_removals r ON unlikely(r.snapshot_id = chain.snapshot_id)
 ),
 nearest AS (SELECT project_file_id, file_rowid, MIN(depth) AS depth FROM entries GROUP BY project_file_id)`;
 

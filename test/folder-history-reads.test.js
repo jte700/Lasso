@@ -47,8 +47,6 @@ test('a folder\'s history is read without reading any other folder\'s', (t) => {
     ({ at }) => { for (const name of many.slice(0, 60)) fs.unlinkSync(at(name)); },
     ({ at }) => { for (const name of many.slice(60, 100)) fs.unlinkSync(at(name)); },
   ]);
-  // With statistics, as Lasso keeps, SQLite has more than the order of a query to go by.
-  app.db.exec('ANALYZE');
   const { files, objectVersions: versions } = app.timeline;
   const prepare = app.db.prepare.bind(app.db);
   const plans = new Map();
@@ -62,13 +60,15 @@ test('a folder\'s history is read without reading any other folder\'s', (t) => {
 
   // Act and assert: each read, from the database, says what the folder held.
   const fresh = (read) => { files.clear(); versions.clear(); return read(); };
-  for (const { id, files: names } of snapshots) {
+  const readAll = ({ id, files: names }) => {
     assert.deepEqual(fresh(() => files.files(id)).map((file) => file.path), [...names].sort());
     assert.equal(fresh(() => files.count(id)), names.length);
     for (const name of ['a.csv', 'b.csv', 'c.csv']) assert.equal(fresh(() => files.fileAtPath(id, name))?.path, names.find((held) => held === name));
     const { rows } = fresh(() => versions.resolved(id));
     assert.deepEqual([...new Set(rows.map((row) => row.path))].sort(), [...names].sort());
     assert.equal(fresh(() => versions.count(id)), rows.length);
+    const types = [...new Set(rows.map((row) => row.object_type))];
+    assert.deepEqual(fresh(() => versions.resolvedTypes(id, types)).rows, rows);
     assert.deepEqual(fresh(() => versions.locations(id)).map((row) => row.object_id).sort(), rows.map((row) => row.object_id).sort());
     for (const name of names) {
       assert.deepEqual(fresh(() => versions.forPath(id, name)).map((row) => row.id).sort(),
@@ -80,11 +80,20 @@ test('a folder\'s history is read without reading any other folder\'s', (t) => {
     assert.equal(versions.chainEntries(id), stored('scientific_object_versions') + stored('scientific_object_removals'));
     const { counts } = app.dependencies.loadIndexSummary(id);
     assert.deepEqual([...counts].sort(), [...names].sort().map((name) => [name, rows.filter((row) => row.path === name).length]));
-  }
+  };
 
-  // Assert: every table of the history was searched by snapshot, never read from end to end.
-  assert.ok(plans.size >= 7, `${plans.size} queries were looked at`);
-  for (const [sql, plan] of plans) {
-    for (const step of plan) assert.doesNotMatch(step, /^SCAN (v|r|f)\b|\(ANY\(snapshot_id\)/, sql);
+  // SQLite plans by the statistics Lasso keeps. They may be of an earlier
+  // library, whose every row was recorded by one snapshot.
+  const oneSnapshot = `UPDATE sqlite_stat1 SET stat = substr(stat, 1, instr(stat, ' ')) || substr(stat, 1, instr(stat, ' ')) || '1'
+    WHERE idx IN (SELECT name FROM pragma_index_list(tbl) i WHERE (SELECT name FROM pragma_index_info(i.name) WHERE seqno = 0) = 'snapshot_id')`;
+  for (const statistics of ['ANALYZE', `${oneSnapshot}; ANALYZE sqlite_schema`]) {
+    app.db.exec(statistics);
+    plans.clear();
+    snapshots.forEach(readAll);
+    // Assert: every table of the history was searched by snapshot, never read from end to end.
+    assert.ok(plans.size >= 7, `${plans.size} queries were looked at`);
+    for (const [sql, plan] of plans) {
+      for (const step of plan) assert.doesNotMatch(step, /^SCAN (v|r|f)\b|\(ANY\(snapshot_id\)/, sql);
+    }
   }
 });
