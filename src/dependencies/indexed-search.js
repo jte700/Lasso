@@ -13,7 +13,7 @@ import { matchKey } from './direct-match.js';
 import { mapObjectRow, studyVariable } from './object-descriptors.js';
 import { isOfferedObject } from './object-access.js';
 import { normalizedRowSearch } from './row-names.js';
-import { FLAG, SearchIndexBuilder, TYPE_NAMES, rowKeyOf, typeCode, variableKeyOf } from './search-index.js';
+import { FLAG, SearchIndexBuilder, TYPE_NAMES, compareIndexed, rowKeyOf, succeedingSteps, typeCode, variableKeyOf } from './search-index.js';
 import { normalizedName } from './text-similarity.js';
 import { namesMeasuredPart, variableNameMatch } from './variable-match.js';
 import { METHOD_TYPES, RESULT_TYPES, retrievalFeatures, retrievalObject, retrievalScore } from './workspace-retrieval.js';
@@ -31,6 +31,14 @@ const RELATED_OBJECTS = 1_500;
 const CLAIM_OBJECTS = 2_000;
 // Objects read back between checks of whether enough have been scored.
 const READ_BATCH = 64;
+// A search index is made from an earlier snapshot's when at most one in this
+// many of its objects changed. Each changed object costs several times what
+// reading a row in a full build does, so past that little would be saved.
+const SUCCEEDING_SHARE = 16;
+// Changed objects read, or put in their place, between pauses for other requests.
+const SUCCEEDING_BATCH = 200;
+// Times an index is made again because its snapshot was repaired meanwhile.
+const INDEX_ATTEMPTS = 3;
 
 const VARIABLE = typeCode('VARIABLE');
 const DATASET_ROW = typeCode('DATASET_ROW');
@@ -61,37 +69,162 @@ export const indexedSearchMethods = {
 
   /**
    * A snapshot's search index, in steps: the one kept on disk when it still
-   * holds the snapshot's objects, otherwise built from its version rows a
-   * page at a time and kept.
+   * holds the snapshot's objects, otherwise made from an earlier snapshot's
+   * when few objects changed since, otherwise built from its version rows.
    */
   *searchIndexSteps(projectId, snapshotId) {
     const cached = this.searchIndexCache.get(snapshotId);
     if (cached) return cached;
+    const kept = this.searchIndexStore.load(projectId, snapshotId, this.timeline.objectVersions.indexedCount(snapshotId));
+    if (kept) {
+      this.searchIndexCache.set(snapshotId, kept);
+      return kept;
+    }
+    const wasCurrent = this.currentSnapshotOf(projectId) === snapshotId;
+    let index = null;
+    // Other requests run during the pauses. A repair of the snapshot's objects
+    // leaves what was read before it out of date, so the index is made again.
+    for (let attempt = 0; attempt < INDEX_ATTEMPTS; attempt += 1) {
+      let forgotten = this.searchIndexForgets.get(snapshotId);
+      index = yield* this.succeedingSearchIndexSteps(projectId, snapshotId);
+      if (!index) {
+        forgotten = this.searchIndexForgets.get(snapshotId);
+        index = yield* this.builtSearchIndexSteps(projectId, snapshotId);
+      }
+      // The folder was removed from Lasso.
+      if (!this.timeline.objectVersions.hasSnapshot(snapshotId)) return index;
+      const made = this.searchIndexCache.get(snapshotId);
+      if (made) return made;
+      if (this.searchIndexForgets.get(snapshotId) === forgotten) return this.keepSearchIndex(index, { wasCurrent });
+    }
+    return index;
+  },
+
+  /**
+   * Keeps a finished search index. On disk, the current snapshot's is the one
+   * the next save starts from, so another's never takes its place. One saved
+   * over while it was made is not held in memory either.
+   */
+  keepSearchIndex(index, { wasCurrent }) {
+    const { projectId, snapshotId } = index;
+    const isCurrent = this.currentSnapshotOf(projectId) === snapshotId;
+    if (isCurrent || !this.searchIndexStore.keptSnapshots(projectId).size) this.searchIndexStore.save(index);
+    if (isCurrent || !wasCurrent) this.searchIndexCache.set(snapshotId, index);
+    return index;
+  },
+
+  currentSnapshotOf(projectId) {
+    return this.db.prepare('SELECT current_snapshot_id AS id FROM projects WHERE id = ?').get(projectId)?.id;
+  },
+
+  /** A snapshot's search index built from every one of its version rows, a page at a time. */
+  *builtSearchIndexSteps(projectId, snapshotId) {
     const versions = this.timeline.objectVersions;
     const objectCount = versions.indexedCount(snapshotId);
-    let index = this.searchIndexStore.load(projectId, snapshotId, objectCount);
-    if (!index) {
-      const builder = new SearchIndexBuilder();
-      const at = { snapshotId, version: versions.snapshotVersion(snapshotId), hashOf: versions.fileHashes(snapshotId) };
-      for (const rows of versions.resolvedPages(snapshotId)) {
-        for (const row of rows) {
-          if (row.project_id !== projectId) continue;
-          const object = mapObjectRow(row, at);
-          if (isOfferedObject(object)) builder.add(row, object);
-        }
-        yield;
+    // Rows offered during a pause (addAt) are left out, all of them, as they are when offered later.
+    const last = versions.lastRowid(snapshotId);
+    const builder = new SearchIndexBuilder();
+    const at = { snapshotId, version: versions.snapshotVersion(snapshotId), hashOf: versions.fileHashes(snapshotId) };
+    for (const rows of versions.resolvedPages(snapshotId)) {
+      for (const row of rows) {
+        if (row.project_id !== projectId || row.version_rowid > last) continue;
+        const object = mapObjectRow(row, at);
+        if (isOfferedObject(object)) builder.add(row, object);
       }
-      index = yield* builder.finishSteps({ projectId, snapshotId, snapshotVersion: at.version, objectCount });
-      this.searchIndexStore.save(index);
+      yield;
     }
-    this.searchIndexCache.set(snapshotId, index);
-    return index;
+    return yield* builder.finishSteps({ projectId, snapshotId, snapshotVersion: at.version, objectCount });
+  },
+
+  /**
+   * A snapshot's search index made from the one kept for the nearest snapshot
+   * it resolves through, reading only the objects recorded or removed since:
+   * a save in a large folder changes a few of its objects. Null when no such
+   * index is kept, too much changed, or the objects counted do not add up to
+   * the snapshot's, and every row is read instead.
+   */
+  *succeedingSearchIndexSteps(projectId, snapshotId) {
+    const versions = this.timeline.objectVersions;
+    const kept = this.searchIndexStore.keptSnapshots(projectId);
+    const baseId = kept.size ? [...versions.chain(snapshotId).keys()].find((link) => link !== snapshotId && kept.has(link)) : null;
+    if (!baseId) return null;
+    const baseCount = versions.indexedCount(baseId);
+    const base = this.searchIndexStore.load(projectId, baseId, baseCount);
+    if (!base) return null;
+    const nearest = versions.entriesSince(snapshotId, baseId);
+    // Rows of a large table offered at the earlier snapshot after its index
+    // was made (addAt) are not in it, but are this snapshot's objects too.
+    const late = new Set();
+    if (baseCount !== base.objectCount) {
+      const newest = base.rowids.reduce((last, row) => Math.max(last, row), 0);
+      for (const [objectId, rowid] of versions.lastRecorded(baseId, baseCount - base.objectCount)) {
+        // As many as were offered since, unless the count is wrong.
+        if (rowid <= newest) return null;
+        late.add(rowid);
+        if (!nearest.has(objectId)) nearest.set(objectId, rowid);
+      }
+    }
+    if (nearest.size * SUCCEEDING_SHARE > base.count) return null;
+    const gone = new Set();
+    let met = 0;
+    for (const objectId of nearest.keys()) {
+      const rowid = versions.versionRowidAt(baseId, objectId);
+      if (rowid !== null && !late.has(rowid)) gone.add(rowid);
+      if (++met % SUCCEEDING_BATCH === 0) yield;
+    }
+    const rowids = [...nearest.values()].filter((rowid) => rowid !== null);
+    const objectCount = versions.indexedCount(snapshotId);
+    if (base.objectCount - gone.size + rowids.length !== objectCount) return null;
+    const at = { snapshotId, version: versions.snapshotVersion(snapshotId), hashOf: versions.fileHashes(snapshotId) };
+    const builder = new SearchIndexBuilder();
+    const rows = new Map();
+    for (let start = 0; start < rowids.length; start += SUCCEEDING_BATCH) {
+      const batch = rowids.slice(start, start + SUCCEEDING_BATCH);
+      for (const [index, row] of versions.rowsByRowid(batch).entries()) {
+        // The folder was removed from Lasso during a pause.
+        if (!row) return null;
+        if (row.project_id !== projectId) continue;
+        const object = mapObjectRow(row, at);
+        if (!isOfferedObject(object)) continue;
+        builder.add({ ...row, version_rowid: batch[index] }, object);
+        rows.set(batch[index], row);
+      }
+      yield;
+    }
+    const identity = { projectId, snapshotId, snapshotVersion: at.version, objectCount };
+    const fresh = yield* builder.finishSteps(identity);
+    // Where each goes among the earlier index's objects, whose labels are read
+    // back only where the search looks, and only beside others of its type.
+    const looked = new Map();
+    const rowAt = (position) => {
+      if (!looked.has(position)) looked.set(position, versions.rowsByRowid([base.rowids[position]])[0]);
+      return looked.get(position);
+    };
+    const before = new Int32Array(fresh.count);
+    let from = 0;
+    for (let position = 0; position < fresh.count; position += 1) {
+      const row = rows.get(fresh.rowids[position]);
+      const type = fresh.typeOf[position];
+      let to = base.count;
+      while (from < to) {
+        const middle = (from + to) >> 1;
+        const other = base.typeOf[middle] === type ? rowAt(middle) : null;
+        if (other === undefined) return null;
+        if (other ? compareIndexed(other, row) < 0 : base.typeOf[middle] < type) from = middle + 1;
+        else to = middle;
+      }
+      before[position] = from;
+      if ((position + 1) % SUCCEEDING_BATCH === 0) yield;
+    }
+    yield;
+    return yield* succeedingSteps(base, gone, fresh, before, identity);
   },
 
   /** Drops a snapshot's search index, in memory and on disk, after its objects change. */
   forgetSearchIndex(snapshotId) {
     const index = this.searchIndexCache.get(snapshotId);
     this.searchIndexCache.delete(snapshotId);
+    this.searchIndexForgets.set(snapshotId, Symbol('forgotten'));
     this.largeSnapshots.delete(snapshotId);
     const projectId = index?.projectId
       ?? this.db.prepare('SELECT project_id FROM snapshots WHERE id = ?').get(snapshotId)?.project_id;

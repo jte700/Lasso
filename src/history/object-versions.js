@@ -272,7 +272,10 @@ export class ObjectVersionStore {
     // history dwarfs it, as after a large subfolder stopped being indexed.
     const candidates = this.db.prepare(`SELECT COUNT(*) AS count FROM scientific_objects
       WHERE project_id = ? AND object_type IN (${placeholders})`).get(snapshot.project_id, ...types).count;
-    const fromIndex = candidates * CANDIDATE_SHARE >= this.chainEntries(snapshotId);
+    // Counting those entries takes a while on a large index, and there are
+    // never fewer of them than objects, so most answers need only the objects.
+    const share = candidates * CANDIDATE_SHARE;
+    const fromIndex = share >= this.indexedCount(snapshotId) && share >= this.chainEntries(snapshotId);
     const query = `${INDEX_CHAIN},
       entries AS (${fromIndex ? `
         SELECT v.object_id, v.rowid AS version_rowid, chain.depth FROM chain
@@ -332,6 +335,46 @@ export class ObjectVersionStore {
       }
       for (const objectId of removed) settled.add(objectId);
     }
+  }
+
+  /**
+   * The objects an index may hold differently from `baseId`, an index it
+   * resolves through, each with the rowid of its version here, or null when
+   * it is not here. Only the entries recorded since that index are read.
+   */
+  entriesSince(snapshotId, baseId) {
+    const versions = this.db.prepare('SELECT object_id, rowid AS version_rowid FROM scientific_object_versions WHERE snapshot_id = ?');
+    const removals = this.db.prepare('SELECT object_id, NULL AS version_rowid FROM scientific_object_removals WHERE snapshot_id = ?');
+    const nearest = new Map();
+    for (const link of this.chain(snapshotId).keys()) {
+      if (link === baseId) break;
+      for (const entries of [versions, removals]) {
+        for (const { object_id: objectId, version_rowid: rowid } of entries.iterate(link)) {
+          if (!nearest.has(objectId)) nearest.set(objectId, rowid);
+        }
+      }
+    }
+    return nearest;
+  }
+
+  /**
+   * The rowid of the last version row a snapshot can resolve to. Rows added to
+   * it later (addAt) come after: SQLite gives out rowids again only from the
+   * end of the table, and a folder's rows go only with the folder.
+   */
+  lastRowid(snapshotId) {
+    const last = this.db.prepare('SELECT MAX(rowid) AS last FROM scientific_object_versions WHERE snapshot_id = ?');
+    return Math.max(0, ...[...this.chain(snapshotId).keys()].map((link) => last.get(link).last ?? 0));
+  }
+
+  /** The last `count` objects recorded at a snapshot, as [object id, rowid] (see addAt). */
+  lastRecorded(snapshotId, count) {
+    return this.db.prepare(`SELECT object_id, rowid AS version_rowid FROM scientific_object_versions
+      WHERE snapshot_id = ? ORDER BY rowid DESC LIMIT ?`).all(snapshotId, count).map((row) => [row.object_id, row.version_rowid]);
+  }
+
+  hasSnapshot(snapshotId) {
+    return this.db.prepare('SELECT 1 FROM snapshots WHERE id = ?').get(snapshotId) !== undefined;
   }
 
   /** Version rows by rowid, as `resolved` returns them, for objects found in an index kept apart from their rows. */
