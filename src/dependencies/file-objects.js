@@ -4,7 +4,7 @@
 import path from 'node:path';
 import { diffInternals } from '../history/diff.js';
 import {
-  extractDocxDocumentAndText, extractPdfDocument, extractPdfPassages, extractTaggedReferences,
+  extractDocxDocumentAndText, extractPdfDocument, extractPdfFullText, extractPdfPassages, extractTaggedReferences, pdfSyntaxPages,
 } from './document-extraction.js';
 import { markdownPassages } from '../sharing/markdown.js';
 import { firstAuthorFamily } from './authors.js';
@@ -19,6 +19,7 @@ import { isCodeType } from '../history/file-types.js';
 import { sha } from './basics.js';
 import { CODE_LINES_KEY } from './constants.js';
 import { objectDescriptor } from './object-descriptors.js';
+import { pagesText } from './text-store.js';
 import { numericDescriptor } from './value-match.js';
 
 export function dependencyFilePriority(file) {
@@ -133,9 +134,9 @@ function documentComponentDescriptors(file, sourceText, parentMetadata, base) {
   return descriptors;
 }
 
-function pdfPassageDescriptors(file, buffer, parentMetadata, layout = null) {
+function pdfPassageDescriptors(file, buffer, parentMetadata, layout, syntaxPages) {
   const repeats = new Map();
-  return extractPdfPassages(buffer, { layout }).map(passage => {
+  return extractPdfPassages(buffer, { layout, syntaxPages }).map(passage => {
     const fingerprint = sha(`${passage.excerptType}|${passage.selectedText.toLowerCase()}`).slice(0, 24);
     const occurrence = repeats.get(fingerprint) ?? 0;
     repeats.set(fingerprint, occurrence + 1);
@@ -187,8 +188,14 @@ function textPassageDescriptors(file, text, parentMetadata, outline = null) {
  *   that keeps some or all of the file out of suggestions, so it can be shown
  *   in the indexing issues instead of disappearing silently
  */
-/** `slideCache` carries the readings of a deck's unchanged slides (deck-parts.js). */
-export function objectsFromFile(file, buffer, report = () => {}, { slideCache = null } = {}) {
+/**
+ * `slideCache` carries the readings of a deck's unchanged slides (deck-parts.js),
+ * `drawing` a PDF's layout when it was already read. `keepText` is given the
+ * PDF's text as search asks for it, so nothing has to read the PDF again:
+ * `{ all, pages, failed }`, whole, by page for a drawing (null otherwise), and
+ * whether the reading failed.
+ */
+export function objectsFromFile(file, buffer, report = () => {}, { slideCache = null, drawing: known = null, keepText = null } = {}) {
   const objects = [];
   const base = file.projectFileId;
   const fileName = path.posix.basename(file.path, path.posix.extname(file.path));
@@ -196,13 +203,20 @@ export function objectsFromFile(file, buffer, report = () => {}, { slideCache = 
   let decodedText = null;
   const textOf = () => (decodedText ??= buffer.subarray(0, 5_000_000).toString('utf8').replace(/\r\n/g, '\n'));
   let pdfLayout = null;
+  let syntaxPages = null;
+  let pdfText = null;
 
   if (file.fileType === 'pdf' || isDesignFile(file)) {
-    const { drawing, descriptors } = drawingDescriptors(file, buffer);
-    if (file.fileType === 'pdf') pdfLayout = drawing;
+    const { drawing, descriptors } = drawingDescriptors(file, buffer, known);
+    if (file.fileType === 'pdf') {
+      pdfLayout = drawing;
+      syntaxPages = pdfSyntaxPages(buffer);
+      if (keepText || !drawing.isDrawing) pdfText = extractPdfFullText(buffer, { layout: drawing, syntaxPages });
+      keepText?.({ all: pdfText, pages: drawing.isDrawing ? pagesText(drawing.pages) : null, failed: drawing.status === 'error' });
+    }
     if (drawing.isDrawing) return [
       ...descriptors.map(objectDescriptor),
-      ...(file.fileType === 'pdf' ? pdfPassageDescriptors(file, buffer, { title: drawing.pages[0]?.title ?? fileName }, drawing) : []),
+      ...(file.fileType === 'pdf' ? pdfPassageDescriptors(file, buffer, { title: drawing.pages[0]?.title ?? fileName }, drawing, syntaxPages) : []),
     ];
   }
 
@@ -275,7 +289,7 @@ export function objectsFromFile(file, buffer, report = () => {}, { slideCache = 
   } else if (file.fileType === 'pdf' || file.fileType === 'document') {
     const fallback = paperMetadata(fileName);
     const docx = file.fileType === 'document' ? extractDocxDocumentAndText(buffer) : null;
-    const extracted = file.fileType === 'pdf' ? extractPdfDocument(buffer, { layout: pdfLayout }) : docx.extracted;
+    const extracted = file.fileType === 'pdf' ? extractPdfDocument(buffer, { layout: pdfLayout, text: pdfText }) : docx.extracted;
     if (extracted.extraction === 'DOCX_UNREADABLE') {
       report('UNREADABLE_CONTENT', 'This document could not be opened. It may be password-protected or damaged.');
     } else if (extracted.extraction === 'PDF_METADATA') {
@@ -299,7 +313,7 @@ export function objectsFromFile(file, buffer, report = () => {}, { slideCache = 
       metadata: parentMetadata,
     }));
     objects.push(...documentComponentDescriptors(file, extracted.textExcerpt, parentMetadata, base));
-    if (file.fileType === 'pdf') objects.push(...pdfPassageDescriptors(file, buffer, parentMetadata, pdfLayout));
+    if (file.fileType === 'pdf') objects.push(...pdfPassageDescriptors(file, buffer, parentMetadata, pdfLayout, syntaxPages));
     // A Word document's sentences and paragraphs, cited by the lines previews show (a paragraph per line).
     else objects.push(...textPassageDescriptors(file, docx.fullText, parentMetadata));
   } else if (file.fileType === 'presentation') {

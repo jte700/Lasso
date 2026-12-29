@@ -34,8 +34,9 @@ export function extractDesignDocument(file, buffer) {
 
 // Facts share the immutable object/version index used by tables and documents.
 // Only explicit annotations are values; geometry is never measured from scale.
-export function drawingDescriptors(file, buffer) {
-  const drawing = extractDesignDocument(file, buffer);
+// `known` is the file's design document when it was already read.
+export function drawingDescriptors(file, buffer, known = null) {
+  const drawing = known ?? extractDesignDocument(file, buffer);
   if (!drawing.isDrawing) return { drawing, descriptors: [] };
   const descriptors = [];
   const pdf = path.extname(file.path).toLowerCase() === '.pdf';

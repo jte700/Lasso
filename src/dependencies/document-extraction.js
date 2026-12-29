@@ -11,7 +11,10 @@ const MAX_TEXT_EXCERPT = 20_000;
 const MAX_FULL_DOCUMENT_TEXT = 5_000_000;
 
 export function decodeXml(value = '') {
-  return String(value)
+  const source = String(value);
+  // Most text has neither a tag nor an entity, and this is asked of every string a PDF draws.
+  if (!source.includes('<') && !source.includes('&')) return source;
+  return source
     .replace(/<[^>]+>/g, ' ')
     .replace(/&amp;/gi, '&')
     .replace(/&lt;/gi, '<')
@@ -82,7 +85,7 @@ function pdfLiteralAt(source, start) {
     }
     bytes.push(character.charCodeAt(0) & 0xff);
   }
-  return depth === 0 ? { value: cleanText(decodePdfBytes(bytes)), bytes, end: index } : null;
+  return depth === 0 ? { get value() { return cleanText(decodePdfBytes(bytes)); }, bytes, end: index } : null;
 }
 
 function pdfHexAt(source, start) {
@@ -92,7 +95,8 @@ function pdfHexAt(source, start) {
   let hex = source.slice(start + 1, end).replace(/\s+/g, '');
   if (!/^[0-9a-f]*$/i.test(hex)) return null;
   if (hex.length % 2) hex += '0';
-  return { value: cleanText(decodePdfBytes([...Buffer.from(hex, 'hex')])), end: end + 1 };
+  // Decoded when asked for: a font with its own character map only needs to know where the string ends.
+  return { get value() { return cleanText(decodePdfBytes(Buffer.from(hex, 'hex'))); }, end: end + 1 };
 }
 
 function pdfProperty(source, name) {
@@ -179,9 +183,9 @@ function decodePdfHexText(hex, unicodeMaps) {
       let value = null;
       let consumed = 0;
       for (const length of unicodeMap.keyLengths) {
-        const key = source.slice(position, position + length);
-        if (key.length === length && unicodeMap.map.has(key)) {
-          value = unicodeMap.map.get(key);
+        if (position + length > source.length) continue;
+        value = unicodeMap.map.get(source.slice(position, position + length)) ?? null;
+        if (value !== null) {
           consumed = length;
           break;
         }
@@ -196,7 +200,7 @@ function decodePdfHexText(hex, unicodeMaps) {
     if (output && (!best || score > best.score)) best = { output, score };
   }
   if (best?.score >= 0.55) return cleanText(best.output, 2000);
-  const direct = decodePdfBytes([...Buffer.from(source, 'hex')]);
+  const direct = decodePdfBytes(Buffer.from(source, 'hex'));
   return readablePdfText(direct) ? cleanText(direct, 2000) : '';
 }
 
@@ -307,7 +311,8 @@ function textFromPdfContent(content, fonts, unicodeByFont) {
   return output.join(' ');
 }
 
-function structuredPdfPages(buffer) {
+/** Each page's text as the PDF's own syntax spells it, for what the native reader leaves out. */
+export function pdfSyntaxPages(buffer) {
   const objects = pdfObjects(buffer);
   const unicodeByObject = new Map();
   for (const [objectId, object] of objects) {
@@ -332,12 +337,8 @@ function structuredPdfPages(buffer) {
   return pages;
 }
 
-function structuredPdfText(buffer, limit = MAX_TEXT_EXCERPT) {
-  return cleanText(structuredPdfPages(buffer).map(page => page.text).join(' '), limit);
-}
-
-function pdfTextFromStreams(buffer, acceptAny = false, limit = MAX_TEXT_EXCERPT) {
-  const structured = structuredPdfText(buffer, limit);
+function pdfTextFromStreams(buffer, syntaxPages, limit) {
+  const structured = cleanText(syntaxPages.map(page => page.text).join(' '), limit);
   if (usefulPdfExcerpt(structured)) return structured;
   const scan = buffer.subarray(0, Math.min(buffer.length, MAX_PDF_BODY_BYTES));
   const source = scan.toString('latin1');
@@ -387,8 +388,7 @@ function pdfTextFromStreams(buffer, acceptAny = false, limit = MAX_TEXT_EXCERPT)
       outputLength += decoded.length + 1;
     }
   }
-  const result = cleanText(output.join(' '), limit);
-  return acceptAny || usefulPdfExcerpt(result) ? result : '';
+  return cleanText(output.join(' '), limit);
 }
 
 const SENTENCE_SEGMENTER = new Intl.Segmenter('en', { granularity: 'sentence' });
@@ -415,12 +415,13 @@ function overlappingWordBoxes(wordLocations, start, end) {
   return boxes;
 }
 
-export function extractPdfFullText(buffer, { layout: knownLayout = null } = {}) {
+/** `layout` and `syntaxPages` are the PDF's two readings, when the caller already has them. */
+export function extractPdfFullText(buffer, { layout: knownLayout = null, syntaxPages = null } = {}) {
   // The local PDF engine understands compressed object streams and font
   // encodings that cannot be decoded reliably by scanning PDF syntax.
   const layout = knownLayout ?? extractDrawingDocument(buffer, { clone: false });
   const text = layout.pages.map(page => page.text).filter(Boolean).join('\n\n');
-  const fallback = pdfTextFromStreams(buffer, true, MAX_FULL_DOCUMENT_TEXT);
+  const fallback = pdfTextFromStreams(buffer, syntaxPages ?? pdfSyntaxPages(buffer), MAX_FULL_DOCUMENT_TEXT);
   // Some PDFs place selectable text outside the crop box. Keep that text when
   // the syntax decoder can read it, rather than silently dropping sentences.
   if (usefulPdfExcerpt(fallback) && fallback.length > text.length * 1.3) return fallback;
@@ -441,9 +442,9 @@ const CAPTION = /^(?:table|figure|fig\.?)\s*[A-Z]?\d+[A-Za-z]?\b/i;
  * with its caption and header), which are too short to be passages. The
  * passages themselves are the same either way.
  */
-export function extractPdfPassages(buffer, { structure = false, layout: knownLayout = null } = {}) {
+export function extractPdfPassages(buffer, { structure = false, layout: knownLayout = null, syntaxPages = null } = {}) {
   const layout = knownLayout ?? extractDrawingDocument(buffer, { clone: false });
-  const fallback = structuredPdfPages(buffer);
+  const fallback = syntaxPages ?? pdfSyntaxPages(buffer);
   const pages = layout.pages.some(page => page.text?.trim()) ? layout.pages.map(page => {
     const syntax = fallback.find(entry => entry.pageNumber === page.pageNumber);
     return syntax?.text.length > String(page.text ?? '').length * 1.3 ? { ...page, text: syntax.text } : page;
@@ -575,7 +576,7 @@ function doiFrom(...values) {
   return null;
 }
 
-export function extractPdfDocument(buffer, { layout = null } = {}) {
+export function extractPdfDocument(buffer, { layout = null, text = null } = {}) {
   const source = pdfScanSource(buffer);
   const xmpAuthors = xmlItems(source, 'dc:creator');
   const informationAuthor = pdfProperty(source, 'Author');
@@ -584,7 +585,7 @@ export function extractPdfDocument(buffer, { layout = null } = {}) {
   const title = xmlItems(source, 'dc:title')[0] ?? pdfProperty(source, 'Title');
   const subject = xmlItems(source, 'dc:description')[0] ?? pdfProperty(source, 'Subject');
   const keywords = pdfProperty(source, 'Keywords');
-  const bodyText = extractPdfFullText(buffer, { layout });
+  const bodyText = text ?? extractPdfFullText(buffer, { layout });
   const creationDate = pdfProperty(source, 'CreationDate');
   const doi = pdfProperty(source, 'doi') ?? doiFrom(subject, keywords, source.slice(-200_000), bodyText);
   return {
@@ -1395,6 +1396,6 @@ export function extractTaggedReferences(text) {
 
 export const documentExtractionInternals = {
   zipEntry, pdfLiteralAt, pdfProperty, cleanText, pdfTextFromStreams, pdfUnicodeMap, decodePdfHexText,
-  pdfObjects, structuredPdfText, spreadsheetColumnIndex, spreadsheetStrings, spreadsheetRows,
+  pdfObjects, spreadsheetColumnIndex, spreadsheetStrings, spreadsheetRows,
   compoundWorkbookStream, biffRecords, biffSharedStrings, biffShortString, extractBiffWorkbookStream, extractBiffSpreadsheetTables,
 };

@@ -5,7 +5,7 @@ import { RecommendationRanking } from './ranking.js';
 import { BoundedCache } from '../cache.js';
 import { releaseAfterWork } from '../memory.js';
 import { workUnits } from '../history/work.js';
-import { TextStore } from './text-store.js';
+import { TextStore, pagesText, pdfTextKey } from './text-store.js';
 import { IFC_MODEL_VERSION, keepIfcModelsIn } from './ifc-geometry.js';
 import { TableIndex } from './table-index.js';
 import { extractDrawingDocument } from './drawing-extraction.js';
@@ -143,6 +143,8 @@ export class PredictiveProvenanceService {
     this.figurePreviewCache = new BoundedCache({ maxEntries: 12, maxWeight: 24 * 1024 * 1024,
       weight: (preview) => preview.image.length, budget, bytes: (preview) => preview.image.length });
     this.reconcilingProjects = new Set();
+    // Snapshots whose suggestion caches are being built in slices right now.
+    this.warmingSnapshots = new Set();
     // Runs a full collection after an index read many bytes (memory.js).
     this.releaseMemory = releaseAfterWork;
     // Told after each index, so the server can give memory back once it is quiet (server.js).
@@ -205,12 +207,11 @@ export class PredictiveProvenanceService {
     extractedText = '';
     if (file.fileType === 'pdf' && objectType === 'DRAWING') {
       // One reading has every page, and the next page's object asks next.
-      const pages = this.pdfText(file, 'pages', (layout) => layout.pages.map((item) => ({
-        pageNumber: item.pageNumber, text: item.text ?? '' })));
+      const pages = this.pdfText(file, 'pages', (layout) => pagesText(layout.pages));
       for (const item of pages) this.extractedTextCache.set(`${file.contentHash}|pdf|page:${item.pageNumber}`, item.text);
       extractedText = pages.find(item => item.pageNumber === pageNumber)?.text ?? '';
     } else if (file.fileType === 'pdf') {
-      extractedText = this.pdfText(file, 'all', (_layout, buffer) => extractPdfFullText(buffer));
+      extractedText = this.pdfText(file, 'all', (layout, buffer) => extractPdfFullText(buffer, { layout }));
     } else if (file.fileType === 'document') {
       extractedText = extractDocxDocument(this.timeline.blobs.get(file.contentHash)).textExcerpt;
     } else if (file.fileType === 'presentation') {
@@ -224,15 +225,24 @@ export class PredictiveProvenanceService {
 
   /** A PDF's text, from the text store when an earlier reading kept it. */
   pdfText(file, kind, read) {
-    const key = `${file.contentHash}|pdf|${kind}`;
+    const key = pdfTextKey(file.contentHash, kind);
     const stored = this.textStore.get(key);
     if (stored !== undefined) return stored;
     const buffer = this.timeline.blobs.get(file.contentHash);
-    const layout = extractDrawingDocument(buffer);
+    const layout = extractDrawingDocument(buffer, { clone: false });
     const value = read(layout, buffer);
     // A reading the native reader failed, such as a timeout under load, is not kept.
     if (layout.status !== 'error') this.textStore.set(key, value);
     return value;
+  }
+
+  /** Whether a PDF's text was read before, holding on to it when it was. */
+  hasPdfText(file) {
+    const key = pdfTextKey(file.contentHash, 'all');
+    if (this.extractedTextCache.has(key)) return true;
+    const stored = this.textStore.get(key);
+    if (stored !== undefined) this.extractedTextCache.set(key, stored);
+    return stored !== undefined;
   }
 
   /**
@@ -248,9 +258,10 @@ export class PredictiveProvenanceService {
     for (const row of this.timeline.objectVersions.resolvedTypes(snapshotId, ['DRAWING']).rows) {
       if (row.project_id === projectId && /\.pdf$/i.test(row.path)) drawings.set(row.path, json(row.anchor_json, {})?.pageNumber);
     }
-    // PDFs not yet in the text store are read by a worker; a caller that
-    // cannot wait for one reads them below, on this thread.
-    const unread = pdfs.filter((file) => this.textStore.get(`${file.contentHash}|pdf|all`) === undefined)
+    // The index keeps the text of each PDF it reads. Those of an older index
+    // are read by a worker; a caller that cannot wait for one reads them
+    // below, on this thread.
+    const unread = pdfs.filter((file) => !this.hasPdfText(file))
       .map((file) => ({ blobPath: this.timeline.blobs.rawPath(file.contentHash), contentHash: file.contentHash,
         pages: drawings.has(file.path) }));
     if (unread.length) {

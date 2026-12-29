@@ -5,11 +5,13 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { extractPortablePdfLayout } from './pdf-portable.js';
+import { servedLayout } from './pdf-layout-server.js';
 
 const MAX_BYTES = 80_000_000;
 const MAX_PAGES = 80;
 const MAX_OUTPUT = 24_000_000;
 const MAX_CACHE_BYTES = 24_000_000;
+const READER_TIMEOUT_MS = 30_000;
 const helper = fileURLToPath(new URL('../../scripts/extract-drawing-layout.swift', import.meta.url));
 const cache = new Map();
 let cacheBytes = 0;
@@ -244,31 +246,78 @@ function remember(key, result, clone = true) {
   return clone ? structuredClone(result) : result;
 }
 
+const unread = () => ({ status: 'unsupported', method: null, warnings: [], pages: [], isDrawing: false });
+
+/** Why these bytes are not read at all, as an extraction, or null. */
+function refusal(buffer) {
+  if (!Buffer.isBuffer(buffer) || !buffer.length || !buffer.subarray(0, 1024).includes(Buffer.from('%PDF-'))) {
+    return { ...unread(), warnings: ['Drawing extraction requires a valid PDF file.'] };
+  }
+  if (buffer.length > MAX_BYTES) return { ...unread(), warnings: ['PDF exceeds the 80 MB drawing extraction limit.'] };
+  return null;
+}
+
+/** The bytes as a file of their own, written when a reader first asks for its path. */
+function temporaryFile(buffer) {
+  let directory;
+  let input;
+  return {
+    path() {
+      if (input) return input;
+      directory ??= fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-drawing-'));
+      const file = path.join(directory, 'source.pdf');
+      fs.writeFileSync(file, buffer, { flag: 'wx' });
+      input = file;
+      return input;
+    },
+    remove() { if (directory) fs.rmSync(directory, { recursive: true, force: true }); },
+  };
+}
+
 /** Local deterministic extraction. filePath is informational only: bytes supplied
  * by the caller are always the bytes parsed and hashed for the extraction cache.
  */
 export function extractDrawingDocument(buffer, { filePath: _filePath, clone = true } = {}) {
-  const base = { status: 'unsupported', method: null, warnings: [], pages: [], isDrawing: false };
-  if (!Buffer.isBuffer(buffer) || !buffer.length || !buffer.subarray(0, 1024).includes(Buffer.from('%PDF-'))) {
-    return { ...base, warnings: ['Drawing extraction requires a valid PDF file.'] };
-  }
-  if (buffer.length > MAX_BYTES) return { ...base, warnings: ['PDF exceeds the 80 MB drawing extraction limit.'] };
+  const refused = refusal(buffer);
+  if (refused) return refused;
   const key = hash(buffer);
   if (cache.has(key)) {
     const cached = cache.get(key).result;
     return clone ? structuredClone(cached) : cached;
   }
-  let directory;
+  const source = temporaryFile(buffer);
+  try { return extraction(key, buffer, source, clone); } finally { source.remove(); }
+}
+
+/**
+ * The same extraction, for a thread that can wait: the Mac's reader stays
+ * started between PDFs, because starting it takes far longer than reading most
+ * of them. Its result is shared with the cache, so it is not to be changed.
+ */
+export async function extractDrawingDocumentServed(buffer) {
+  if (process.platform !== 'darwin' || refusal(buffer)) return extractDrawingDocument(buffer, { clone: false });
+  const key = hash(buffer);
+  if (cache.has(key)) return cache.get(key).result;
+  const source = temporaryFile(buffer);
+  try {
+    let served = null;
+    // Whatever goes wrong here, the reading below meets again and reports.
+    try { served = await servedLayout(nativeBinary(), source.path(), MAX_PAGES, { timeoutMs: READER_TIMEOUT_MS, maxOutput: MAX_OUTPUT }); } catch { /* read below */ }
+    return extraction(key, buffer, source, false, served);
+  } finally { source.remove(); }
+}
+
+/** `served` is the Mac reader's answer when it was already asked. */
+function extraction(key, buffer, source, clone, served = null) {
+  const base = unread();
   let method;
   try {
-    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-drawing-'));
-    const input = path.join(directory, 'source.pdf');
-    fs.writeFileSync(input, buffer, { flag: 'wx' });
+    const input = source.path();
     let layout;
     const runtimeWarnings = [];
     if (process.platform === 'darwin') {
       try {
-        const result = spawnSync(nativeBinary(), [input, String(MAX_PAGES)], { encoding: 'utf8', timeout: 30_000, maxBuffer: MAX_OUTPUT });
+        const result = served ?? spawnSync(nativeBinary(), [input, String(MAX_PAGES)], { encoding: 'utf8', timeout: READER_TIMEOUT_MS, maxBuffer: MAX_OUTPUT });
         if (result.error) throw result.error;
         try { layout = JSON.parse(result.stdout); } catch { throw new Error('PDFKit returned invalid layout data.'); }
         if (result.status !== 0 || layout.error) throw new Error(layout.error ?? 'PDFKit could not extract this PDF.');
@@ -310,7 +359,5 @@ export function extractDrawingDocument(buffer, { filePath: _filePath, clone = tr
       method, warnings, pageCount: layout.pageCount ?? pages.length, pages, isDrawing: pages.some((page) => page.isDrawing) }, clone);
   } catch (error) {
     return remember(key, { ...base, method: method ?? null, status: 'error', warnings: [`Drawing extraction failed: ${error.message}`] }, clone);
-  } finally {
-    if (directory) fs.rmSync(directory, { recursive: true, force: true });
   }
 }

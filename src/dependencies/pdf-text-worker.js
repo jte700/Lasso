@@ -4,24 +4,23 @@
 
 import fs from 'node:fs';
 import { parentPort, workerData } from 'node:worker_threads';
-import { extractDrawingDocument } from './drawing-extraction.js';
+import { extractDrawingDocumentServed } from './drawing-extraction.js';
 import { extractPdfFullText } from './document-extraction.js';
-import { TextStore } from './text-store.js';
+import { stopReader } from './pdf-layout-server.js';
+import { TextStore, keepPdfText, pagesText } from './text-store.js';
 
 const { root, readerVersion, items } = workerData;
 const store = new TextStore(root, readerVersion, { tidy: false });
 for (const [index, item] of items.entries()) {
   try {
     const buffer = fs.readFileSync(item.blobPath);
-    const layout = extractDrawingDocument(buffer);
+    const layout = await extractDrawingDocumentServed(buffer);
+    const all = extractPdfFullText(buffer, { layout });
     // A reading the native reader failed, such as a timeout under load, is not kept.
-    if (layout.status !== 'error') {
-      store.set(`${item.contentHash}|pdf|all`, extractPdfFullText(buffer));
-      if (item.pages) {
-        store.set(`${item.contentHash}|pdf|pages`, layout.pages.map((page) => ({ pageNumber: page.pageNumber, text: page.text ?? '' })));
-      }
-    }
+    if (layout.status === 'error') parentPort.postMessage({ unkept: { contentHash: item.contentHash, text: { all, pages: null, failed: true } } });
+    else keepPdfText(store, item.contentHash, { all, pages: item.pages ? pagesText(layout.pages) : null });
   } catch { /* The server reads this one itself when it is asked for. */ }
   parentPort.postMessage({ progress: (index + 1) / items.length });
 }
+stopReader();
 parentPort.postMessage({ done: true });

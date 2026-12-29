@@ -134,6 +134,25 @@ test('PDF extraction decodes body text through embedded ToUnicode font maps', ()
   assert.match(metadata.textExcerpt, /Placental amino acid levels were significantly higher/);
 });
 
+test('PDF strings written in hexadecimal, as pieces or with entities are read as they are spelled', () => {
+  const hex = (text) => Buffer.from(text).toString('hex');
+  const body = `BT /F1 12 Tf [<${hex('Grain ')}> -20 <${hex('yield rose')}> -300 (by nine) -300 (\\050about\\051 percent)] TJ `
+    + `<${hex('with the higher nitrogen rate')}> Tj (Straw &amp; roots were weighed <b>twice</b> that year.) Tj ET`;
+  const read = extractPdfDocument(Buffer.from(`%PDF-1.4
+1 0 obj << /Title <FEFF00530074007200610077002000260061006D0070003B0020006700720061> /Author <${hex('R. Field &amp; T. Rower')}7> >> endobj
+2 0 obj << /Type /Page /Contents 3 0 R >> endobj
+3 0 obj << /Length ${body.length} >>
+stream
+${body}
+endstream
+endobj
+%%EOF`), { layout: { pages: [] } });
+  assert.equal(read.title, 'Straw & gra');
+  assert.equal(read.author, 'R. Field & T. Rowerp');
+  // The title comes first, and a piece loses the space it ends with.
+  assert.equal(read.textExcerpt, 'Straw & gra Grainyield rose by nine (about) percent with the higher nitrogen rate Straw & roots were weighed twice that year.');
+});
+
 test('PDF figure dependencies render the actual cited page instead of a scalar value', async () => {
   const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-pdf-figure-test-'));
   const root = path.join(sandbox, 'FigureProject');
