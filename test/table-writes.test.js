@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { DatabaseSync } from 'node:sqlite';
 import { TableIndex, TableWriter, writeTable } from '../src/dependencies/table-index.js';
 import { chunkRowIds, contentKey, storedTerms } from '../src/dependencies/table-storage.js';
@@ -223,6 +225,57 @@ for (const [long, short] of [['cells', 'display text'], ['display text', 'cells'
     slow.close();
   });
 }
+
+test('Rows waiting to be written do not keep the text they were read from in memory', () => {
+  // Arrange: each row's name is cut out of 20 KB of a sheet's text, and V8 keeps all of a text a long enough piece was cut from.
+  setFlagsFromString('--expose-gc');
+  const collect = runInNewContext('gc');
+  const index = new TableIndex(scratch());
+  const writer = new TableWriter(index.db, 'names', null, 0);
+  const nameOf = (row) => `SAMPLE-2024-${String(row).padStart(5, '0')}`;
+  const cellsOfRow = (row) => [Buffer.from(nameOf(row).padEnd(20_000, '<')).toString('latin1').slice(0, 17), String(row % 9)];
+  const heap = () => { collect(); return process.memoryUsage().heapUsed; };
+  writer.add([{ rowNumber: 0, cells: ['Sample', 'Reading'] }]);
+
+  // Act
+  const before = heap();
+  for (let from = 0; from < 4_000; from += 500) {
+    writer.add(Array.from({ length: 500 }, (_, row) => ({ rowNumber: from + row + 1, cells: cellsOfRow(from + row) })));
+  }
+  const waiting = [...writer.ready.flatMap(({ rows }) => rows), ...writer.uncut].length;
+  const held = heap() - before;
+  writer.finish({ merges: [] });
+
+  // Assert: the texts they were cut from are 80 MB.
+  assert.ok(waiting > 3_000, `${waiting} rows were waiting`);
+  assert.ok(held < 20_000_000, `they held ${Math.round(held / 1e6)} MB`);
+  assert.equal(index.search(writer.id, nameOf(2_345))[0].cells[0], nameOf(2_345));
+  index.close();
+});
+
+test('The names of rows with many words are written a group at a time, and all of them are found', () => {
+  // Arrange: 6,000 rows found by about 60 names each.
+  const index = new TableIndex(scratch());
+  const rows = [['Ward', 'Reading'], ...Array.from({ length: 6_000 }, (_, row) =>
+    [`${row.toString(36).padStart(4, '0')} ${Array.from({ length: 58 }, (_, word) => 'abcdefghij'[(row + word) % 10] + 'klmnopqrst'[word % 10]).join(' ')}`, String(row % 9)])];
+  const writer = new TableWriter(index.db, 'words', null, 0);
+  const groups = [];
+  const { writeTerms } = writer.store;
+  writer.store.writeTerms = function counted(terms) {
+    groups.push([...terms.values()].flatMap((inColumn) => [...inColumn.values()]).reduce((sum, ids) => sum + ids.length, 0));
+    return writeTerms.call(this, terms);
+  };
+
+  // Act
+  writer.add(rows.map((cells, rowNumber) => ({ rowNumber, cells })));
+  writer.finish({ merges: [] });
+
+  // Assert
+  const total = groups.reduce((sum, count) => sum + count, 0);
+  assert.ok(total > 300_000 && Math.max(...groups) < 200_100, `${groups}`);
+  assertExact(index.db);
+  index.close();
+});
 
 test('A stored run of rows removed before it is used again is written anew', () => {
   // Arrange: a new version finds its rows stored, then the only table that used them is cleaned up.

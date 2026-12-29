@@ -171,7 +171,8 @@ export class TableWriter {
 
   /**
    * A row as it is stored and, past a named table's header, the column its
-   * names are read from. Its key is made when it is first needed.
+   * names are read from. Its key is made when it is first needed. It holds no
+   * cell itself: one read from a workbook can keep all the text around it in memory.
    */
   stored(row) {
     const { dataStart, labelColumn, searchable } = this.shape;
@@ -181,7 +182,7 @@ export class TableWriter {
       ? JSON.stringify([...row.formulas].sort((left, right) => left - right)) : null;
     const named = searchable && row.ordinal >= dataStart && Number.isInteger(labelColumn);
     return { ordinal: row.ordinal, rowNumber: row.rowNumber, cellsJson, displayJson, formulaJson, key: null, cut: false, digest: null,
-      termColumn: named ? labelColumn : null, label: named ? row.cells[labelColumn] : null };
+      termColumn: named ? labelColumn : null };
   }
 
   /** Takes a table's next rows and writes them a batch of chunks at a time; `last` says there are no more. */

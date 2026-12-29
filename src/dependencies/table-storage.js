@@ -36,6 +36,8 @@ const CHECKPOINT_PAGES = 16_384;
 const ROWS_PER_STATEMENT = 32;
 const TERMS_PER_STATEMENT = 32;
 const KEYS_PER_STATEMENT = 128;
+// Names are sorted and written once this many are gathered, or at the end of a transaction.
+const TERMS_GATHERED = 200_000;
 // The values one row, and one name of a row, are stored as.
 const BODY_VALUES = 7;
 const TERM_VALUES = 3;
@@ -358,7 +360,7 @@ export class TableChunkStore {
    * Returns whether the table is still there.
    *
    * A chunk is { rows, known }: its consecutive rows, each { ordinal,
-   * rowNumber, cellsJson, displayJson, formulaJson, label, termColumn },
+   * rowNumber, cellsJson, displayJson, formulaJson, termColumn },
    * and the id `known` found for them, if any.
    */
   write(tableId, chunks) {
@@ -382,6 +384,7 @@ export class TableChunkStore {
     const bodies = this.storedBodies(chunks);
     const added = [];
     const terms = new Map();
+    let gathered = 0;
     let lastId = Number(this.statements.lastBody.get()?.seq ?? 0);
     const bodyOf = (row) => {
       const found = bodies.get(row.key);
@@ -401,7 +404,12 @@ export class TableChunkStore {
         if (row.termColumn != null && !hasColumn(body.columns, row.termColumn)) {
           body.columns = withColumn(body.columns, row.termColumn);
           body.named = true;
-          this.gatherTerms(terms, row, body.id);
+          gathered += this.gatherTerms(terms, row, body.id);
+          if (gathered >= TERMS_GATHERED) {
+            this.writeTerms(terms);
+            terms.clear();
+            gathered = 0;
+          }
         }
         return body;
       });
@@ -460,14 +468,17 @@ export class TableChunkStore {
     return id;
   }
 
+  /** Adds the names a row is found by; returns how many. */
   gatherTerms(terms, row, id) {
     if (!terms.has(row.termColumn)) terms.set(row.termColumn, new Map());
     const inColumn = terms.get(row.termColumn);
-    for (const term of rowTerms(row.label)) {
+    const names = rowTerms(JSON.parse(row.cellsJson)[row.termColumn]);
+    for (const term of names) {
       const ids = inColumn.get(term);
       if (ids) ids.push(id);
       else inColumn.set(term, [id]);
     }
+    return names.length;
   }
 
   /** Writes names in the order the index keeps them, so each of its pages is found and filled once. */
