@@ -63,6 +63,8 @@ function installMethods(prototype, ...groups) {
 // About what one mapped source object takes in memory (label, search text,
 // metadata), for the shared cache budget.
 const MAPPED_OBJECT_BYTES = 1_200;
+// The same with the form it is retrieved by, which is kept beside it (indexed-search.js).
+const RETRIEVED_OBJECT_BYTES = 1_800;
 
 export class PredictiveProvenanceService {
   constructor(timeline, rfi = null) {
@@ -90,7 +92,7 @@ export class PredictiveProvenanceService {
     // objects read back for the suggestions just offered, and the index on
     // disk, which a launch reads instead of every version row.
     this.searchIndexCache = new BoundedCache({ maxEntries: 512, budget, bytes: (index) => index.bytes });
-    this.indexedObjectCache = new BoundedCache({ maxEntries: 12_000, budget, bytes: () => MAPPED_OBJECT_BYTES });
+    this.indexedObjectCache = new BoundedCache({ maxEntries: 12_000, budget, bytes: () => RETRIEVED_OBJECT_BYTES });
     this.largeSnapshots = new BoundedCache({ maxEntries: 2_048 });
     this.searchIndexStore = new SearchIndexStore(path.join(timeline.config.dataDir, 'derived', 'search-index'));
     // Whether an object has values below it, kept with the retrieval objects

@@ -35,8 +35,9 @@ function rowNumberKey(keyPrefix, descriptor) {
  * What `rowOccurrence` answers for each row of a table read in order from its
  * first, without asking the table index: call it with every row's label, once.
  * As there, a name the index stores a term for is counted among rows that have
- * one, and any other name among them all. For the first rows only: past
- * MAX_INDEXED_TABLE_ROWS, or MAX_NAME_MATCHES of one name, it answers null.
+ * one, and any other name among them all. They agree over the first rows only:
+ * past MAX_INDEXED_TABLE_ROWS, or MAX_NAME_MATCHES of one name, `rowOccurrence`
+ * answers null and this goes on counting.
  */
 export function occurrencesDown() {
   const named = new Map();
