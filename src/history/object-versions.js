@@ -39,6 +39,9 @@ const VERSION_ROW_BYTES = 900;
 // Typed resolution starts at the candidate objects only when they number less
 // than this share of the index's rows (see resolvedTypes).
 const CANDIDATE_SHARE = 4;
+// An index reads only its changed files' objects from its base when they
+// number no more than this share of the base's (see changedFrom).
+const CHANGED_SHARE = 4;
 // Rows read per step when an index is read a page at a time.
 const RESOLVED_PAGE_ROWS = 1_000;
 
@@ -72,6 +75,44 @@ SELECT ${VERSION_COLUMNS}
 FROM nearest JOIN scientific_object_versions v ON v.rowid = nearest.version_rowid
 JOIN scientific_objects o ON o.id = v.object_id
 ORDER BY o.object_type, v.label, o.rowid`;
+
+// The nearest entries of a few objects, listed by a `candidates(id)` table
+// named before this, without visiting the rest of the index.
+const NEAREST_CANDIDATES = `entries AS (
+  SELECT v.object_id, v.rowid AS version_rowid, chain.depth FROM candidates c
+  CROSS JOIN scientific_object_versions v ON v.object_id = c.id
+  JOIN chain ON v.snapshot_id = chain.snapshot_id
+  UNION ALL
+  SELECT r.object_id, NULL, chain.depth FROM candidates c
+  CROSS JOIN scientific_object_removals r ON r.object_id = c.id
+  JOIN chain ON r.snapshot_id = chain.snapshot_id
+),
+nearest AS (SELECT object_id, version_rowid, MIN(depth) AS depth FROM entries GROUP BY object_id)`;
+
+// Rows and order as RESOLVE_OBJECTS has them, for a JSON list of object ids.
+const RESOLVE_LISTED = `${INDEX_CHAIN},
+candidates AS (SELECT value AS id FROM json_each(?)),
+${NEAREST_CANDIDATES}
+SELECT ${VERSION_COLUMNS}
+FROM nearest JOIN scientific_object_versions v ON v.rowid = nearest.version_rowid
+JOIN scientific_objects o ON o.id = v.object_id
+ORDER BY o.object_type, v.label, o.rowid`;
+
+// Objects recorded along a chain in the files of a JSON list of paths. Each
+// index of the chain is asked for its next path after the last, so this takes
+// a step per file it recorded, not one per object or per listed path.
+const OBJECTS_IN_FILES = `${INDEX_CHAIN},
+recorded(snapshot_id, path) AS (
+  SELECT snapshot_id, (SELECT MIN(v.path) FROM scientific_object_versions v WHERE v.snapshot_id = chain.snapshot_id)
+  FROM chain
+  UNION ALL
+  SELECT snapshot_id, (SELECT MIN(v.path) FROM scientific_object_versions v
+    WHERE v.snapshot_id = recorded.snapshot_id AND v.path > recorded.path)
+  FROM recorded WHERE path IS NOT NULL
+)
+SELECT DISTINCT v.object_id FROM recorded
+CROSS JOIN scientific_object_versions v ON v.snapshot_id = recorded.snapshot_id AND v.path = recorded.path
+WHERE recorded.path IN (SELECT value FROM json_each(?)) LIMIT ?`;
 
 const RESOLVE_LOCATIONS = `${RESOLVE_ENTRIES}
 SELECT v.object_id, o.project_id, v.path
@@ -524,16 +565,7 @@ export class ObjectVersionStore {
     return this.db.prepare(`${INDEX_CHAIN},
       candidates AS (SELECT id FROM scientific_objects
         WHERE project_id = ? AND object_key >= ? AND object_key < ? AND instr(object_key, ':cell:~') > 0),
-      entries AS (
-        SELECT v.object_id, v.rowid AS version_rowid, chain.depth FROM candidates c
-        CROSS JOIN scientific_object_versions v ON v.object_id = c.id
-        JOIN chain ON v.snapshot_id = chain.snapshot_id
-        UNION ALL
-        SELECT r.object_id, NULL, chain.depth FROM candidates c
-        CROSS JOIN scientific_object_removals r ON r.object_id = c.id
-        JOIN chain ON r.snapshot_id = chain.snapshot_id
-      ),
-      nearest AS (SELECT object_id, version_rowid, MIN(depth) AS depth FROM entries GROUP BY object_id)
+      ${NEAREST_CANDIDATES}
       SELECT o.object_key, v.value_text, v.anchor_json
       FROM nearest JOIN scientific_object_versions v ON v.rowid = nearest.version_rowid
       JOIN scientific_objects o ON o.id = v.object_id`).all(snapshotId, projectId, prefix, upper);
@@ -560,7 +592,7 @@ export class ObjectVersionStore {
     }
     const insert = this.db.prepare(INSERT_VERSION);
     const createdAt = now();
-    let cacheRows = entries.length <= this.sets.maxWeight && this.sets.maxEntries > 0;
+    let cacheRows = this.keepsSet(entries.length);
     const store = ({ object }, fields, versionId = crypto.randomUUID()) => {
       insert.run(versionId, object.id, snapshotId, ...fields, createdAt);
       if (!cacheRows) return null;
@@ -603,8 +635,12 @@ export class ObjectVersionStore {
       this.depths.set(snapshotId, 0);
       return entries.length;
     }
-    const previous = baseCount <= this.sets.maxWeight ? this.resolved(base) : null;
-    cacheRows = cacheRows && previous !== null && baseCount + entries.length <= this.sets.maxWeight;
+    // A save usually changes one file of many, so only that file's objects are
+    // read, unless the whole base is already in memory. No set is kept for the
+    // new index then: whoever needs every object resolves them when they do.
+    const changed = this.sets.has(base) ? null : this.changedFrom(base, baseCount, entries, carriedPaths);
+    const previous = changed ?? (baseCount <= this.sets.maxWeight ? this.resolved(base) : null);
+    cacheRows = cacheRows && !changed && previous !== null && baseCount + entries.length <= this.sets.maxWeight;
     this.db.prepare('INSERT INTO object_index_bases(snapshot_id, base_snapshot_id, created_at) VALUES (?, ?, ?)')
       .run(snapshotId, base, createdAt);
     const replaced = new Set();
@@ -637,13 +673,40 @@ export class ObjectVersionStore {
     recordPassageSuccessions(this.db, snapshotId);
     // The new index read without the database: its base's rows with this
     // index's changes applied, in the order RESOLVE_OBJECTS returns.
-    if (cacheRows) {
+    if (cacheRows && this.keepsSet(count)) {
       const kept = replaced.size ? previous.rows.filter((row) => !replaced.has(row.object_id)) : previous.rows;
       this.sets.set(snapshotId, resolvedSet(snapshotId, version, mergeSorted(kept, added.sort(compareResolved), compareResolved)));
     }
     this.chains.delete(snapshotId);
     this.depths.set(snapshotId, this.depthOf(base) + 1);
     return count;
+  }
+
+  /** Whether a resolved set of this many rows would be kept. A large folder's is over the shared memory budget. */
+  keepsSet(rowCount) {
+    const { maxEntries, maxWeight, budget } = this.sets;
+    return maxEntries > 0 && rowCount <= maxWeight && (!budget || rowCount * VERSION_ROW_BYTES <= budget.limit);
+  }
+
+  /**
+   * The part of an index that one built on it can change, as a resolved set:
+   * the objects of `entries`, and every object in a file outside
+   * `carriedPaths`. Null when no file was carried over, or when that is much
+   * of the index, which is then quicker to read whole. An index holds objects
+   * only in files its snapshot lists, so files deleted or renamed before it
+   * are not looked at again.
+   */
+  changedFrom(snapshotId, objectCount, entries, carriedPaths) {
+    const most = Math.floor(objectCount / CHANGED_SHARE);
+    if (!this.files || !carriedPaths?.size || entries.length > most) return null;
+    const outside = [...this.files.manifest(snapshotId).byPath.keys()].filter((filePath) => !carriedPaths.has(filePath));
+    const ids = new Set(entries.map(({ object }) => object.id));
+    // Most of an edited file's objects are entries too, so they are counted once.
+    if (outside.length) {
+      for (const row of this.db.prepare(OBJECTS_IN_FILES).all(snapshotId, JSON.stringify(outside), most + 1)) ids.add(row.object_id);
+    }
+    if (ids.size > most) return null;
+    return resolvedSet(snapshotId, null, this.db.prepare(RESOLVE_LISTED).all(snapshotId, JSON.stringify([...ids])));
   }
 
   /** Every object of an index as { object_id, version_id, path }, from its resolved set when there is one. */
