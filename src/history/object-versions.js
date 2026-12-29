@@ -803,7 +803,12 @@ export class ObjectVersionStore {
     const removed = this.db.prepare('SELECT 1 FROM scientific_object_removals WHERE snapshot_id = ? AND object_id = ?');
     const added = [];
     for (const entry of entries) {
-      if (this.nearestVersion(snapshotId, entry.object.id) || removed.get(snapshotId, entry.object.id)) continue;
+      // Asked of the database: another process may have recorded it since the rows held here were read.
+      if (this.versionRowidAt(snapshotId, entry.object.id) !== null) {
+        if (!this.nearestVersion(snapshotId, entry.object.id)) this.sets.delete(snapshotId);
+        continue;
+      }
+      if (removed.get(snapshotId, entry.object.id)) continue;
       insert.run(crypto.randomUUID(), entry.object.id, snapshotId, ...storedFields(entry.descriptor), now());
       added.push(entry);
     }

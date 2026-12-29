@@ -494,6 +494,59 @@ test('A row another process added is not lost to one that holds the rows it knew
   }
 });
 
+/** A folder two processes have open, with a line of code that is recorded when what is typed first names it. */
+function sharedLine(t) {
+  const files = folder();
+  files.write('model/bracket.py', 'width = 4\n\nwombat = trim(alpha)\n');
+  const { app, id } = started(t, files);
+  const other = open(t, files.dataDir);
+  const offer = ({ dependencies }) => {
+    const text = 'It is set in bracket.py line 3';
+    return dependencies.predict(id, { text, cursor: text.length, blockIndex: 0 }).workspaceCompletions
+      .some(({ dependencyCandidate }) => dependencyCandidate?.objectKey.endsWith(':3-3'));
+  };
+  const recorded = () => app.db.prepare(`SELECT count(*) AS count FROM scientific_object_versions
+    WHERE object_id IN (SELECT id FROM scientific_objects WHERE object_key LIKE '%:3-3')`).get().count;
+  // The other process holds the folder's rows from before the line was recorded.
+  other.timeline.objectVersions.resolved(currentSnapshot(other, id));
+  assert.equal(recorded(), 0);
+  assert.ok(offer(app));
+  assert.equal(recorded(), 1);
+  const save = (text) => {
+    fs.appendFileSync(path.join(files.root, 'notes.md'), `\n${text}\n`);
+    other.timeline.capture(id, actor);
+  };
+  return { files, id, other, offer, recorded, save };
+}
+
+test('A row two processes offer at one version is recorded once and offered by both', (t) => {
+  const { other, offer, recorded } = sharedLine(t);
+  assert.ok(offer(other));
+  assert.equal(recorded(), 1);
+});
+
+test('A row another process offered at an earlier version is recorded once, and follows its file', (t) => {
+  const { files, id, other, offer, recorded, save } = sharedLine(t);
+  const found = (word) => other.dependencies.searchIndexFor(id).text.get(word)?.length ?? 0;
+  save('The first visit was made.');
+  checked(other, id, 'the first save');
+  const lines = found('alpha');
+  assert.ok(lines > 0);
+  assert.ok(offer(other));
+  assert.equal(recorded(), 1);
+  save('The second visit was made.');
+  checked(other, id, 'the second save');
+  assert.equal(found('alpha'), lines);
+  files.write('model/bracket.py', 'width = 4\n\nwombat = trim(beta)\n');
+  other.timeline.capture(id, actor);
+  checked(other, id, 'the line changed');
+  assert.deepEqual([found('alpha'), found('beta')], [0, lines]);
+  fs.rmSync(path.join(files.root, 'model/bracket.py'));
+  other.timeline.capture(id, actor);
+  checked(other, id, 'its file was deleted');
+  assert.deepEqual([found('alpha'), found('beta')], [0, 0]);
+});
+
 test('A row offered where fewer objects were counted than there are is not lost', (t) => {
   const files = folder();
   const app = open(t, files.dataDir);
