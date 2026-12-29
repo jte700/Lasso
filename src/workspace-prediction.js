@@ -8,7 +8,7 @@ import { setImmediate as yieldTurn } from 'node:timers/promises';
 import { HttpError } from './history/errors.js';
 import { currentClauseStart, LINKED_VALUES_SHOWN, namesFocusedFile, SUGGESTIONS_SHOWN, writtenBeforeCaret } from './dependencies/service.js';
 import { dictatedNameEnds, hasSuggestions, namesInFull, softenDictatedPauses } from './dependencies/dictation.js';
-import { matchedSourceWords, ownWordKeys, typedSentence, typedWordKeys } from './dependencies/direct-match.js';
+import { matchedSourceWords, hasOwnWords, typedSentence, typedWordKeys } from './dependencies/direct-match.js';
 import { focusedDependency, tag, distinctRanked } from './workspace-ranking.js';
 import { suggestionDetail } from './dependencies/suggestion-detail.js';
 
@@ -269,10 +269,7 @@ export const workspacePredictionMethods = {
     // what is being written when a passage holds every word of it ("Pending
     // changes total"): that name follows the passages.
     const clauseWords = typedWordKeys(String(input.text ?? '').slice(clauseStart, cursor));
-    const holdsClause = (slot) => {
-      const own = ownWordKeys(slot.dependencyCandidate ?? slot, slot.replacementText ?? '');
-      return clauseWords.every((word) => own.includes(word));
-    };
+    const holdsClause = (slot) => hasOwnWords(slot.dependencyCandidate ?? slot, slot.replacementText ?? '', clauseWords);
     const wholeClause = clauseWords.length > 1 && current.some((slot) => slot.sharedWordsOnly && holdsClause(slot));
     const narrow = (slot) => wholeClause && slot.group === 'claim' && slot.claim.type === 'STUDY_VARIABLE'
       && typedWordKeys(slot.claim.text).length < clauseWords.length && !holdsClause(slot);

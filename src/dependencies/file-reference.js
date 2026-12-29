@@ -37,10 +37,27 @@ function spelledMatch(object, typed, terms) {
   return { label: withSheet(object, extensionTyped ? filename : stem), score: scoreOf(match), matchedBy: 'file-name' };
 }
 
+// An indexed object is frozen, so the names its file goes by never change.
+const named = new WeakMap();
+
+/** The names plain words can spell a file by, each with its words, in the order they are tried. */
+function namesOf(object) {
+  let names = named.get(object);
+  if (names) return names;
+  const stem = humanStem(fileName(object));
+  const sheet = object.metadata?.sheet;
+  const title = sheet ? null : [object.metadata?.title, object.label].find(value => typeof value === 'string'
+    && !genericTitle(value) && normalized(value) !== normalized(stem) && normalized(value) !== normalized(fileName(object)));
+  names = [stem, sheet, title].filter(Boolean)
+    .map(name => ({ source: words(name), label: sheet ? `${stem} · ${sheet}` : name === title ? title : stem }));
+  if (Object.isFrozen(object)) named.set(object, names);
+  return names;
+}
+
 // Plain words must begin a name and follow it word for word. The middle of a
 // free-text title ("... blood pressure in adults") is ordinary prose.
-function leadingMatch(name, terms) {
-  const source = words(name), last = terms.length - 1;
+function leadingMatch(source, terms) {
+  const last = terms.length - 1;
   if (terms.length > source.length) return null;
   const fits = terms.every((term, index) => source[index] === term
     || (index === last && term.length >= 2 && source[index].startsWith(term)));
@@ -51,16 +68,11 @@ function leadingMatch(name, terms) {
 function wordedMatch(object, terms) {
   // One plain word is more likely part of the sentence than a file's name.
   if (terms.length < 2) return null;
-  const stem = humanStem(fileName(object));
-  const sheet = object.metadata?.sheet;
-  const title = sheet ? null : [object.metadata?.title, object.label].find(value => typeof value === 'string'
-    && !genericTitle(value) && normalized(value) !== normalized(stem) && normalized(value) !== normalized(fileName(object)));
-  const names = [stem, sheet, title].filter(Boolean)
-    .map(name => ({ name, match: leadingMatch(name, terms) })).filter(item => item.match);
+  const names = namesOf(object).map(({ source, label }) => ({ label, match: leadingMatch(source, terms) }))
+    .filter(item => item.match);
   const chosen = names.find(item => item.match === 'exact') ?? names[0];
   if (!chosen) return null;
-  return { label: sheet ? `${stem} · ${sheet}` : chosen.name === title ? title : stem,
-    score: scoreOf(chosen.match), matchedBy: 'file-name' };
+  return { label: chosen.label, score: scoreOf(chosen.match), matchedBy: 'file-name' };
 }
 
 /**
