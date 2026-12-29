@@ -109,6 +109,27 @@ export const objectAccessMethods = {
     return this.mappedObjects(projectId, { rows, snapshotId: target });
   },
 
+  /**
+   * The objects whose stored text `condition` picks (see
+   * ObjectVersionStore.matching), as and in the order `objectsAt` lists them.
+   * Null when it picks more than `share` of the snapshot's objects.
+   */
+  objectsMatching(projectId, snapshotId, { condition, parameters }, share) {
+    this.ensureIndex(projectId, snapshotId);
+    const versions = this.timeline.objectVersions;
+    const rows = versions.matching(snapshotId, condition, parameters, Math.ceil(versions.indexedCount(snapshotId) * share));
+    if (!rows) return null;
+    const at = { snapshotId, version: versions.snapshotVersion(snapshotId), hashOf: versions.fileHashes(snapshotId) };
+    return rows.filter((row) => row.project_id === projectId).map((row) => {
+      // Mapping a whole PDF reads its text, so those are kept as typing keeps them.
+      if (!/\.pdf$/i.test(row.path)) return this.mappedObject(row, at);
+      const key = `${snapshotId}|${row.version_rowid}`;
+      const object = this.indexedObjectCache.get(key) ?? this.mappedObject(row, at);
+      this.indexedObjectCache.set(key, object);
+      return object;
+    }).filter(isOfferedObject);
+  },
+
   /** Version rows as the objects suggestions and search are offered. */
   mappedObjects(projectId, resolved) {
     // A version spans snapshots whose files differ; its bytes are this snapshot's.

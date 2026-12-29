@@ -70,10 +70,13 @@ entries AS (
 ),
 nearest AS (SELECT object_id, version_rowid, MIN(depth) AS depth FROM entries GROUP BY object_id)`;
 
-const RESOLVE_OBJECTS = `${RESOLVE_ENTRIES}
+// Versions are read in the order they are stored: by object id, a large
+// index would be read from all over the database.
+const RESOLVE_OBJECTS = `${RESOLVE_ENTRIES},
+stored AS MATERIALIZED (SELECT version_rowid FROM nearest WHERE version_rowid IS NOT NULL ORDER BY version_rowid)
 SELECT ${VERSION_COLUMNS}
-FROM nearest JOIN scientific_object_versions v ON v.rowid = nearest.version_rowid
-JOIN scientific_objects o ON o.id = v.object_id
+FROM stored CROSS JOIN scientific_object_versions v ON v.rowid = stored.version_rowid
+CROSS JOIN scientific_objects o ON o.id = v.object_id
 ORDER BY o.object_type, v.label, o.rowid`;
 
 // The nearest entries of a few objects, listed by a `candidates(id)` table
@@ -212,6 +215,36 @@ export class ObjectVersionStore {
       this.sets.set(snapshotId, set);
     }
     return set;
+  }
+
+  /**
+   * The versions at a snapshot that `condition` (SQL over a version row `v`)
+   * picks, as and in the order `resolved` lists them, with `version_rowid`.
+   * SQLite checks each row where it is stored, so nothing else is read into
+   * memory. Null when it picks more than `limit`.
+   */
+  matching(snapshotId, condition, parameters, limit) {
+    const chain = this.chain(snapshotId);
+    const rows = this.db.prepare(`${INDEX_CHAIN}
+      SELECT ${VERSION_COLUMNS}, v.rowid AS version_rowid FROM chain
+      CROSS JOIN scientific_object_versions v ON v.snapshot_id = chain.snapshot_id
+      CROSS JOIN scientific_objects o ON o.id = v.object_id
+      WHERE ${condition} LIMIT ?`).all(snapshotId, ...parameters, limit + 1);
+    if (rows.length > limit) return null;
+    // Put in order here, so SQLite can stop as soon as there are too many.
+    rows.sort(compareResolved);
+    if (chain.size === 1 || !rows.length) return rows;
+    // An index nearer the snapshot may have replaced or removed what was picked.
+    const ids = JSON.stringify([...new Set(rows.map((row) => row.object_id))]);
+    const nearest = new Map();
+    for (const entry of this.db.prepare(`SELECT v.object_id, v.snapshot_id FROM json_each(?) picked
+      CROSS JOIN scientific_object_versions v ON v.object_id = picked.value
+      UNION ALL SELECT r.object_id, r.snapshot_id FROM json_each(?) picked
+      CROSS JOIN scientific_object_removals r ON r.object_id = picked.value`).iterate(ids, ids)) {
+      const depth = chain.get(entry.snapshot_id);
+      if (depth < (nearest.get(entry.object_id) ?? Infinity)) nearest.set(entry.object_id, depth);
+    }
+    return rows.filter((row) => chain.get(row.recorded_snapshot_id) === nearest.get(row.object_id));
   }
 
   /** Where each object at a snapshot is, { object_id, project_id, path }, without reading its content. */
