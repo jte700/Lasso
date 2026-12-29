@@ -181,11 +181,12 @@ export function objectsFromTabular(file, fileName, headers, rawRows, options = {
   return Object.defineProperty(objects, 'deep', { value: truncated && searchable });
 }
 
-/** The cells of a row a table reads, as { columnIndex, column, value }. */
-function indexedCells(context, row, sectionRow) {
+/** The cells of a row a table reads, as { columnIndex, column, value }; those of `columns` only, when given. */
+function indexedCells(context, row, sectionRow, columns) {
   const { headers, labelColumn, firstColumnActsAsRowLabels, statement } = context;
   const cells = [];
   for (const [columnIndex, column] of headers.slice(0, 80).entries()) {
+    if (columns && !columns.has(columnIndex)) continue;
     if (statement && (!column || sectionRow)) continue;
     // The label names the row; as a cell it would only repeat that name.
     // A column A without a heading stays unread when the labels sit further
@@ -210,13 +211,15 @@ function indexedCells(context, row, sectionRow) {
  * a row without a name by a provisional token made from its cells, which the
  * indexer's identity step (row-identity.js) may swap for the token the same
  * row had in the file's previous version. The row number stays in anchors.
+ * With `columns`, only those columns' cells are made. A row without a name
+ * needs every cell for its token, so a caller naming columns gives `identity`.
  */
 export function tableRowObjects(context, { row, rowIndex, rowNumber, rowLabel, section = '', sectionRow = false,
-  identity = null, occurrences = null }) {
+  identity = null, occurrences = null, columns = null }) {
   const { file, fileName, keyPrefix, sheet, headers, firstColumnActsAsRowLabels, rowDescribesVariable, formulaCells } = context;
   const named = Boolean(firstColumnActsAsRowLabels && rowLabel);
   const rowKey = named ? rowLabel : `row:${rowIndex + 1}`;
-  const values = indexedCells(context, row, sectionRow);
+  const values = indexedCells(context, row, sectionRow, columns);
   if (!named && !values.length) return { rowObject: null, cells: [] };
   const rowIdentity = identity ?? occurrences(named ? labelIdentity(rowLabel)
     : provisionalToken(values.map(({ columnIndex, column, value }) => [String(column || columnIndex), value])));

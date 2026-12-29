@@ -14,6 +14,10 @@ import {
 } from './value-match.js';
 import { contextualCompletionRange, sameDocument, typedValueCloseness } from './workspace-completion.js';
 
+// The table an object is of: its file, and its sheet, so a workbook's data
+// sheets beside its dictionary still count.
+const tableKey = (object) => `${object.path}\u0000${object.metadata.sheet ?? object.anchor?.sheet ?? ''}`;
+
 /**
  * Table cells as their sheet has them: rows top to bottom, each row's cells
  * left to right, with the linked source's own table first. Anything that is
@@ -25,9 +29,8 @@ import { contextualCompletionRange, sameDocument, typedValueCloseness } from './
 function inSheetOrder(objects, source) {
   const end = Number.MAX_SAFE_INTEGER;
   const elsewhere = (object) => Number(!sameDocument(object, source));
-  const table = (object) => `${object.path}\u0000${object.metadata.sheet ?? object.anchor?.sheet ?? ''}`;
   return objects.toSorted((left, right) => elsewhere(left) - elsewhere(right)
-    || table(left).localeCompare(table(right))
+    || tableKey(left).localeCompare(tableKey(right))
     || (left.anchor?.rowIndex ?? end) - (right.anchor?.rowIndex ?? end)
     || (left.anchor?.columnIndex ?? end) - (right.anchor?.columnIndex ?? end));
 }
@@ -55,6 +58,18 @@ function typedFirst(objects, typed) {
 }
 
 export const linkedValuesMethods = {
+  /** The tables that are data dictionaries among retrieved objects: a list of them, or a large folder's index. */
+  dictionaryTablesOf(objects) {
+    let tables = this.dictionaryTables.get(objects);
+    if (!tables) {
+      const variables = Array.isArray(objects) ? objects : this.indexedDefinitions(objects);
+      tables = new Set(variables.filter((object) => object.objectType === 'VARIABLE' && object.metadata.dictionary
+        && object.anchor?.kind === 'table-cell').map(tableKey));
+      this.dictionaryTables.set(objects, tables);
+    }
+    return tables;
+  },
+
   /**
    * The values listed below a linked source. With `probe`, only whether the
    * list would hold a value from an object other than the source itself:
@@ -100,21 +115,15 @@ export const linkedValuesMethods = {
     // The column naming a table's rows ("Supplier") has those rows as its values.
     const rowsAreValues = this.columnNamesRows(source);
     const isNamingRow = (object) => rowsAreValues && object.objectType === 'DATASET_ROW';
-    const retrieved = searchIndex
-      ? this.relatedIndexedObjects(searchIndex, source, variableKey, { wholeDrawing, namedRow, sourceRow, rowsAreValues })
-      : this.workspaceRetrievalObjects(ownerId, source.snapshotId);
+    const related = { wholeDrawing, namedRow, sourceRow, rowsAreValues };
+    // A folder's objects, held as a list or searched in its index.
+    const held = searchIndex ?? this.workspaceRetrievalObjects(ownerId, source.snapshotId);
     // A large table's later rows come from the table index, as few as the words typed name.
     const indexedRelated = wholeDrawing ? [] : this.indexedRelatedObjects(projectId, source, tail,
-      { variableKey, rowsAreValues, known: searchIndex ? this.indexedKeys(searchIndex) : this.keysOf(retrieved) });
-    const workspaceObjects = indexedRelated.length ? [...retrieved, ...indexedRelated] : retrieved;
+      { variableKey, rowsAreValues, known: searchIndex ? this.indexedKeys(searchIndex) : this.keysOf(held) });
     // A data dictionary's cells describe the variable (its description and
     // units); they are not values of it, unless that file is the linked source.
-    // Keyed by sheet: a workbook's data sheets beside its dictionary still count.
-    const tableKey = (object) => `${object.path}\u0000${object.metadata.sheet ?? object.anchor?.sheet ?? ''}`;
-    const dictionaryTables = new Set(workspaceObjects
-      .filter((object) => object.objectType === 'VARIABLE' && object.metadata.dictionary
-        && object.anchor?.kind === 'table-cell')
-      .map(tableKey));
+    const dictionaryTables = this.dictionaryTablesOf(held);
     const describesVariable = (object) => dictionaryTables.has(tableKey(object))
       && (source.objectType === 'VARIABLE' || tableKey(object) !== tableKey(source));
     const relatesToSource = wholeDrawing
@@ -138,15 +147,29 @@ export const linkedValuesMethods = {
     const columnOfAnotherDocument = (object) => source.anchor?.kind === 'table-column' && !source.metadata.dictionary
       && !sameDocument(object, source)
       && normalizedVariable(object.metadata.column ?? object.anchor?.column) === variableKey;
-    const allRelatedObjects = workspaceObjects
-      .filter((object) => !describesVariable(object) && !columnOfAnotherDocument(object))
-      .filter((object) => (object.id !== source.id || dependencySelectsRow || dependencySelectsColumn
-        || dependencyNamesMeasurement) && object.objectType !== 'VARIABLE' && relatesToSource(object));
+    const inSourceTable = (object) => object.path === source.path
+      && String(object.metadata.sheet ?? '') === String(source.metadata.sheet ?? '');
+    // What is written for an object as one of the source's values, or null when it states none.
+    const textOf = (object) => (isNamingRow(object) ? String(object.anchor?.rowKey ?? object.label ?? '').trim() || null
+      : contextualStoredValue(object, tail));
+    const isRelated = (object) => object.objectType !== 'VARIABLE' && relatesToSource(object)
+      && (object.id !== source.id || dependencySelectsRow || dependencySelectsColumn || dependencyNamesMeasurement)
+      && !describesVariable(object) && !columnOfAnotherDocument(object);
+    // Values in the source's own table are listed whatever else there is, so
+    // for a probe the first of them is the answer and the rest go unread.
+    if (probe && !tail && !dependencySelectsRow && !dependencySelectsColumn) {
+      const listed = (object) => object.id !== source.id && isRelated(object)
+        && (source.objectType === 'VARIABLE' || inSourceTable(object)) && Boolean(textOf(object));
+      if (indexedRelated.some(listed)) return true;
+      for (const object of searchIndex ? this.relatedInOwnFile(searchIndex, source, variableKey, related) : held) {
+        if (listed(object)) return true;
+      }
+    }
+    const retrieved = searchIndex ? this.relatedIndexedObjects(searchIndex, source, variableKey, related) : held;
+    const allRelatedObjects = [...retrieved, ...indexedRelated].filter(isRelated);
     // A model with nothing measured (a native CAD file) leaves the sentence to other suggestions.
     if (wholeDrawing && !allRelatedObjects.length) return null;
-    const sameSourceObjects = source.objectType === 'VARIABLE' ? [] : allRelatedObjects
-      .filter((object) => object.path === source.path
-        && String(object.metadata.sheet ?? '') === String(source.metadata.sheet ?? ''));
+    const sameSourceObjects = source.objectType === 'VARIABLE' ? [] : allRelatedObjects.filter(inSourceTable);
     const relatedObjects = sameSourceObjects.length ? sameSourceObjects : allRelatedObjects;
     const requestedRows = rowReferencesInText(activeTail,
       relatedObjects.map((object) => object.anchor?.rowKey ?? object.metadata.row));
@@ -292,8 +315,7 @@ export const linkedValuesMethods = {
         const numeric = numericDescriptor(object.valueText);
         const resultPath = /(^|\/)(?:results?|outputs?|analysis)(\/|$)/i.test(object.path);
         const derivedField = /\b(?:fold|change|difference|effect|estimate|ratio|percent|reduction|increase|decrease)\b/.test(field);
-        const contextualText = isNamingRow(object) ? String(object.anchor?.rowKey ?? object.label ?? '').trim() || null
-          : contextualStoredValue(object, tail);
+        const contextualText = textOf(object);
         if (!contextualText || written.get(object.id)?.has(contextualText.toLowerCase())) return null;
         let score = object.objectType === 'RESULT' ? 0.52
           : ['VALUE', 'DATASET_VALUE'].includes(object.objectType) ? 0.28 : 0.18;

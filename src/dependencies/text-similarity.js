@@ -29,6 +29,8 @@ export function prefixTokenScore(query, candidate) {
   const tokens = String(candidate ?? '').match(/[A-Za-z][A-Za-z0-9'’-]*/g) ?? [];
   let best = 0;
   for (const token of tokens) {
+    // A token begins with a letter, so one beginning with another is not worth spelling out.
+    if (token[0].toLowerCase() !== expected[0]) continue;
     const actual = normalizedName(token);
     if (actual === expected) return 1;
     if (actual.startsWith(expected)) best = Math.max(best, 0.92);

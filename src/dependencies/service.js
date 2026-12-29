@@ -96,6 +96,8 @@ export class PredictiveProvenanceService {
     // Whether an object has values below it, kept with the retrieval objects
     // it was worked out from, so it goes when they are read again.
     this.narrowingCache = new WeakMap();
+    // Which tables are data dictionaries, kept the same way.
+    this.dictionaryTables = new WeakMap();
     // Raw descriptors are cached before dictionary enrichment. Changing a
     // dictionary must still update unchanged source files in the next snapshot.
     // A workbook sheet's objects by its part signature, so an edit to one sheet reads only that sheet.

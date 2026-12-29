@@ -253,6 +253,44 @@ const parse = (body, place, map) => ({ ordinal: map.ordinals[place], rowNumber: 
   // Only a row with a formula says which of its cells hold one.
   ...(body.formula_columns ? { formulas: JSON.parse(body.formula_columns) } : {}) });
 
+/** A statement's results by position, each read the first time it is asked for and kept until `close`. */
+function readOnce(results, read) {
+  const kept = [];
+  let done = false;
+  return {
+    at(position) {
+      while (!done && kept.length <= position) {
+        const next = results.next();
+        if (next.done) done = true;
+        else kept.push(read(next.value));
+      }
+      return kept[position];
+    },
+    // A statement left partway would hold its view of the database open.
+    close() { if (!done) results.return?.(); },
+  };
+}
+
+/** Up to `limit` places of a table's rows under `names`, lists of row ids by name: name by name, each in table order. */
+function placesNamed(map, names, limit) {
+  const places = [];
+  const { ordinals, dataStart } = map;
+  let group = [];
+  for (let position = 0; places.length < limit; position += 1) {
+    const rowIds = names.at(position);
+    if (!rowIds) break;
+    for (const rowId of rowIds) {
+      for (const place of placesOf(map, rowId)) if (ordinals[place] >= dataStart) group.push(place);
+    }
+    if (!group.length) continue;
+    for (const place of group.sort((left, right) => left - right)) {
+      if (places.length < limit && !places.includes(place)) places.push(place);
+    }
+    group = [];
+  }
+  return places;
+}
+
 /** Reads the table index; builds of large files run in a worker. */
 export class TableIndex {
   /** `keep(hashes)` returns which of these file contents some snapshot still needs (see cleanup). */
@@ -272,8 +310,9 @@ export class TableIndex {
         JOIN table_chunks c ON c.id = p.chunk_id WHERE p.table_id = ? ORDER BY p.first_ordinal`),
       body: this.db.prepare('SELECT id, cells_json, display_json, formula_columns FROM table_row_bodies WHERE id = ?'),
       bodies: this.db.prepare('SELECT id, cells_json, display_json, formula_columns FROM table_row_bodies WHERE id IN (SELECT value FROM json_each(?))'),
-      search: this.db.prepare(`SELECT term, row_id FROM table_row_terms
-        WHERE label_column = ? AND term >= ? AND term < ? ORDER BY term, row_id LIMIT ?`),
+      // One result per name, since handing rows over one at a time costs more than finding them.
+      search: this.db.prepare(`SELECT json_group_array(row_id) AS row_ids FROM (SELECT term, row_id FROM table_row_terms
+        WHERE label_column = ? AND term >= ? AND term < ? ORDER BY term, row_id LIMIT ?) GROUP BY term ORDER BY term`),
       named: this.db.prepare('SELECT row_id FROM table_row_terms WHERE label_column = ? AND term = ? LIMIT ?'),
     };
   }
@@ -362,15 +401,19 @@ export class TableIndex {
    * with ordinals from `from` up to `to`, in table order: an index range,
    * never a pass over the table, unless the name is stored for so many rows
    * that reading the table's own rows is the bounded way to answer exactly.
+   * One piece of work asking many tables for the same names passes a `names`
+   * map of its own, which keeps each name's row ids until it is done.
    */
-  rowsNamed(tableId, term, from, to = Number.MAX_SAFE_INTEGER, limit = 64) {
+  rowsNamed(tableId, term, from, to = Number.MAX_SAFE_INTEGER, limit = 64, names = new Map()) {
     if (!term) return [];
     const map = this.mapOf(tableId);
     if (map.termColumn == null) return [];
     const low = Math.max(from, map.dataStart);
-    const named = this.statements.named.all(map.termColumn, term, MAX_NAMED_TERM_ROWS + 1);
+    const name = `${map.termColumn}|${term}`;
+    if (!names.has(name)) names.set(name, this.statements.named.all(map.termColumn, term, MAX_NAMED_TERM_ROWS + 1).map((row) => row.row_id));
+    const named = names.get(name);
     if (named.length > MAX_NAMED_TERM_ROWS) return this.rowsNamedByReading(map, term, low, to, limit);
-    const places = named.flatMap(({ row_id: rowId }) => placesOf(map, rowId))
+    const places = named.flatMap((rowId) => placesOf(map, rowId))
       .filter((place) => map.ordinals[place] >= low && map.ordinals[place] < to)
       .sort((left, right) => left - right).slice(0, limit);
     return this.rowsAt(map, places);
@@ -402,31 +445,38 @@ export class TableIndex {
    * that prefix, and rows under one term in table order.
    */
   search(tableId, typed, limit = 32) {
+    return this.searchEach([{ id: tableId, termColumn: this.mapOf(tableId).termColumn }], typed, limit)[0];
+  }
+
+  /**
+   * The same for several tables at once ({ id, termColumn }, the column
+   * naming their rows or null): each table's rows, in the order the tables
+   * are given. Names are stored by column, not by table, so they are read
+   * once for all the tables sharing a column, and a table's list of rows is
+   * only needed once some name begins with what was typed.
+   */
+  searchEach(tables, typed, limit = 32) {
     const query = normalizedRowSearch(typed);
-    if (query.length < 2) return [];
-    const map = this.mapOf(tableId);
-    if (map.termColumn == null) return [];
-    const places = [];
-    const seen = new Set();
-    let group = [];
-    const take = () => {
-      for (const place of group.sort((left, right) => left - right)) {
-        if (places.length >= limit) break;
-        if (!seen.has(place)) { seen.add(place); places.push(place); }
-      }
-      group = [];
-    };
-    let term = null;
-    for (const row of this.statements.search.iterate(map.termColumn, query, `${query}￿`, MAX_TERM_ROWS)) {
-      if (row.term !== term) {
-        take();
-        if (places.length >= limit) break;
-        term = row.term;
-      }
-      for (const place of placesOf(map, row.row_id)) if (map.ordinals[place] >= map.dataStart) group.push(place);
+    const found = tables.map(() => []);
+    if (query.length < 2) return found;
+    const byColumn = new Map();
+    tables.forEach(({ termColumn }, index) => {
+      if (termColumn == null) return;
+      if (!byColumn.has(termColumn)) byColumn.set(termColumn, []);
+      byColumn.get(termColumn).push(index);
+    });
+    for (const [column, indexes] of byColumn) {
+      const names = readOnce(this.statements.search.iterate(column, query, `${query}\uffff`, MAX_TERM_ROWS),
+        ({ row_ids: rowIds }) => JSON.parse(rowIds));
+      try {
+        for (const index of indexes) {
+          if (!names.at(0)) break;
+          const map = this.mapOf(tables[index].id);
+          found[index] = this.rowsAt(map, placesNamed(map, names, limit));
+        }
+      } finally { names.close(); }
     }
-    take();
-    return this.rowsAt(map, places);
+    return found;
   }
 
   /**
