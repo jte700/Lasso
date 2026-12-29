@@ -479,6 +479,41 @@ test('A re-read of unchanged files, and objects no longer offered, are followed'
   assert.ok(app.dependencies.searchIndexFor(project.id).text.tokens.includes('reread'));
 });
 
+test('A row another process added is not lost to one that holds the rows it knew of', (t) => {
+  const files = folder();
+  const { app, id } = started(t, files);
+  const other = open(t, files.dataDir);
+  const snapshotId = currentSnapshot(app, id);
+  other.timeline.objectVersions.resolved(snapshotId);
+  offerRow(app, id, 'Wombat gully');
+  for (const visit of ['first', 'second']) {
+    fs.appendFileSync(path.join(files.root, 'notes.md'), `\nThe ${visit} visit was made.\n`);
+    other.timeline.capture(id, actor);
+    checked(other, id, `the ${visit} save`);
+    assert.equal(other.dependencies.searchIndexFor(id).text.get('wombat').length, 1, `after the ${visit} save`);
+  }
+});
+
+test('A row offered where fewer objects were counted than there are is not lost', (t) => {
+  const files = folder();
+  const app = open(t, files.dataDir);
+  const { project: { id } } = app.timeline.importProject(files.root, actor, { watch: false });
+  const snapshotId = currentSnapshot(app, id);
+  const { objectVersions } = app.timeline;
+  // As a process that held too few rows left it.
+  app.db.prepare('UPDATE snapshot_object_indexes SET object_count = object_count - 1 WHERE snapshot_id = ?').run(snapshotId);
+  objectVersions.forget(snapshotId);
+  objectVersions.resolved(snapshotId);
+  app.dependencies.warmPredictionCaches(id);
+  offerRow(app, id, 'Wombat gully');
+  for (const visit of ['first', 'second']) {
+    fs.appendFileSync(path.join(files.root, 'notes.md'), `\nThe ${visit} visit was made.\n`);
+    app.timeline.capture(id, actor);
+    checked(app, id, `the ${visit} save`);
+    assert.equal(app.dependencies.searchIndexFor(id).text.get('wombat').length, 1, `after the ${visit} save`);
+  }
+});
+
 test('Another process saving to the same library is followed', (t) => {
   const files = folder();
   const { app, id } = started(t, files);
@@ -486,7 +521,7 @@ test('Another process saving to the same library is followed', (t) => {
   offerRow(other, id, 'Echidna spur');
   fs.appendFileSync(path.join(files.root, 'notes.md'), '\nThe other process saw this.\n');
   other.timeline.capture(id, actor);
-  // This process still counts the objects it knew of, and reads every row when they do not add up.
+  // This process still holds the rows it knew of, but counts them as the database does.
   checked(app, id, 'made here from what the other recorded');
   fs.appendFileSync(path.join(files.root, 'notes.md'), '\nAnd this.\n');
   other.timeline.capture(id, actor);

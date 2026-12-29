@@ -340,9 +340,10 @@ export class ObjectVersionStore {
   /**
    * The objects an index may hold differently from `baseId`, an index it
    * resolves through, each with the rowid of its version here, or null when
-   * it is not here. Only the entries recorded since that index are read.
+   * it is not here. Only the entries recorded since that index are read, and
+   * null is returned once there are more than `most`.
    */
-  entriesSince(snapshotId, baseId) {
+  entriesSince(snapshotId, baseId, most = Infinity) {
     const versions = this.db.prepare('SELECT object_id, rowid AS version_rowid FROM scientific_object_versions WHERE snapshot_id = ?');
     const removals = this.db.prepare('SELECT object_id, NULL AS version_rowid FROM scientific_object_removals WHERE snapshot_id = ?');
     const nearest = new Map();
@@ -351,6 +352,7 @@ export class ObjectVersionStore {
       for (const entries of [versions, removals]) {
         for (const { object_id: objectId, version_rowid: rowid } of entries.iterate(link)) {
           if (!nearest.has(objectId)) nearest.set(objectId, rowid);
+          if (nearest.size > most) return null;
         }
       }
     }
@@ -435,6 +437,14 @@ export class ObjectVersionStore {
     if (cached) return cached.rows.length;
     return this.db.prepare('SELECT object_count FROM snapshot_object_indexes WHERE snapshot_id = ?').get(snapshotId)?.object_count
       ?? this.count(snapshotId);
+  }
+
+  /**
+   * The same as the database has it now. The set in memory can lack objects
+   * another process added, so counts to be compared are all read from here.
+   */
+  recordedCount(snapshotId) {
+    return this.db.prepare('SELECT object_count FROM snapshot_object_indexes WHERE snapshot_id = ?').get(snapshotId)?.object_count ?? null;
   }
 
   /** The content hash of the file at `filePath` as of a snapshot, or null when it is absent there. */
