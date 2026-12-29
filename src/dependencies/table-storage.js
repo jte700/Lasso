@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { WAL_SIZE_LIMIT_BYTES } from '../db.js';
 import { rowTerms } from './table-terms.js';
 
 // How the table index stores rows so that a file's versions share the rows
@@ -27,9 +28,9 @@ export const MIN_CHUNK_ROWS = 32;
 export const MAX_CHUNK_ROWS = 1_024;
 // A varint holds seven bits per byte; the high bit says another byte follows.
 const VARINT_BASE = 128;
-// Pages the write-ahead log holds before it is folded into the index, up to
-// its size limit below. At SQLite's default of 1,000 nearly every commit of a
-// table's rows stopped to do that.
+// Pages the write-ahead log holds before it is folded into the index. At
+// SQLite's default of 1,000 nearly every commit of a table's rows stopped to
+// do that. Once folded, the file is cut back to the size limit in db.js.
 const CHECKPOINT_PAGES = 16_384;
 
 const SCHEMA = `
@@ -117,7 +118,7 @@ export function openTableDatabase(file) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
   db.exec(`PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 30000;
-    PRAGMA journal_size_limit = 67108864; PRAGMA wal_autocheckpoint = ${CHECKPOINT_PAGES};`);
+    PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES}; PRAGMA wal_autocheckpoint = ${CHECKPOINT_PAGES};`);
   if (db.prepare('PRAGMA user_version').get().user_version !== TABLE_LAYOUT) upgrade(db);
   addFormulaColumns(db);
   return db;

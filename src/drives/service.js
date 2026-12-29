@@ -241,12 +241,15 @@ export class RemovableDriveService {
     // Content-addressed copies may be shared by unrelated projects. Only
     // release this drive's blobs after checking every surviving reference.
     const proposals = this.db.prepare('SELECT proposal_json FROM agent_executions').all();
+    // No index finds object versions by content alone, so they are read once
+    // for every hash, not once for each.
+    const indexed = new Set(this.db.prepare('SELECT DISTINCT content_hash FROM scientific_object_versions').all()
+      .map(row => row.content_hash));
     for (const hash of hashes) {
-      const used = this.db.prepare(`SELECT 1 FROM snapshot_files WHERE content_hash = ?
-        UNION ALL SELECT 1 FROM scientific_object_versions WHERE content_hash = ?
+      const used = indexed.has(hash) || this.db.prepare(`SELECT 1 FROM snapshot_files WHERE content_hash = ?
         UNION ALL SELECT 1 FROM document_edit_layer_versions WHERE source_content_hash = ?
         UNION ALL SELECT 1 FROM file_changes WHERE content_hash_before = ? OR content_hash_after = ? LIMIT 1`)
-        .get(hash, hash, hash, hash, hash);
+        .get(hash, hash, hash, hash);
       if (!used && !proposals.some(row => row.proposal_json.includes(hash))) {
         // Every stored form goes: the raw bytes, the compressed ones, and any raw copy.
         try { this.timeline.blobs.remove(hash); }
