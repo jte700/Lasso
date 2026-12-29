@@ -19,5 +19,6 @@ DROP INDEX IF EXISTS document_edit_layer_lookup_idx;
 -- Usage is read by when it was last used, never by when it first happened.
 DROP INDEX IF EXISTS recommendation_usage_project_time_idx;
 
+-- 041 and 042 belong to a branch not merged yet; a number used twice is applied once.
 INSERT OR IGNORE INTO schema_migrations(version, applied_at)
-VALUES (41, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+VALUES (43, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));

@@ -9,7 +9,7 @@ import { openTableDatabase } from '../src/dependencies/table-storage.js';
 import { FORMULA_CELL } from '../src/loop/history.js';
 import { removeAtExit } from './fixtures/cleanup.js';
 
-const SMALLER_INDEXES_MIGRATION = 41;
+const SMALLER_INDEXES_MIGRATION = 43;
 const FORMULA_INDEX = 'scientific_object_versions_formula_idx';
 const DROPPED = ['scientific_object_versions_object_hash_idx', 'object_changes_snapshot_idx',
   'document_edit_layer_lookup_idx', 'recommendation_usage_project_time_idx'];
