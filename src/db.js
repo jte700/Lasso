@@ -232,8 +232,9 @@ export function openDatabase(config) {
     CREATE INDEX IF NOT EXISTS claim_dependency_versions_document_snapshot_idx ON claim_dependency_versions(document_snapshot_id);
     CREATE INDEX IF NOT EXISTS recommendation_usage_kind_project_idx ON recommendation_usage(kind, project_id);
   `);
-  // The first duplicates UNIQUE(snapshot_id, path); search text is matched in
-  // memory, never in SQL, so its index only stored the text a second time.
+  // The first duplicates UNIQUE(snapshot_id, path); search text is matched by
+  // what it contains, which an index cannot find, so its index only stored the
+  // text a second time.
   // Dropped here rather than in a migration, which replaying 001 would undo.
   db.exec('DROP INDEX IF EXISTS snapshot_files_path_idx; DROP INDEX IF EXISTS scientific_object_search_idx;');
   db.exec('PRAGMA optimize');

@@ -27,22 +27,57 @@ export function recommendationRelevanceBand(score) {
 
 const NO_MATCH = Object.freeze({ score: 0, direct: false, reason: null });
 
+// Spaces and the marks a spelling reads as spaces: tab to return, " ", "-", "." and "_".
+const isSpacing = (code) => code === 32 || (code >= 9 && code <= 13) || code === 45 || code === 46 || code === 95;
+
+/**
+ * Whether text could begin as the query does, by its first letter: nearly
+ * every name in a large folder begins with another. Neither spelling changes
+ * which letter comes first. A label can drop its file's name ("pressure_log
+ * · included rows"), so the first letter after each dot counts too. Letters
+ * outside ASCII are left to be compared in full.
+ */
+function startsLike(query) {
+  let start = 0;
+  while (isSpacing(query.charCodeAt(start))) start += 1;
+  const first = query.charCodeAt(start);
+  if (!(first <= 127)) return () => true;
+  return (text) => {
+    for (let from = 0; ;) {
+      let index = from;
+      while (isSpacing(text.charCodeAt(index))) index += 1;
+      const letter = text.charCodeAt(index);
+      if (letter > 127 || (letter >= 65 && letter <= 90 ? letter + 32 : letter) === first) return true;
+      from = text.indexOf('\u00b7', index) + 1;
+      if (!from) return false;
+    }
+  };
+}
+
 /** Text typed, spelled both ways names are compared with it; made once to match many candidates. */
 function preparedQuery(input) {
   const query = normalized(input);
   const spelledQuery = spelled(query);
   const shortest = spelledQuery ? Math.min(query.length, spelledQuery.length) : query.length;
+  const startsAlike = startsLike(query);
   // A sentence is longer than nearly every name, so most values are passed
   // over by their length alone: comparing only ever shortens one, but for the
   // one letter that takes more room in lower case.
-  const mayBegin = (value) => value != null && (String(value).length >= shortest || String(value).includes('\u0130'));
+  const longEnough = (value) => value != null && (String(value).length >= shortest || String(value).includes('\u0130'));
+  const mayBegin = (value) => longEnough(value) && startsAlike(String(value));
   // Being the same also takes a space where the query has one.
   const spaced = query.includes(' ');
-  return { query, spelledQuery, mayBegin, mayEqual: (value) => mayBegin(value) && (!spaced || /\s/.test(value)) };
+  return { query, spelledQuery, longEnough, mayBegin, mayEqual: (value) => mayBegin(value) && (!spaced || /\s/.test(value)) };
 }
 
 export function directRecommendationMatch(candidate, input) {
   return directMatch(candidate, preparedQuery(input));
+}
+
+/** The same for many candidates: how each directly matches `input`, which is read once. */
+export function directMatcher(input) {
+  const typed = preparedQuery(input);
+  return (candidate) => directMatch(candidate, typed);
 }
 
 /** The names a candidate goes by, as typed text is compared with them. */
@@ -65,11 +100,13 @@ function namesOf(candidate, source) {
 const isPartOfFile = (source) => ['PDF_EXCERPT', 'TEXT_EXCERPT'].includes(source.metadata?.componentType)
   || (Boolean(source.objectType) && !isWholeFile(source));
 
-function directMatch(candidate, { query, spelledQuery, mayBegin, mayEqual }) {
+function directMatch(candidate, { query, spelledQuery, longEnough, mayBegin, mayEqual }) {
   if (!query) return NO_MATCH;
   const source = candidate.object ?? candidate;
-  const named = [isPartOfFile(source) ? null : candidate.path ?? source.path, candidate.label, candidate.name, source.label];
-  const names = named.some(mayBegin) ? namesOf(candidate, source) : [];
+  // A file also goes by the last part of its path, whatever letter that starts with.
+  const mayBeNamed = [candidate.label, candidate.name, source.label].some(mayBegin)
+    || (!isPartOfFile(source) && longEnough(candidate.path ?? source.path));
+  const names = mayBeNamed ? namesOf(candidate, source) : [];
   const spelledNames = spelledQuery ? names.filter((name) => name.length >= spelledQuery.length).map(spelled) : [];
   if (names.includes(query) || spelledNames.includes(spelledQuery)) {
     return { score: 1, direct: true, exact: true, reason: 'Exact name match' };
@@ -328,8 +365,6 @@ export class RecommendationRanking {
       const file = snapshot?.files.get(filePath);
       if (!file) return [];
       const sourceId = objectIdentity(source);
-      if ((source.objectType || source.objectId != null)
-        && !snapshot.holds(sourceId, filePath)) return [];
       // Retrieval already supplied the score and explanation for most callers.
       // Preserve direct-match protection without tokenizing the same source a
       // second time merely to calculate an unused fallback score.
@@ -373,7 +408,8 @@ export class RecommendationRanking {
       };
       const fileKey = candidate.diversityKey && candidate.diversityKey !== filePath
         ? candidate.diversityKey : source.objectType === 'REFERENCE' ? source.id : file.project_file_id;
-      return [{ candidate: { ...candidate, score: candidate.score ?? relevanceScore, ranking }, index, fileKey }];
+      return [{ candidate: { ...candidate, score: candidate.score ?? relevanceScore, ranking }, index, fileKey,
+        holds: source.objectType || source.objectId != null ? () => snapshot.holds(sourceId, filePath) : null }];
     });
 
     prepared.sort((left, right) => {
@@ -395,9 +431,21 @@ export class RecommendationRanking {
         || String(left.candidate.path ?? '').localeCompare(String(right.candidate.path ?? ''))
         || String(left.candidate.id ?? '').localeCompare(String(right.candidate.id ?? ''));
     });
-    const distinctFiles = new Set(prepared.map((item) => item.fileKey));
-    if (options.diversify === false || distinctFiles.size <= 1) {
-      return prepared.slice(0, limit).map((item) => item.candidate);
+    // Asking a large folder's index whether it still records an object is a
+    // lookup each, so only the candidates about to be offered are asked about,
+    // best first. One that is gone is passed over as if never given.
+    const recorded = (item) => {
+      item.recorded ??= item.holds?.() ?? true;
+      return item.recorded;
+    };
+    const first = options.diversify === false ? null : prepared.find(recorded);
+    if (!first || !prepared.some((item) => item.fileKey !== first.fileKey && recorded(item))) {
+      const result = [];
+      for (const item of prepared) {
+        if (result.length >= limit) break;
+        if (recorded(item)) result.push(item.candidate);
+      }
+      return result;
     }
 
     // Diversity operates within each tier and close relevance band. An extra
@@ -422,7 +470,7 @@ export class RecommendationRanking {
           if ((counts.get(fileKey) ?? 0) >= maxPerFile) continue;
           if (usedThisRound.has(fileKey)) {
             deferred.push(item);
-          } else {
+          } else if (recorded(item)) {
             result.push(candidate);
             counts.set(fileKey, (counts.get(fileKey) ?? 0) + 1);
             usedThisRound.add(fileKey);

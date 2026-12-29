@@ -107,7 +107,7 @@ test('DXF boundary perimeter answers a perimeter query and never a room length q
   const file = { path: 'office.dxf', projectFileId: 'office', contentHash: 'hash' };
   const { descriptors } = drawingDescriptors(file, dxf([boundary(), label('OFFICE 101')]));
   const objects = descriptors.map((descriptor) => ({ ...descriptor, objectType: descriptor.type, objectKey: descriptor.key, valueText: descriptor.value }));
-  const context = { projectId: 'project', graph: { namedObjects: () => objects, resolve: () => ({ status: 'NOT_FOUND' }) } };
+  const context = { projectId: 'project', graph: { objectsLike: () => objects, measurementObjects: () => objects, resolve: () => ({ status: 'NOT_FOUND' }) } };
   const ask = (rest) => askCommand(context, { rest });
   const perimeter = ask('What is the perimeter of Office 101?');
   assert.equal(perimeter.data.answered, true);
