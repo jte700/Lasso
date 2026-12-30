@@ -25,8 +25,10 @@ export function openDatabase(config) {
   // at its largest size until the library closes, which may be weeks, unless
   // told otherwise. Past this size the next write after a checkpoint gives
   // the room back; the log still grows as far as a write needs.
-  db.exec(`PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;
-    PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}; PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};
+  // The wait comes first: setting the journal mode can need a lock too, when
+  // another copy of Lasso opens or closes the library at the same moment.
+  db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}; PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL; PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};
     PRAGMA wal_autocheckpoint = 8192; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;`);
 
   const hasMigrations = db
