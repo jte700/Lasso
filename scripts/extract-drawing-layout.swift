@@ -81,8 +81,8 @@ if arguments.count < 2 {
 let pageLimit = min(100, max(1, Int(arguments.count > 2 ? arguments[2] : "80") ?? 80))
 // Starting PDFKit takes far longer than reading most PDFs with it. With --serve
 // one start reads many: a path per line in, that path, a tab and its layout per
-// line out, until the input ends. The first line says so, because a helper from before --serve
-// takes it for the path of a PDF it cannot open.
+// line out, until the input ends. The first line says so, because a helper from
+// before --serve takes it for the path of a PDF it cannot open.
 if arguments[1] == "--serve" {
     write(["serving": true])
     FileHandle.standardOutput.write(Data([0x0A]))

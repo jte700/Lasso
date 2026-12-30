@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { extractPortablePdfLayout } from './pdf-portable.js';
+import { PDF_TIME_LIMIT, extractPortablePdfLayout } from './pdf-portable.js';
 import { servedLayout } from './pdf-layout-server.js';
 
 const MAX_BYTES = 80_000_000;
@@ -307,14 +307,17 @@ export async function extractDrawingDocumentServed(buffer) {
   } finally { source.remove(); }
 }
 
+/** Whether a reader was stopped for taking too long, though another may have read the PDF after it. */
+export const ranOutOfTime = ({ warnings }) => warnings.some((warning) => warning.includes('ETIMEDOUT') || warning.includes(PDF_TIME_LIMIT));
+
 /** `served` is the Mac reader's answer when it was already asked. */
 function extraction(key, buffer, source, clone, served = null) {
   const base = unread();
+  const runtimeWarnings = [];
   let method;
   try {
     const input = source.path();
     let layout;
-    const runtimeWarnings = [];
     if (process.platform === 'darwin') {
       try {
         const result = served ?? spawnSync(nativeBinary(), [input, String(MAX_PAGES)], { encoding: 'utf8', timeout: READER_TIMEOUT_MS, maxBuffer: MAX_OUTPUT });
@@ -358,6 +361,6 @@ function extraction(key, buffer, source, clone, served = null) {
     return remember(key, { status: emptyPages.length === pages.length ? 'ocr_required' : warnings.length ? 'partial' : 'ready',
       method, warnings, pageCount: layout.pageCount ?? pages.length, pages, isDrawing: pages.some((page) => page.isDrawing) }, clone);
   } catch (error) {
-    return remember(key, { ...base, method: method ?? null, status: 'error', warnings: [`Drawing extraction failed: ${error.message}`] }, clone);
+    return remember(key, { ...base, method: method ?? null, status: 'error', warnings: [`Drawing extraction failed: ${error.message}`, ...runtimeWarnings] }, clone);
   }
 }

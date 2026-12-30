@@ -8,6 +8,7 @@ import {
 } from './document-extraction.js';
 import { markdownPassages } from '../sharing/markdown.js';
 import { firstAuthorFamily } from './authors.js';
+import { ranOutOfTime } from './drawing-extraction.js';
 import { drawingDescriptors, isDesignFile } from './drawing-objects.js';
 import { normalizedVariable } from './tabular.js';
 import { recordFields } from './record-fields.js';
@@ -193,8 +194,8 @@ function textPassageDescriptors(file, text, parentMetadata, outline = null) {
  * `drawing` a PDF's layout when it was already read. `keepText` is given the
  * PDF's text as search asks for it, so nothing has to read the PDF again:
  * `{ all, pages, failed, timedOut }`, whole, by page for a drawing (null
- * otherwise), whether the reading failed, and whether the Mac's reader ran out
- * of time, which another reader's text may have stood in for.
+ * otherwise), whether the reading failed, and whether a reader ran out of time,
+ * which another reader's text may have stood in for.
  */
 export function objectsFromFile(file, buffer, report = () => {}, { slideCache = null, drawing: known = null, keepText = null } = {}) {
   const objects = [];
@@ -214,7 +215,7 @@ export function objectsFromFile(file, buffer, report = () => {}, { slideCache = 
       syntaxPages = pdfSyntaxPages(buffer);
       if (keepText || !drawing.isDrawing) pdfText = extractPdfFullText(buffer, { layout: drawing, syntaxPages });
       keepText?.({ all: pdfText, pages: drawing.isDrawing ? pagesText(drawing.pages) : null, failed: drawing.status === 'error',
-        timedOut: drawing.warnings.some((warning) => warning.includes('ETIMEDOUT')) });
+        timedOut: ranOutOfTime(drawing) });
     }
     if (drawing.isDrawing) return [
       ...descriptors.map(objectDescriptor),

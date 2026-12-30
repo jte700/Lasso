@@ -459,18 +459,28 @@ test('a reader is replaced after enough PDFs, between two of them', posix, async
   stopReader();
 });
 
-test('a PDF the Mac\'s reader ran out of time on says so, though another reader read it', { skip: process.platform !== 'darwin' }, (t) => {
-  const bytes = linesPdf(['The ferry leaves at noon on Sundays.']);
-  const { spawnSync } = childProcess;
-  t.mock.method(childProcess, 'spawnSync', (command, ...rest) => (command === process.execPath ? spawnSync(command, ...rest)
-    : { error: new Error('spawnSync reader ETIMEDOUT') }));
-  syncBuiltinESMExports();
-  let kept = null;
-  const drawing = extractDrawingDocument(bytes);
-  t.mock.restoreAll();
-  syncBuiltinESMExports();
-  assert.notEqual(drawing.status, 'error', 'the reader that needs no helper read it');
-  objectsFromFile({ projectFileId: 'f', path: 'ferry.pdf', fileType: 'pdf', contentHash: 'h' }, bytes, () => {}, { drawing, keepText: (text) => { kept = text; } });
-  assert.match(kept.all, /leaves at noon/);
-  assert.equal(kept.timedOut, true);
-});
+// How each reader's process ends (none: it reads the PDF). A Mac asks its own
+// reader first, then PDF.js, then pdftotext. PDF.js is the first on a computer
+// with no reader of its own.
+const isPdfJs = (command) => command === process.execPath;
+for (const [title, failed, ending] of [
+  ['the Mac\'s reader ran out of time on, though PDF.js read it,', false, (command) => (isPdfJs(command) ? null : 'ETIMEDOUT')],
+  ['only PDF.js ran out of time on', true, (command) => (isPdfJs(command) ? 'ETIMEDOUT' : 'ENOENT')],
+  ['PDF.js ran out of time on and pdftotext could not read', true, (command) => (isPdfJs(command) ? 'ETIMEDOUT' : 'EACCES')],
+]) {
+  test(`a PDF ${title} says a reader ran out of time`, { skip: !failed && process.platform !== 'darwin' }, (t) => {
+    const bytes = linesPdf([`The ferry leaves at noon: ${title}.`]);
+    const { spawnSync } = childProcess;
+    t.mock.method(childProcess, 'spawnSync', (command, ...rest) => {
+      const code = ending(command);
+      return code ? { status: null, stdout: '', stderr: '', error: Object.assign(new Error(`spawnSync ${command} ${code}`), { code }) } : spawnSync(command, ...rest);
+    });
+    syncBuiltinESMExports();
+    let drawing;
+    try { drawing = extractDrawingDocument(bytes); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+    let kept = null;
+    objectsFromFile({ projectFileId: 'f', path: 'ferry.pdf', fileType: 'pdf', contentHash: 'h' }, bytes, () => {}, { drawing, keepText: (text) => { kept = text; } });
+    assert.equal(kept.failed, failed);
+    assert.equal(kept.timedOut, true);
+  });
+}
