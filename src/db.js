@@ -239,7 +239,10 @@ export function openDatabase(config) {
   // text a second time.
   // Dropped here rather than in a migration, which replaying 001 would undo.
   db.exec('DROP INDEX IF EXISTS snapshot_files_path_idx; DROP INDEX IF EXISTS scientific_object_search_idx;');
-  db.exec('PRAGMA optimize');
+  // 0x10000 looks at every table, not only those this connection has read, so
+  // one that has grown tenfold has its statistics gathered again (0x02) from a
+  // sample (0x10). Without it a library kept those of its first day for good.
+  db.exec('PRAGMA optimize=0x10012');
 
   return db;
 }

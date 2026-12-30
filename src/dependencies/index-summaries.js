@@ -9,11 +9,12 @@ import { indexSummary } from './index-state.js';
 export const MAX_SUMMARY_CHAIN = 200;
 
 // CROSS JOIN starts at the chain, so other folders' summaries are not read.
+// unlikely() is as in object-versions.js.
 const RESOLVE_FILES = `WITH RECURSIVE chain(snapshot_id, base_snapshot_id, depth) AS (
   SELECT snapshot_id, base_snapshot_id, 0 FROM snapshot_index_summaries WHERE snapshot_id = ?
   UNION ALL
   SELECT s.snapshot_id, s.base_snapshot_id, chain.depth + 1 FROM chain
-  JOIN snapshot_index_summaries s ON s.snapshot_id = chain.base_snapshot_id
+  CROSS JOIN snapshot_index_summaries s ON unlikely(s.snapshot_id = chain.base_snapshot_id)
   WHERE chain.depth < ${MAX_SUMMARY_CHAIN + 1}
 ),
 entries AS (SELECT f.path, f.object_count, f.problems_json, chain.depth FROM chain
@@ -24,7 +25,7 @@ const CHAIN_END = `WITH RECURSIVE chain(snapshot_id, base_snapshot_id, depth) AS
   SELECT snapshot_id, base_snapshot_id, 0 FROM snapshot_index_summaries WHERE snapshot_id = ?
   UNION ALL
   SELECT s.snapshot_id, s.base_snapshot_id, chain.depth + 1 FROM chain
-  JOIN snapshot_index_summaries s ON s.snapshot_id = chain.base_snapshot_id
+  CROSS JOIN snapshot_index_summaries s ON unlikely(s.snapshot_id = chain.base_snapshot_id)
   WHERE chain.depth < ${MAX_SUMMARY_CHAIN + 1}
 ) SELECT base_snapshot_id FROM chain ORDER BY depth DESC LIMIT 1`;
 

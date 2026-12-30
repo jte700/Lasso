@@ -49,11 +49,15 @@ const VERSION_COLUMNS = `o.id AS object_id, o.project_id, o.object_key, o.object
   v.id, v.id AS version_id, v.snapshot_id AS recorded_snapshot_id, v.path, v.anchor_json, v.label, v.value_text,
   v.search_text, v.content_hash, v.metadata_json, v.created_at`;
 
+// unlikely(), here and below, has rows looked up by their snapshot whatever
+// SQLite's statistics say. Those of a library that was small when Lasso last
+// opened, or that recorded nearly everything in one snapshot, had it read a
+// whole table again for each link of the chain.
 const INDEX_CHAIN = `WITH RECURSIVE chain(snapshot_id, depth) AS (
   SELECT ?, 0
   UNION ALL
   SELECT b.base_snapshot_id, chain.depth + 1 FROM chain
-  JOIN object_index_bases b ON b.snapshot_id = chain.snapshot_id
+  CROSS JOIN object_index_bases b ON unlikely(b.snapshot_id = chain.snapshot_id)
 )`;
 
 // For each object, the entry nearest the snapshot wins: a version, or a
@@ -61,10 +65,7 @@ const INDEX_CHAIN = `WITH RECURSIVE chain(snapshot_id, depth) AS (
 // order is the one full indexes were read in: by type and label, then by when
 // each object was first indexed. compareResolved below sorts the same way.
 // CROSS JOIN starts at the chain: left to choose, SQLite read the entries of
-// every folder in the library to find those of one. unlikely() has a
-// snapshot's removals looked up in their index: when one large deletion made
-// nearly all of them, SQLite's statistics had it read the whole table again
-// for each snapshot of the chain.
+// every folder in the library to find those of one.
 const RESOLVE_ENTRIES = `${INDEX_CHAIN},
 entries AS (
   SELECT v.object_id, v.rowid AS version_rowid, chain.depth FROM chain
@@ -264,9 +265,8 @@ export class ObjectVersionStore {
     const cached = this.sets.get(snapshotId);
     if (cached) return cached.rows.filter((row) => row.path === filePath);
     const version = this.snapshotVersion(snapshotId);
-    // unlikely() is as in RESOLVE_ENTRIES. The versions need it too: their index
-    // does not hold all that is read, so statistics of a library that began
-    // with one file rule it out. They are read once, their row ids kept.
+    // The versions need unlikely() too: the index by path does not hold their
+    // object ids, which is enough for statistics to rule it out.
     const rows = this.db.prepare(`
       ${INDEX_CHAIN},
       latest_version AS (

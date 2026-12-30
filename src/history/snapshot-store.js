@@ -16,18 +16,18 @@ import { currentFileType } from './file-types.js';
 // history grows. Amortized, that costs a fraction of a row per capture.
 export const MAX_FILE_CHAIN = 2_000;
 
+// unlikely() is as in object-versions.js.
 const FILE_CHAIN = `WITH RECURSIVE chain(snapshot_id, depth) AS (
   SELECT ?, 0
   UNION ALL
   SELECT s.files_base_snapshot_id, chain.depth + 1 FROM chain
-  JOIN snapshots s ON s.id = chain.snapshot_id
+  CROSS JOIN snapshots s ON unlikely(s.id = chain.snapshot_id)
   WHERE s.files_base_snapshot_id IS NOT NULL
 )`;
 
 // For each file, the entry nearest the snapshot wins: its row, or a removal.
 // SQLite takes bare columns from the row that holds the MIN(). CROSS JOIN starts
 // at the chain: left to choose, SQLite read the files of every folder's history.
-// unlikely() is as in RESOLVE_ENTRIES (object-versions.js).
 const NEAREST_FILES = `${FILE_CHAIN},
 entries AS (
   SELECT f.project_file_id, f.rowid AS file_rowid, chain.depth FROM chain
