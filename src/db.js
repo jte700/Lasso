@@ -27,6 +27,7 @@ export function openDatabase(config) {
   db.exec(`PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;
     PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}; PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};
     PRAGMA wal_autocheckpoint = 8192; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;`);
+  forgetStatistics(db);
 
   const hasMigrations = db
     .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'")
@@ -240,22 +241,24 @@ export function openDatabase(config) {
   // text a second time.
   // Dropped here rather than in a migration, which replaying 001 would undo.
   db.exec('DROP INDEX IF EXISTS snapshot_files_path_idx; DROP INDEX IF EXISTS scientific_object_search_idx;');
-  refreshStatistics(db);
 
   return db;
 }
 
 /**
- * Has SQLite gather its statistics again for each table that has grown
- * tenfold, which it plans queries by; when none has, this takes no time.
- * 0x10000 looks at every table, not only those this connection has read, and
- * 0x10 reads only a sample of one (0x02). Without this a library kept the
- * statistics of its first day for good. They are only advice, so when another
- * process is writing they wait for another time.
+ * Throws away the statistics SQLite plans queries by, which earlier versions
+ * of Lasso gathered, and nothing gathers now. They say how many rows a
+ * snapshot, a file or an object has, and that is wrong as soon as another
+ * folder is added: whole tables were read again for each item of a library
+ * that had begun with one note. Without them SQLite takes any value it looks
+ * up in an index to have few rows, whatever the library holds. When another
+ * process is writing, they stay until the library is next opened.
  */
-export function refreshStatistics(db) {
+export function forgetStatistics(db) {
+  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'").get()) return;
   try {
-    db.exec('PRAGMA optimize=0x10012');
+    // This connection has read them already; RESET has it read the schema anew.
+    db.exec('DROP TABLE sqlite_stat1; PRAGMA writable_schema = RESET');
   } catch (error) {
     if ((error.errcode & 0xff) !== SQLITE_BUSY) throw error;
   }

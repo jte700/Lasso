@@ -944,7 +944,8 @@ export class DependencyGraph {
     // Keep parameter counts bounded even for a large set of browser links.
     for (let offset = 0; offset < ids.length; offset += 128) {
       const batch = ids.slice(offset, offset + 128);
-      rows.push(...this.recordedChanges(`o.project_id = ? AND x.object_id IN (${batch.map(() => '?').join(',')})`,
+      // The + keeps SQLite from starting at every object the project has.
+      rows.push(...this.recordedChanges(`+o.project_id = ? AND x.object_id IN (${batch.map(() => '?').join(',')})`,
         [projectId, ...batch], { includeSourceChanges, indexedObjectLookup: true }));
     }
     rows.sort((a, b) => b.version - a.version || compareIds(a.object_id, b.object_id));

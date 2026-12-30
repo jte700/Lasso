@@ -664,3 +664,22 @@ test('linked history query uses object-ID indexes before checking the project', 
       'a linked-source poll must not scan every object in the project');
   }
 });
+
+test('the history of a few objects is read without visiting the folder\'s other objects', async t => {
+  const { app, projects } = await fixture(t, 1, 4);
+  const source = app.dependencies.objectsAt(projects[0].id).find(object => object.objectType === 'DATASET_VALUE');
+  const plans = [], prepare = app.terminal.graph.db.prepare.bind(app.terminal.graph.db);
+  const queryMock = t.mock.method(app.terminal.graph.db, 'prepare', sql => {
+    if (sql.includes('FROM scientific_object_versions x')) plans.push(prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...Array(sql.match(/\?/g).length).fill(null)));
+    return prepare(sql);
+  });
+  // With a hundred ids SQLite would rather start at the folder.
+  const ids = Array.from({ length: 100 }, (_, index) => (index ? `none-${index}` : source.id));
+  app.terminal.graph.activityChanges(projects[0].id, { objectIds: new Set(ids) });
+  queryMock.mock.restore();
+  assert.ok(plans.length, 'their versions are queried');
+  for (const plan of plans) {
+    assert.ok(plan.some(row => /SEARCH x .*\(object_id=\?\)/.test(row.detail)), 'versions are found by their object');
+    assert.ok(!plan.some(row => row.detail.includes('scientific_object_project_type_idx')), 'not through the whole folder');
+  }
+});

@@ -49,10 +49,10 @@ const VERSION_COLUMNS = `o.id AS object_id, o.project_id, o.object_key, o.object
   v.id, v.id AS version_id, v.snapshot_id AS recorded_snapshot_id, v.path, v.anchor_json, v.label, v.value_text,
   v.search_text, v.content_hash, v.metadata_json, v.created_at`;
 
-// unlikely(), here and below, has rows looked up by their snapshot whatever
-// SQLite's statistics say. Those of a library that was small when Lasso last
-// opened, or that recorded nearly everything in one snapshot, had it read a
-// whole table again for each link of the chain.
+// unlikely(), here and below, has rows looked up by their snapshot even where
+// SQLite has statistics (see forgetStatistics in db.js). Those of a library
+// that was small then, or that recorded nearly everything in one snapshot, had
+// it read a whole table again for each link of the chain.
 const INDEX_CHAIN = `WITH RECURSIVE chain(snapshot_id, depth) AS (
   SELECT ?, 0
   UNION ALL

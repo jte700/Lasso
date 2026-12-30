@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { refreshStatistics } from '../src/db.js';
+import { forgetStatistics } from '../src/db.js';
 import { createApplication } from '../src/server.js';
 import { removeAtExit } from './fixtures/cleanup.js';
 
@@ -89,9 +89,9 @@ test('a folder\'s history is read without reading any other folder\'s', (t) => {
     assert.deepEqual([...counts].sort(), [...names].sort().map((name) => [name, rows.filter((row) => row.path === name).length]));
   };
 
-  // SQLite plans by the statistics Lasso keeps. They may be of an earlier
-  // library, whose every row was recorded by one snapshot: all of one file,
-  // or each of its own.
+  // SQLite has no statistics to plan by, unless a library was opened while
+  // another process was writing. Then they may be of an earlier library, whose
+  // every row was recorded by one snapshot: all of one file, or each of its own.
   const oneSnapshot = (oneFile) => () => {
     for (const { tbl, idx, stat } of prepare('SELECT tbl, idx, stat FROM sqlite_stat1 WHERE idx IS NOT NULL').all()) {
       // A table without rowids goes by its own name for its primary key.
@@ -111,7 +111,7 @@ test('a folder\'s history is read without reading any other folder\'s', (t) => {
   // Or the library had one snapshot.
   const fewSnapshots = () => app.db.exec(`ANALYZE; UPDATE sqlite_stat1 SET stat = '1 1 1 1'
     WHERE tbl IN ('snapshots', 'object_index_bases', 'snapshot_index_summaries'); ANALYZE sqlite_schema`);
-  for (const statistics of [() => app.db.exec('ANALYZE'), oneSnapshot(true), oneSnapshot(false), fewSnapshots]) {
+  for (const statistics of [() => {}, () => app.db.exec('ANALYZE'), oneSnapshot(true), oneSnapshot(false), fewSnapshots]) {
     statistics();
     plans.clear();
     snapshots.forEach(readAll);
@@ -129,43 +129,49 @@ test('a folder\'s history is read without reading any other folder\'s', (t) => {
   for (const table of HISTORY.source.split('|')) assert.ok(skewed.has(table), `${table} was read by such statistics`);
 });
 
-test('statistics of a small library are replaced as it grows', async (t) => {
-  // Arrange
+test('a library is planned the same however it grew', async (t) => {
+  // Arrange: a library as an earlier Lasso left it, with statistics of its first day.
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-statistics-'));
   removeAtExit(folder);
   const open = () => createApplication({ dataDir: path.join(folder, 'data'), watchProjects: false, syncConnections: false });
   let app = open();
   t.after(() => app.close());
-  const known = () => Number(app.db.prepare("SELECT stat FROM sqlite_stat1 WHERE idx = 'scientific_object_versions_snapshot_path_idx'").get()?.stat.split(' ')[0]);
-  const held = () => app.db.prepare('SELECT COUNT(*) AS count FROM scientific_object_versions').get().count;
-  const large = (value) => Object.fromEntries(Array.from({ length: 60 }, (_, file) => [`f${file}.csv`, ledger(file + value)]));
   history(app, path.join(folder, 'small'), { 'a.md': '# Note\n' }, []);
+  // A query SQLite plans another way once it is told a folder has many objects.
+  const query = `SELECT v.id FROM scientific_objects o JOIN scientific_object_versions v ON v.object_id = o.id
+    JOIN snapshots s ON s.id = v.snapshot_id WHERE o.project_id = ?`;
+  const plan = () => app.db.prepare(`EXPLAIN QUERY PLAN ${query}`).all('p').map((row) => row.detail);
+  const gathered = () => app.db.prepare("SELECT COUNT(*) AS count FROM sqlite_schema WHERE name = 'sqlite_stat1'").get().count;
+  const planned = plan();
+  assert.equal(gathered(), 0);
+  app.db.exec("ANALYZE; UPDATE sqlite_stat1 SET stat = '100000 100000 100000' WHERE tbl = 'scientific_objects'; ANALYZE sqlite_schema");
+  assert.notDeepEqual(plan(), planned, 'the statistics change the plan');
+
+  // Act
   await app.close();
   app = open();
-  assert.ok(known() >= 1 && known() < 5, `${known()} rows at first`);
 
-  // Act and assert: a large folder is known of as soon as it is added, not when Lasso is next opened.
-  history(app, path.join(folder, 'large'), large(0), []);
-  assert.equal(known(), held());
-
-  // And statistics from before that are replaced on opening.
-  app.db.exec("UPDATE sqlite_stat1 SET stat = '1 1 1 1' WHERE tbl = 'scientific_object_versions'");
+  // Assert: they are gone, from this connection too, and adding or reopening gathers none.
+  assert.equal(gathered(), 0);
+  assert.deepEqual(plan(), planned);
+  history(app, path.join(folder, 'large'), Object.fromEntries(Array.from({ length: 60 }, (_, file) => [`f${file}.csv`, ledger(file)])), []);
   await app.close();
   app = open();
-  assert.equal(known(), held());
+  assert.equal(gathered(), 0);
+  assert.deepEqual(plan(), planned);
 });
 
-test('statistics wait for another time while another process is writing', (t) => {
+test('a library opens with its old statistics while another process is writing', (t) => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-statistics-busy-'));
   removeAtExit(folder);
   const [db, other] = [1, 2].map(() => new DatabaseSync(path.join(folder, 'library.sqlite')));
   t.after(() => { db.close(); other.close(); });
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 0; CREATE TABLE a(b); CREATE INDEX c ON a(b); INSERT INTO a VALUES (1), (2)');
-  const known = () => db.prepare("SELECT COUNT(*) AS count FROM sqlite_schema WHERE name = 'sqlite_stat1'").get().count;
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 0; CREATE TABLE a(b); CREATE INDEX c ON a(b); INSERT INTO a VALUES (1), (2); ANALYZE');
+  const gathered = () => db.prepare("SELECT COUNT(*) AS count FROM sqlite_schema WHERE name = 'sqlite_stat1'").get().count;
   other.exec('BEGIN IMMEDIATE');
-  refreshStatistics(db);
-  assert.equal(known(), 0);
+  forgetStatistics(db);
+  assert.equal(gathered(), 1);
   other.exec('ROLLBACK');
-  refreshStatistics(db);
-  assert.equal(known(), 1);
+  forgetStatistics(db);
+  assert.equal(gathered(), 0);
 });
