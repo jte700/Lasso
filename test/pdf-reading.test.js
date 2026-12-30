@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
@@ -356,7 +357,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   if (line === 'crash') process.exit(1);
   if (line === 'hang') return;
   if (line === 'long') { process.stdout.write('x'.repeat(5000)); return; }
-  if (line === 'long line') { process.stdout.write('x'.repeat(5000) + '\\n'); return; }
+  if (line === 'long line') { process.stdout.write(line + '\\t' + 'x'.repeat(5000) + '\\n'); return; }
   if (line === '/stray.pdf') process.stdout.write('PDFKit has something to say\\n');
   const answer = Buffer.from(line + '\\t' + JSON.stringify({ path: line }) + '\\n');
   const cut = answer.length >> 1;
@@ -365,7 +366,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
 }).on('close', () => process.exit(0));
 `, { mode: 0o755 });
   const ask = (input, { pageLimit = 80, ...limits } = {}) => servedLayout(executable, input, pageLimit, { timeoutMs: 10_000, maxOutput: 1000, ...limits });
-  return { ask, slow, starts: () => fs.readFileSync(starts, 'utf8').length };
+  return { ask, executable, slow, starts: () => fs.readFileSync(starts, 'utf8').length };
 }
 
 const posix = { skip: process.platform === 'win32' };
@@ -386,15 +387,17 @@ test('one started reader answers for many PDFs, each with its own answer', posix
 });
 
 test('a reader that crashes, hangs or says too much never answers for the next PDF', posix, async () => {
-  const { ask } = fakeReader();
+  const { ask, starts } = fakeReader();
   assert.equal(await ask('crash'), null);
   assert.deepEqual(JSON.parse((await ask('/after-crash.pdf')).stdout), { path: '/after-crash.pdf' });
   assert.equal(await ask('long'), null);
   assert.deepEqual(JSON.parse((await ask('/after-long.pdf')).stdout), { path: '/after-long.pdf' });
   assert.equal(await ask('long line'), null, 'too much is too much when it ends at once too');
   assert.deepEqual(JSON.parse((await ask('/after-line.pdf')).stdout), { path: '/after-line.pdf' });
+  const before = starts();
   assert.equal(await ask('/two\n/lines.pdf'), null, 'a path of two lines would be answered twice');
   assert.deepEqual(JSON.parse((await ask('/after-two.pdf')).stdout), { path: '/after-two.pdf' });
+  assert.equal(starts(), before, 'and is not asked about');
   assert.match((await ask('hang', { timeoutMs: 300 })).error.message, /ETIMEDOUT/);
   assert.deepEqual(JSON.parse((await ask('/after-hang.pdf')).stdout), { path: '/after-hang.pdf' });
   stopReader();
@@ -407,7 +410,7 @@ test('a reader built before it could stay started is asked once, then left to th
   assert.equal(starts(), 1);
 });
 
-test('a reader too slow to start once is asked again, and another page limit starts another', posix, async () => {
+test('a reader too slow to start once is asked again, and another page limit or program starts another', posix, async () => {
   const { ask, starts, slow } = fakeReader();
   fs.writeFileSync(slow, '');
   assert.match((await ask('/slow.pdf', { timeoutMs: 300 })).error.message, /ETIMEDOUT/);
@@ -418,6 +421,24 @@ test('a reader too slow to start once is asked again, and another page limit sta
   const before = starts();
   assert.deepEqual(JSON.parse((await ask('/short.pdf', { pageLimit: 10 })).stdout), { path: '/short.pdf' });
   assert.equal(starts(), before + 1);
+  const other = fakeReader();
+  assert.deepEqual(JSON.parse((await other.ask('/other.pdf', { pageLimit: 10 })).stdout), { path: '/other.pdf' });
+  assert.equal(other.starts(), 1);
+  stopReader();
+});
+
+test('a reader that cannot be started is left to the caller, and tried again', posix, async (t) => {
+  const { ask, executable } = fakeReader();
+  assert.equal(await servedLayout(`${executable}-gone`, '/one.pdf', 80, { timeoutMs: 10_000, maxOutput: 1000 }), null);
+  // Out of file handles, Node gives a process without streams, then says why.
+  t.mock.method(childProcess, 'spawn', () => {
+    const child = Object.assign(new EventEmitter(), { kill() {} });
+    process.nextTick(() => child.emit('error', new Error('spawn EMFILE')));
+    return child;
+  });
+  syncBuiltinESMExports();
+  try { assert.equal(await ask('/two.pdf'), null); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  assert.deepEqual(JSON.parse((await ask('/three.pdf')).stdout), { path: '/three.pdf' });
   stopReader();
 });
 
