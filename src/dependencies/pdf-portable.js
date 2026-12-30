@@ -4,6 +4,9 @@ import { fileURLToPath } from 'node:url';
 const worker = fileURLToPath(new URL('./pdf-portable-worker.js', import.meta.url));
 const MAX_BYTES = 80_000_000;
 
+/** What a reading stopped for taking too long says. */
+export const PDF_TIME_LIMIT = 'PDF processing exceeded the 30-second limit.';
+
 /** Keep the synchronous indexing API while isolating PDF parsing and rendering.
  * The bundled Node executable and npm assets work without platform PDF tools.
  */
@@ -15,7 +18,7 @@ function runPdfWorker(buffer, operation, identifier = '') {
   const result = spawnSync(process.execPath, ['--max-old-space-size=256', worker, operation, String(identifier)], {
     input: buffer, encoding: 'utf8', timeout: 30_000, maxBuffer: 32_000_000, windowsHide: true,
   });
-  if (result.error?.code === 'ETIMEDOUT') throw new Error('PDF processing exceeded the 30-second limit.');
+  if (result.error?.code === 'ETIMEDOUT') throw new Error(PDF_TIME_LIMIT);
   if (result.error) throw result.error;
   let output;
   try { output = JSON.parse(result.stdout); } catch {

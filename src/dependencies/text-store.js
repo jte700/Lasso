@@ -46,6 +46,17 @@ export class TextStore {
   }
 }
 
+/** Where a PDF's text is kept: `all` of it, or its `pages`, for a drawing. */
+export const pdfTextKey = (contentHash, kind) => `${contentHash}|pdf|${kind}`;
+
+export const pagesText = (pages) => pages.map((page) => ({ pageNumber: page.pageNumber, text: page.text ?? '' }));
+
+/** Keeps every form of text one reading of a PDF gives; `pages`, as `pagesText` gives them, only for a drawing. */
+export function keepPdfText(store, contentHash, { all, pages }) {
+  store.set(pdfTextKey(contentHash, 'all'), all);
+  if (pages) store.set(pdfTextKey(contentHash, 'pages'), pages);
+}
+
 function directorySize(directory) {
   let total = 0;
   for (const entry of fs.readdirSync(directory, { withFileTypes: true, recursive: true })) {

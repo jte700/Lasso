@@ -21,8 +21,17 @@ export const writingPredictionMethods = {
 
   /** Builds a snapshot's suggestion caches, reading its PDFs' text first, one file per step. */
   *warmPredictionCacheSteps(projectId, snapshotId = null) {
-    const project = this.timeline.getProject(projectId);
-    const target = snapshotId ?? project.currentSnapshotId;
+    const target = snapshotId ?? this.timeline.getProject(projectId).currentSnapshotId;
+    this.warmingSnapshots.add(target);
+    try { yield* this.predictionCacheSteps(projectId, target); } finally { this.warmingSnapshots.delete(target); }
+  },
+
+  /** Whether steps under way are already building the caches of the project's current snapshot. */
+  isWarming(projectId) {
+    return this.warmingSnapshots.has(this.timeline.getProject(projectId).currentSnapshotId);
+  },
+
+  *predictionCacheSteps(projectId, target) {
     yield* this.pdfTextSteps(projectId, target);
     // A folder too large to hold as lists is searched through its index, read from disk or built a page at a time.
     const usesIndex = this.usesSearchIndex(projectId, target);

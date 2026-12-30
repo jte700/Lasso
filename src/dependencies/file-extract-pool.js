@@ -44,8 +44,9 @@ function takeWorker() {
 
 /**
  * Extracts objects for `file` off the main thread under `worker-pool`'s turn
- * limit. Returns `{ objects, problem, newSlides }`, or `null` if the worker
- * failed so the caller can decide how to handle it.
+ * limit. Returns `{ objects, problem, newSlides, pdfText }`, or `null` if the
+ * worker failed so the caller can decide how to handle it. `pdfText` is a PDF's
+ * text as `objectsFromFile` gives it to `keepText`, null for other files.
  */
 export function extractFileOffThread(file, buffer, { cachedSlides = null } = {}) {
   return pooled(({ signal, heard }) => new Promise((resolve, reject) => {
@@ -66,7 +67,7 @@ export function extractFileOffThread(file, buffer, { cachedSlides = null } = {})
       cleanup();
       parkWorker(worker);
       if (message.error) reject(new Error(message.error));
-      else resolve({ objects: message.objects, problem: message.problem, newSlides: message.newSlides ?? [] });
+      else resolve({ objects: message.objects, problem: message.problem, newSlides: message.newSlides ?? [], pdfText: message.pdfText ?? null });
     };
     const onError = (error) => {
       if (settled) return;

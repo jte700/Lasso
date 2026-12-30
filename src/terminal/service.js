@@ -40,6 +40,10 @@ export function createTerminal({ timeline, dependencies, objectShares }) {
     setImmediate(() => {
       if (closed) return;
       try {
+        // A folder just added builds the same caches in slices, starting
+        // before this runs. Building them here too would do the work twice,
+        // holding up the server for all of it.
+        if (dependencies.isWarming(capture.projectId)) return;
         dependencies.warmPredictionCaches(capture.projectId);
         dependencies.completionCorpus(capture.projectId);
       } catch (error) {
