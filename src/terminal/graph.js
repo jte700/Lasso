@@ -997,7 +997,8 @@ export class DependencyGraph {
       base.version AS base_version, base.created_at AS base_at`;
     // For activity's small IN-list, SQLite otherwise prefers the project's
     // object index and visits every object before filtering IDs. CROSS JOIN
-    // pins x first so both versions and removals use their object_id index.
+    // pins x first so both versions and removals use their object_id index,
+    // before the objects and before the snapshots, which are few in a new library.
     let objectJoin = options.indexedObjectLookup ? 'CROSS JOIN' : 'JOIN';
     // Without source changes, an object changes only between two of its own
     // versions with a different value or location. A folder's history can
@@ -1012,7 +1013,7 @@ export class DependencyGraph {
       objectJoin = 'CROSS JOIN';
     }
     const joins = `${objectJoin} scientific_objects o ON o.id = x.object_id
-      JOIN snapshots s ON s.id = x.snapshot_id
+      ${objectJoin} snapshots s ON s.id = x.snapshot_id
       LEFT JOIN object_index_bases b ON b.snapshot_id = x.snapshot_id
       LEFT JOIN snapshots base ON base.id = b.base_snapshot_id`;
     const events = [
