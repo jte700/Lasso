@@ -944,7 +944,8 @@ export class DependencyGraph {
     // Keep parameter counts bounded even for a large set of browser links.
     for (let offset = 0; offset < ids.length; offset += 128) {
       const batch = ids.slice(offset, offset + 128);
-      rows.push(...this.recordedChanges(`o.project_id = ? AND x.object_id IN (${batch.map(() => '?').join(',')})`,
+      // The + keeps SQLite from starting at every object the project has.
+      rows.push(...this.recordedChanges(`+o.project_id = ? AND x.object_id IN (${batch.map(() => '?').join(',')})`,
         [projectId, ...batch], { includeSourceChanges, indexedObjectLookup: true }));
     }
     rows.sort((a, b) => b.version - a.version || compareIds(a.object_id, b.object_id));
@@ -1371,12 +1372,13 @@ export class DependencyGraph {
       ORDER BY g.created_at DESC${limitClause}
     `).all(projectId);
 
+    // The + has SQLite read the few links shared, not every dependency of the folder.
     const dependencyRows = this.db.prepare(`
       SELECT g.*, a.display_name AS created_by_name, d.id AS dependency_id
       FROM dependency_share_grants g
       JOIN actors a ON a.id = g.created_by_actor_id
       JOIN claim_dependencies d ON d.id = g.dependency_id
-      WHERE d.project_id = ?
+      WHERE +d.project_id = ?
       ORDER BY g.created_at DESC${limitClause}
     `).all(projectId);
 

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
 const BUSY_TIMEOUT_MS = 5000;
+const SQLITE_BUSY = 5;
 export const WAL_SIZE_LIMIT_BYTES = 4 * 1024 * 1024;
 // The first migration applied whenever it is missing, rather than only above
 // the highest recorded (see the runner in openDatabase).
@@ -17,14 +18,17 @@ export function openDatabase(config) {
   for (const suffix of ['', '-wal', '-shm']) {
     try { fs.chmodSync(`${config.databasePath}${suffix}`, 0o600); } catch { /* not created yet */ }
   }
+  forgetStatistics(db);
   // Wait briefly for a lock instead of failing at once if another connection
   // (such as a server that has not finished shutting down) is still writing.
   // A large index write grows the write-ahead log, and SQLite keeps the file
   // at its largest size until the library closes, which may be weeks, unless
   // told otherwise. Past this size the next write after a checkpoint gives
   // the room back; the log still grows as far as a write needs.
-  db.exec(`PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;
-    PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}; PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};
+  // The wait comes first: setting the journal mode can need a lock too, when
+  // another copy of Lasso opens or closes the library at the same moment.
+  db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}; PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL; PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};
     PRAGMA wal_autocheckpoint = 8192; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;`);
 
   const hasMigrations = db
@@ -239,9 +243,29 @@ export function openDatabase(config) {
   // text a second time.
   // Dropped here rather than in a migration, which replaying 001 would undo.
   db.exec('DROP INDEX IF EXISTS snapshot_files_path_idx; DROP INDEX IF EXISTS scientific_object_search_idx;');
-  db.exec('PRAGMA optimize');
 
   return db;
+}
+
+/**
+ * Throws away the statistics SQLite plans queries by, which earlier versions
+ * of Lasso gathered, and nothing gathers now. They say how many rows a
+ * snapshot, a file or an object has, and that is wrong as soon as another
+ * folder is added: whole tables were read again for each item of a library
+ * that had begun with one note. Without them SQLite takes any value it looks
+ * up in an index to have few rows, whatever the library holds, so a query that
+ * should start at one table rather than another says so itself. This is done
+ * before openDatabase waits for locks: when another process is writing, they
+ * stay until the library is next opened.
+ */
+export function forgetStatistics(db) {
+  try {
+    // Another process opening the library may drop them first. This connection
+    // has read them already; RESET has it read the schema anew.
+    db.exec('DROP TABLE IF EXISTS sqlite_stat1; PRAGMA writable_schema = RESET');
+  } catch (error) {
+    if ((error.errcode & 0xff) !== SQLITE_BUSY) throw error;
+  }
 }
 
 /**

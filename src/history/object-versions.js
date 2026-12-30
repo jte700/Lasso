@@ -49,24 +49,30 @@ const VERSION_COLUMNS = `o.id AS object_id, o.project_id, o.object_key, o.object
   v.id, v.id AS version_id, v.snapshot_id AS recorded_snapshot_id, v.path, v.anchor_json, v.label, v.value_text,
   v.search_text, v.content_hash, v.metadata_json, v.created_at`;
 
+// unlikely(), here and below, has rows looked up by their snapshot even where
+// SQLite has statistics (see forgetStatistics in db.js). Those of a library
+// that was small then, or that recorded nearly everything in one snapshot, had
+// it read a whole table again for each link of the chain.
 const INDEX_CHAIN = `WITH RECURSIVE chain(snapshot_id, depth) AS (
   SELECT ?, 0
   UNION ALL
   SELECT b.base_snapshot_id, chain.depth + 1 FROM chain
-  JOIN object_index_bases b ON b.snapshot_id = chain.snapshot_id
+  CROSS JOIN object_index_bases b ON unlikely(b.snapshot_id = chain.snapshot_id)
 )`;
 
 // For each object, the entry nearest the snapshot wins: a version, or a
 // removal. SQLite takes bare columns from the row that holds the MIN(). The
 // order is the one full indexes were read in: by type and label, then by when
 // each object was first indexed. compareResolved below sorts the same way.
+// CROSS JOIN starts at the chain: left to choose, SQLite read the entries of
+// every folder in the library to find those of one.
 const RESOLVE_ENTRIES = `${INDEX_CHAIN},
 entries AS (
-  SELECT v.object_id, v.rowid AS version_rowid, chain.depth FROM scientific_object_versions v
-  JOIN chain ON v.snapshot_id = chain.snapshot_id
+  SELECT v.object_id, v.rowid AS version_rowid, chain.depth FROM chain
+  CROSS JOIN scientific_object_versions v ON v.snapshot_id = chain.snapshot_id
   UNION ALL
-  SELECT r.object_id, NULL, chain.depth FROM scientific_object_removals r
-  JOIN chain ON r.snapshot_id = chain.snapshot_id
+  SELECT r.object_id, NULL, chain.depth FROM chain
+  CROSS JOIN scientific_object_removals r ON unlikely(r.snapshot_id = chain.snapshot_id)
 ),
 nearest AS (SELECT object_id, version_rowid, MIN(depth) AS depth FROM entries GROUP BY object_id)`;
 
@@ -119,8 +125,8 @@ WHERE recorded.path IN (SELECT value FROM json_each(?)) LIMIT ?`;
 
 const RESOLVE_LOCATIONS = `${RESOLVE_ENTRIES}
 SELECT v.object_id, o.project_id, v.path
-FROM nearest JOIN scientific_object_versions v ON v.rowid = nearest.version_rowid
-JOIN scientific_objects o ON o.id = v.object_id`;
+FROM nearest CROSS JOIN scientific_object_versions v ON v.rowid = nearest.version_rowid
+CROSS JOIN scientific_objects o ON o.id = v.object_id`;
 
 const OBJECT_ENTRIES = `SELECT rowid AS version_rowid, snapshot_id FROM scientific_object_versions WHERE object_id = ?
   UNION ALL SELECT NULL, snapshot_id FROM scientific_object_removals WHERE object_id = ?`;
@@ -259,32 +265,29 @@ export class ObjectVersionStore {
     const cached = this.sets.get(snapshotId);
     if (cached) return cached.rows.filter((row) => row.path === filePath);
     const version = this.snapshotVersion(snapshotId);
+    // The versions need unlikely() too: the index by path does not hold their
+    // object ids, which is enough for statistics to rule it out.
     const rows = this.db.prepare(`
       ${INDEX_CHAIN},
-      versions AS (
-        SELECT v.object_id, v.id AS version_id, c.depth
-        FROM scientific_object_versions v JOIN chain c ON c.snapshot_id = v.snapshot_id
-        WHERE v.path = ?
-      ),
-      removals AS (
-        SELECT r.object_id, c.depth
-        FROM scientific_object_removals r JOIN chain c ON c.snapshot_id = r.snapshot_id
-      ),
       latest_version AS (
-        SELECT object_id, MIN(depth) AS depth FROM versions GROUP BY object_id
+        SELECT v.object_id, v.rowid AS version_rowid, MIN(c.depth) AS depth
+        FROM chain c CROSS JOIN scientific_object_versions v ON unlikely(v.snapshot_id = c.snapshot_id)
+        WHERE v.path = ? GROUP BY v.object_id
       ),
       latest_removal AS (
-        SELECT object_id, MIN(depth) AS depth FROM removals GROUP BY object_id
+        SELECT r.object_id, MIN(c.depth) AS depth
+        FROM chain c CROSS JOIN scientific_object_removals r ON unlikely(r.snapshot_id = c.snapshot_id)
+        GROUP BY r.object_id
       )
       SELECT o.project_id, o.object_type, o.object_key, v.*
       FROM latest_version lv
-      JOIN versions vmatch ON vmatch.object_id = lv.object_id AND vmatch.depth = lv.depth
-      JOIN scientific_object_versions v ON v.id = vmatch.version_id
-      JOIN scientific_objects o ON o.id = v.object_id
+      CROSS JOIN scientific_object_versions v ON v.rowid = lv.version_rowid
+      CROSS JOIN scientific_objects o ON o.id = v.object_id
       LEFT JOIN latest_removal lr ON lr.object_id = lv.object_id
       WHERE lr.depth IS NULL OR lv.depth < lr.depth
     `).all(snapshotId, filePath);
-    return rows.map((row) => this.rowAtSnapshot(row, snapshotId, version));
+    const fileHash = rows.length ? this.fileHashAt(snapshotId, filePath) : null;
+    return rows.map((row) => this.rowAtSnapshot(row, snapshotId, version, fileHash));
   }
 
   /**
@@ -317,7 +320,7 @@ export class ObjectVersionStore {
         WHERE candidate.project_id = ? AND candidate.object_type IN (${placeholders})
         UNION ALL
         SELECT r.object_id, NULL, chain.depth FROM chain
-        CROSS JOIN scientific_object_removals r ON r.snapshot_id = chain.snapshot_id
+        CROSS JOIN scientific_object_removals r ON unlikely(r.snapshot_id = chain.snapshot_id)
         CROSS JOIN scientific_objects candidate ON candidate.id = r.object_id
         WHERE candidate.project_id = ? AND candidate.object_type IN (${placeholders})` : `
         SELECT v.object_id, v.rowid AS version_rowid, chain.depth FROM scientific_objects candidate
@@ -441,8 +444,8 @@ export class ObjectVersionStore {
   /** How many version and removal rows an index resolves through, counted from their snapshot index. */
   chainEntries(snapshotId) {
     return this.db.prepare(`${INDEX_CHAIN}
-      SELECT (SELECT COUNT(*) FROM chain JOIN scientific_object_versions v ON v.snapshot_id = chain.snapshot_id)
-        + (SELECT COUNT(*) FROM chain JOIN scientific_object_removals r ON r.snapshot_id = chain.snapshot_id) AS count`)
+      SELECT (SELECT COUNT(*) FROM chain CROSS JOIN scientific_object_versions v ON v.snapshot_id = chain.snapshot_id)
+        + (SELECT COUNT(*) FROM chain CROSS JOIN scientific_object_removals r ON unlikely(r.snapshot_id = chain.snapshot_id)) AS count`)
       .get(snapshotId).count;
   }
 
@@ -505,10 +508,10 @@ export class ObjectVersionStore {
    * the version, which stays the same at every snapshot it spans. The row
    * itself, which cached sets share between snapshots, is not changed.
    */
-  rowAtSnapshot(row, snapshotId, version = this.snapshotVersion(snapshotId)) {
+  rowAtSnapshot(row, snapshotId, version = this.snapshotVersion(snapshotId), fileHash = this.fileHashAt(snapshotId, row.path)) {
     const recorded = row.recorded_content_hash ?? row.content_hash;
     return { ...row, snapshot_id: snapshotId, snapshot_version: version,
-      content_hash: this.fileHashAt(snapshotId, row.path) ?? recorded, recorded_content_hash: recorded };
+      content_hash: fileHash ?? recorded, recorded_content_hash: recorded };
   }
 
   /** One object's version at a snapshot, or null when it is not there. */

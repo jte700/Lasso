@@ -6,10 +6,11 @@
 
 const PASSAGE_ANCHORS = new Set(['text-excerpt', 'pdf-excerpt']);
 
+// CROSS JOIN starts at the few passages replaced, not at all a large save changed.
 const CHANGED_PASSAGES = `
   SELECT a.anchor_json, b.value_text AS before_value, a.value_text AS after_value, sn.created_at
   FROM passage_successions s
-  JOIN object_changes c ON c.snapshot_id = s.snapshot_id AND c.object_id = s.object_id
+  CROSS JOIN object_changes c ON c.snapshot_id = s.snapshot_id AND c.object_id = s.object_id
   JOIN scientific_object_versions a ON a.id = c.after_version_id
   JOIN scientific_object_versions b ON b.id = s.replaces_version_id
   JOIN snapshots sn ON sn.id = s.snapshot_id
