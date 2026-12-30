@@ -20,6 +20,7 @@ import { freezeIndexedValue, mapObjectRow, objectDescriptor } from './object-des
 import { objectsFromTabular } from './tabular-objects.js';
 import { pooled } from '../worker-pool.js';
 import { extractFileOffThread } from './file-extract-pool.js';
+import { keepPdfText, pdfTextKey } from './text-store.js';
 
 // Readers that spawn native helpers or parse large binary/XML/CAD payloads.
 // Under runSliced they run off the main thread so live typing and Loop stays responsive.
@@ -46,6 +47,13 @@ function cachedSlidesFor(store, prefix) {
   return cached;
 }
 
+// How many PDFs may be read before their turn, and how large together.
+const PDFS_AHEAD = 4;
+const PDF_BYTES_AHEAD = 32 * 1024 * 1024;
+
+/** Where a file's reading is kept: by file, path, content and the reader that read it. */
+const extractionKey = (file, reader = readerFor(file)) => JSON.stringify([file.projectFileId, file.path, file.fileType, file.contentHash, reader.id, reader.version]);
+
 /** Where a sheet's objects are kept between readings of its file: by file, path and the sheet's part signature. */
 const sheetCacheKey = (file, signature) => `${file.projectFileId}|${file.path}|${signature}`;
 
@@ -63,10 +71,11 @@ export const objectExtractionMethods = {
    * The same as steps: a table too large to hold is read off this thread. A
    * file whose bytes were released reads as no objects and says so
    * (`bytesReleased`); an index that already recorded it keeps what it has.
+   * `ahead` reads the PDFs of the files being gone through (pdfsAhead).
    */
-  *extractedObjectSteps(file) {
+  *extractedObjectSteps(file, { ahead = null } = {}) {
     const reader = readerFor(file);
-    const key = JSON.stringify([file.projectFileId, file.path, file.fileType, file.contentHash, reader.id, reader.version]);
+    const key = extractionKey(file, reader);
     let extracted = this.extractionCache.get(key);
     if (!extracted) {
       let problem = null;
@@ -85,10 +94,12 @@ export const objectExtractionMethods = {
           const cachedSlides = reader.id === 'presentation' ? cachedSlidesFor(this.slideReadingCache, slidePrefix) : null;
           // Under runSliced this runs in a pooled worker; under runSync reply is undefined and falls back locally.
           const off = yield {
-            offThread: () => extractFileOffThread(file, buffer, { cachedSlides }).catch(() => null),
+            offThread: () => (file.fileType === 'pdf' && ahead ? ahead(file, buffer)
+              : extractFileOffThread(file, buffer, { cachedSlides }).catch(() => null)),
           };
           if (off) {
             objects = off.objects;
+            if (off.pdfText) this.keepPdfText(file.contentHash, off.pdfText);
             if (off.problem) report(off.problem.code, off.problem.reason);
             if (cachedSlides && off.newSlides.length) {
               for (const [signature, reading] of off.newSlides) {
@@ -96,8 +107,10 @@ export const objectExtractionMethods = {
               }
             }
           } else {
-            objects = objectsFromFile(file, buffer, report,
-              { slideCache: deckSlideCache(this.slideReadingCache, slidePrefix) });
+            objects = objectsFromFile(file, buffer, report, {
+              slideCache: deckSlideCache(this.slideReadingCache, slidePrefix),
+              keepText: (text) => this.keepPdfText(file.contentHash, text),
+            });
           }
         } else {
           objects = objectsFromFile(file, this.timeline.blobs.get(file.contentHash), report,
@@ -297,6 +310,52 @@ export const objectExtractionMethods = {
     return descriptors.map((descriptor) => found.get(descriptor.key)).filter(Boolean);
   },
 
+  /**
+   * Keeps the text a reading of a PDF gave, for search, which asks for it
+   * right after the folder is indexed. A reading that failed, such as a locked
+   * or damaged PDF's, is held in memory only: it is not read again on this
+   * thread now, but is by the next launch. When a reader ran out of time
+   * (`timedOut`), nothing is kept, and a worker reads it again right after
+   * (pdfTextSteps).
+   */
+  keepPdfText(contentHash, text) {
+    if (text.timedOut) return;
+    this.extractedTextCache.set(pdfTextKey(contentHash, 'all'), text.all);
+    if (!text.failed) keepPdfText(this.textStore, contentHash, text);
+  },
+
+  /**
+   * Reads the PDFs among `files` in turn off this thread, starting on the next
+   * few while one is waited for or the files between them are read here, so
+   * both of the pool's workers have a PDF to read. Few and small enough that
+   * what waits to be used stays small; the pool still lets a preview someone
+   * asks for go before those that have not started.
+   */
+  pdfsAhead(files) {
+    const pdfs = files.filter((file) => file.fileType === 'pdf');
+    const order = new Map(pdfs.map((file, index) => [file, index]));
+    const waiting = pdfs.reverse();
+    const started = new Map();
+    const read = (file, buffer) => extractFileOffThread(file, buffer).catch(() => null);
+    return (file, buffer) => {
+      const reading = started.get(file) ?? read(file, buffer);
+      // Those before it had other answers and are not asked for now.
+      for (const item of started.keys()) if (order.get(item) <= order.get(file)) started.delete(item);
+      // Not started on: neither it nor those before it, which had other answers, are waiting now.
+      const position = waiting.indexOf(file);
+      if (position >= 0) waiting.length = position;
+      let bytes = [...started.keys()].reduce((sum, item) => sum + item.size, 0);
+      while (waiting.length && started.size < PDFS_AHEAD && bytes + waiting.at(-1).size <= PDF_BYTES_AHEAD) {
+        const next = waiting.pop();
+        if (this.extractionCache.has(extractionKey(next))) continue;
+        // One that cannot be opened says so in its own turn.
+        try { started.set(next, read(next, this.timeline.blobs.get(next.contentHash))); } catch { continue; }
+        bytes += next.size;
+      }
+      return reading;
+    };
+  },
+
   /** Has a worker read PDFs' text into the text store. Resolves once it has, or has failed. */
   readPdfTexts(items, report) {
     return pooled(({ signal, heard }) => new Promise((resolve) => {
@@ -308,6 +367,7 @@ export const objectExtractionMethods = {
       signal.addEventListener('abort', () => { void worker.terminate(); resolve(false); }, { once: true });
       worker.on('message', (message) => {
         heard();
+        if (message.unkept) this.keepPdfText(message.unkept.contentHash, message.unkept.text);
         if (message.progress != null) report?.(message.progress);
         if (message.done) resolve(true);
       });

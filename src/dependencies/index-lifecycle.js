@@ -410,10 +410,11 @@ export const indexLifecycleMethods = {
     const problems = [];
     const counts = new Map();
     const total = files.reduce((sum, file) => sum + workUnits(file.size), 0);
+    const ahead = this.pdfsAhead(files);
     let done = 0;
     for (const file of files) {
       const units = workUnits(file.size);
-      const extracted = yield* withinFile(this.extractedObjectSteps(file),
+      const extracted = yield* withinFile(this.extractedObjectSteps(file, { ahead }),
         (share) => ({ phase: 'indexing', done: done + share * units, total }));
       const objects = this.withStableRowIdentities(projectId, base, file,
         [...extracted.objects, ...this.recordedDescriptors(file, extracted.objects, extracted)]);
@@ -455,10 +456,11 @@ export const indexLifecycleMethods = {
     const changed = files.filter((file) => !carriedPaths.has(file.path));
     const total = changed.reduce((sum, file) => sum + workUnits(file.size), 0);
     const extractedByPath = new Map();
+    const ahead = this.pdfsAhead(changed);
     let done = 0;
     for (const file of changed) {
       const units = workUnits(file.size);
-      const extracted = yield* withinFile(this.extractedObjectSteps(file),
+      const extracted = yield* withinFile(this.extractedObjectSteps(file, { ahead }),
         (share) => ({ phase: 'indexing', done: done + share * units, total }));
       if (extracted.objects.some(isDictionaryVariable)) return null;
       extractedByPath.set(file.path, extracted);
