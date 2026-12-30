@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
 const BUSY_TIMEOUT_MS = 5000;
+const SQLITE_BUSY = 5;
 export const WAL_SIZE_LIMIT_BYTES = 4 * 1024 * 1024;
 // The first migration applied whenever it is missing, rather than only above
 // the highest recorded (see the runner in openDatabase).
@@ -239,12 +240,25 @@ export function openDatabase(config) {
   // text a second time.
   // Dropped here rather than in a migration, which replaying 001 would undo.
   db.exec('DROP INDEX IF EXISTS snapshot_files_path_idx; DROP INDEX IF EXISTS scientific_object_search_idx;');
-  // 0x10000 looks at every table, not only those this connection has read, so
-  // one that has grown tenfold has its statistics gathered again (0x02) from a
-  // sample (0x10). Without it a library kept those of its first day for good.
-  db.exec('PRAGMA optimize=0x10012');
+  refreshStatistics(db);
 
   return db;
+}
+
+/**
+ * Has SQLite gather its statistics again for each table that has grown
+ * tenfold, which it plans queries by; when none has, this takes no time.
+ * 0x10000 looks at every table, not only those this connection has read, and
+ * 0x10 reads only a sample of one (0x02). Without this a library kept the
+ * statistics of its first day for good. They are only advice, so when another
+ * process is writing they wait for another time.
+ */
+export function refreshStatistics(db) {
+  try {
+    db.exec('PRAGMA optimize=0x10012');
+  } catch (error) {
+    if ((error.errcode & 0xff) !== SQLITE_BUSY) throw error;
+  }
 }
 
 /**

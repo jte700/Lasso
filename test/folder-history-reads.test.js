@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { refreshStatistics } from '../src/db.js';
 import { createApplication } from '../src/server.js';
 import { removeAtExit } from './fixtures/cleanup.js';
 
@@ -127,26 +129,43 @@ test('a folder\'s history is read without reading any other folder\'s', (t) => {
   for (const table of HISTORY.source.split('|')) assert.ok(skewed.has(table), `${table} was read by such statistics`);
 });
 
-test('statistics of a small library are replaced once it has grown', async (t) => {
-  // Arrange: SQLite keeps statistics the second time a library with something in it is opened.
+test('statistics of a small library are replaced as it grows', async (t) => {
+  // Arrange
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-statistics-'));
   removeAtExit(folder);
-  let app;
-  const reopen = async () => {
-    await app?.close();
-    app = createApplication({ dataDir: path.join(folder, 'data'), watchProjects: false, syncConnections: false });
-    return Number(app.db.prepare("SELECT stat FROM sqlite_stat1 WHERE idx = 'scientific_object_versions_snapshot_path_idx'").get()?.stat.split(' ')[0]);
-  };
+  const open = () => createApplication({ dataDir: path.join(folder, 'data'), watchProjects: false, syncConnections: false });
+  let app = open();
   t.after(() => app.close());
-  await reopen();
+  const known = () => Number(app.db.prepare("SELECT stat FROM sqlite_stat1 WHERE idx = 'scientific_object_versions_snapshot_path_idx'").get()?.stat.split(' ')[0]);
+  const held = () => app.db.prepare('SELECT COUNT(*) AS count FROM scientific_object_versions').get().count;
+  const large = (value) => Object.fromEntries(Array.from({ length: 60 }, (_, file) => [`f${file}.csv`, ledger(file + value)]));
   history(app, path.join(folder, 'small'), { 'a.md': '# Note\n' }, []);
-  const small = await reopen();
+  await app.close();
+  app = open();
+  assert.ok(known() >= 1 && known() < 5, `${known()} rows at first`);
 
-  // Act
-  history(app, path.join(folder, 'large'), Object.fromEntries(Array.from({ length: 60 }, (_, file) => [`f${file}.csv`, ledger(file)])), []);
-  const grown = await reopen();
+  // Act and assert: a large folder is known of as soon as it is added, not when Lasso is next opened.
+  history(app, path.join(folder, 'large'), large(0), []);
+  assert.equal(known(), held());
 
-  // Assert
-  assert.ok(small >= 1 && small < 5, `${small} rows at first`);
-  assert.equal(grown, app.db.prepare('SELECT COUNT(*) AS count FROM scientific_object_versions').get().count);
+  // And statistics from before that are replaced on opening.
+  app.db.exec("UPDATE sqlite_stat1 SET stat = '1 1 1 1' WHERE tbl = 'scientific_object_versions'");
+  await app.close();
+  app = open();
+  assert.equal(known(), held());
+});
+
+test('statistics wait for another time while another process is writing', (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-statistics-busy-'));
+  removeAtExit(folder);
+  const [db, other] = [1, 2].map(() => new DatabaseSync(path.join(folder, 'library.sqlite')));
+  t.after(() => { db.close(); other.close(); });
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 0; CREATE TABLE a(b); CREATE INDEX c ON a(b); INSERT INTO a VALUES (1), (2)');
+  const known = () => db.prepare("SELECT COUNT(*) AS count FROM sqlite_schema WHERE name = 'sqlite_stat1'").get().count;
+  other.exec('BEGIN IMMEDIATE');
+  refreshStatistics(db);
+  assert.equal(known(), 0);
+  other.exec('ROLLBACK');
+  refreshStatistics(db);
+  assert.equal(known(), 1);
 });

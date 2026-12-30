@@ -1,7 +1,7 @@
 // Building, carrying forward and re-reading a snapshot's object index.
 
 import path from 'node:path';
-import { transaction } from '../db.js';
+import { refreshStatistics, transaction } from '../db.js';
 import { HttpError, VersionConflictError } from '../history/errors.js';
 import { isDesignFile } from './drawing-objects.js';
 import { FULL_WRITE_SHARE, storedFields } from '../history/object-versions.js';
@@ -124,6 +124,8 @@ export const indexLifecycleMethods = {
             ? readerVersionsAfter(this.readerVersionsAt(carry.base), this.readersOf(files, carry.carriedPaths))
             : readerVersions());
         }
+        // A folder can be many times the library it is added to.
+        refreshStatistics(this.db);
       });
     } catch (error) {
       // The index was read into memory as it was written; drop it with the rollback.
