@@ -90,12 +90,16 @@ const EDITING_SAVE = `e.source NOT IN ('IMPORT', 'REINDEX', 'AI_RECORD')
   AND (SELECT COUNT(*) FROM file_changes g WHERE g.event_id = e.id) <= ?
   AND EXISTS (SELECT 1 FROM file_changes m WHERE m.event_id = e.id AND m.change_type = 'MODIFIED')`;
 
+// A folder's saves by version. CROSS JOIN reads those of a range, not every save the folder ever had.
+const SAVES_IN_RANGE = `snapshots s
+    CROSS JOIN timeline_events e ON e.resulting_snapshot_id = s.id AND e.project_id = s.project_id`;
+
 /** Who saved edits in the range, and how many such saves there were. */
 function savers(db, projectId, base, current) {
   const rows = db.prepare(`SELECT e.id, a.id AS actor_id, a.display_name, a.actor_type, i.id AS asker_id, i.display_name AS asker_name
-    FROM timeline_events e JOIN snapshots s ON s.id = e.resulting_snapshot_id JOIN actors a ON a.id = e.actor_id
+    FROM ${SAVES_IN_RANGE} JOIN actors a ON a.id = e.actor_id
     LEFT JOIN actors i ON i.id = e.initiated_by_actor_id
-    WHERE e.project_id = ? AND s.version > ? AND s.version <= ? AND ${EDITING_SAVE}
+    WHERE s.project_id = ? AND s.version > ? AND s.version <= ? AND ${EDITING_SAVE}
     ORDER BY s.version`).all(projectId, base.version, current.version, MAX_FILES_PER_EVENT);
   const people = new Map();
   for (const row of rows) {
@@ -109,9 +113,9 @@ function savers(db, projectId, base, current) {
 function editorsByFile(db, projectId, base, current) {
   const byFile = new Map();
   for (const row of db.prepare(`SELECT f.project_file_id, a.id, a.display_name, a.actor_type
-      FROM file_changes f JOIN timeline_events e ON e.id = f.event_id JOIN snapshots s ON s.id = e.resulting_snapshot_id
+      FROM ${SAVES_IN_RANGE} CROSS JOIN file_changes f ON f.event_id = e.id
       JOIN actors a ON a.id = e.actor_id
-      WHERE e.project_id = ? AND s.version > ? AND s.version <= ? AND f.change_type = 'MODIFIED' AND ${EDITING_SAVE}
+      WHERE s.project_id = ? AND s.version > ? AND s.version <= ? AND f.change_type = 'MODIFIED' AND ${EDITING_SAVE}
       ORDER BY s.version`).all(projectId, base.version, current.version, MAX_FILES_PER_EVENT)) {
     if (!row.project_file_id) continue;
     const list = byFile.get(row.project_file_id) ?? [];
@@ -129,8 +133,8 @@ function editorsByFile(db, projectId, base, current) {
 export function editedFiles(db, timeline, projectId, base, current) {
   const first = new Map();
   for (const row of db.prepare(`SELECT f.project_file_id, e.previous_snapshot_id
-      FROM file_changes f JOIN timeline_events e ON e.id = f.event_id JOIN snapshots s ON s.id = e.resulting_snapshot_id
-      WHERE e.project_id = ? AND s.version > ? AND s.version <= ? AND f.change_type = 'MODIFIED' AND f.project_file_id IS NOT NULL
+      FROM ${SAVES_IN_RANGE} CROSS JOIN file_changes f ON f.event_id = e.id
+      WHERE s.project_id = ? AND s.version > ? AND s.version <= ? AND f.change_type = 'MODIFIED' AND f.project_file_id IS NOT NULL
         AND ${EDITING_SAVE}
       ORDER BY s.version`).all(projectId, base.version, current.version, MAX_FILES_PER_EVENT)) {
     if (!first.has(row.project_file_id)) first.set(row.project_file_id, row);

@@ -494,7 +494,8 @@ export class LoopService {
     const firstSeen = new Map();
     if (files.length <= 400) {
       const ids = files.map((file) => file.projectFileId);
-      const rows = this.db.prepare(`SELECT id, created_at FROM project_files WHERE project_id = ?
+      // The + keeps SQLite from reading every file the folder has.
+      const rows = this.db.prepare(`SELECT id, created_at FROM project_files WHERE +project_id = ?
         AND id IN (${ids.map(() => '?').join(',')})`).all(directory.id, ...ids);
       for (const row of rows) firstSeen.set(row.id, row.created_at);
     } else {

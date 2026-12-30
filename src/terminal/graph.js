@@ -998,8 +998,7 @@ export class DependencyGraph {
       base.version AS base_version, base.created_at AS base_at`;
     // For activity's small IN-list, SQLite otherwise prefers the project's
     // object index and visits every object before filtering IDs. CROSS JOIN
-    // pins x first so both versions and removals use their object_id index,
-    // before the objects and before the snapshots, which are few in a new library.
+    // pins x first so both versions and removals use their object_id index.
     let objectJoin = options.indexedObjectLookup ? 'CROSS JOIN' : 'JOIN';
     // Without source changes, an object changes only between two of its own
     // versions with a different value or location. A folder's history can
@@ -1014,7 +1013,7 @@ export class DependencyGraph {
       objectJoin = 'CROSS JOIN';
     }
     const joins = `${objectJoin} scientific_objects o ON o.id = x.object_id
-      ${objectJoin} snapshots s ON s.id = x.snapshot_id
+      JOIN snapshots s ON s.id = x.snapshot_id
       LEFT JOIN object_index_bases b ON b.snapshot_id = x.snapshot_id
       LEFT JOIN snapshots base ON base.id = b.base_snapshot_id`;
     const events = [
@@ -1373,12 +1372,13 @@ export class DependencyGraph {
       ORDER BY g.created_at DESC${limitClause}
     `).all(projectId);
 
+    // The + has SQLite read the few links shared, not every dependency of the folder.
     const dependencyRows = this.db.prepare(`
       SELECT g.*, a.display_name AS created_by_name, d.id AS dependency_id
       FROM dependency_share_grants g
       JOIN actors a ON a.id = g.created_by_actor_id
       JOIN claim_dependencies d ON d.id = g.dependency_id
-      WHERE d.project_id = ?
+      WHERE +d.project_id = ?
       ORDER BY g.created_at DESC${limitClause}
     `).all(projectId);
 

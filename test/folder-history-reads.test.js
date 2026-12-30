@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { forgetStatistics } from '../src/db.js';
+import { passageChanges } from '../src/loop/passages.js';
 import { createApplication } from '../src/server.js';
 import { removeAtExit } from './fixtures/cleanup.js';
 
@@ -129,6 +130,44 @@ test('a folder\'s history is read without reading any other folder\'s', (t) => {
   for (const table of HISTORY.source.split('|')) assert.ok(skewed.has(table), `${table} was read by such statistics`);
 });
 
+test('a page of files, a review and a file\'s changes are read without a whole folder or save', (t) => {
+  // Arrange: how SQLite plans these does not depend on how much a library holds, as it has no statistics.
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-reads-'));
+  removeAtExit(folder);
+  const app = createApplication({ dataDir: path.join(folder, 'data'), watchProjects: false, syncConnections: false });
+  t.after(() => app.close());
+  const root = path.join(folder, 'notes');
+  const files = Object.fromEntries(Array.from({ length: 50 }, (_, file) => [`f${file}.csv`, ledger(file)]));
+  const snapshots = history(app, root, files, [({ write }) => write({ 'f1.csv': ledger(90) })]);
+  const { id } = app.db.prepare('SELECT id FROM projects').get();
+  const prepare = app.db.prepare.bind(app.db);
+  const read = (act) => {
+    const plans = [];
+    const prepared = t.mock.method(app.db, 'prepare', (sql) => {
+      if (/^\s*SELECT/.test(sql)) plans.push(prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...Array((sql.match(/\?/g) ?? []).length).fill(null)).map((row) => row.detail).join('\n'));
+      return prepare(sql);
+    });
+    const result = act();
+    prepared.mock.restore();
+    return { result, plans: plans.join('\n') };
+  };
+
+  // Act
+  const page = read(() => app.loop.mapDirectoryFiles({ id, rootPath: root }, app.timeline.snapshotFiles(snapshots[1].id)));
+  const review = read(() => app.reviews.summary(id, actor.id));
+  const changes = read(() => passageChanges(app.db, snapshots[1].id, 'f1.csv'));
+
+  // Assert
+  assert.equal(page.result.length, 50);
+  assert.match(page.plans, /SEARCH project_files .*\(id=\?\)/);
+  assert.doesNotMatch(page.plans, /project_files_project_idx/);
+  assert.equal(review.result.saves, 1);
+  assert.deepEqual(review.result.files.map((file) => file.path), ['f1.csv']);
+  assert.match(review.plans, /SEARCH s .*\(project_id=\? AND version>\? AND version<\?\)\nSEARCH e .*\(resulting_snapshot_id=\?\)/);
+  assert.doesNotMatch(review.plans, /SEARCH e USING INDEX timeline_events_project_time_idx \(project_id=\?\)\nCORRELATED/);
+  assert.match(changes.plans, /SEARCH s .*\(snapshot_id=\?\)\nSEARCH c .*\(object_id=\? AND snapshot_id=\?\)/);
+});
+
 test('a library is planned the same however it grew', async (t) => {
   // Arrange: a library as an earlier Lasso left it, with statistics of its first day.
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-statistics-'));
@@ -161,12 +200,12 @@ test('a library is planned the same however it grew', async (t) => {
   assert.deepEqual(plan(), planned);
 });
 
-test('a library opens with its old statistics while another process is writing', (t) => {
+test('old statistics are left for another time while another process is writing', (t) => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-statistics-busy-'));
   removeAtExit(folder);
   const [db, other] = [1, 2].map(() => new DatabaseSync(path.join(folder, 'library.sqlite')));
   t.after(() => { db.close(); other.close(); });
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 0; CREATE TABLE a(b); CREATE INDEX c ON a(b); INSERT INTO a VALUES (1), (2); ANALYZE');
+  db.exec('PRAGMA journal_mode = WAL; CREATE TABLE a(b); CREATE INDEX c ON a(b); INSERT INTO a VALUES (1), (2); ANALYZE');
   const gathered = () => db.prepare("SELECT COUNT(*) AS count FROM sqlite_schema WHERE name = 'sqlite_stat1'").get().count;
   other.exec('BEGIN IMMEDIATE');
   forgetStatistics(db);

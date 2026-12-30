@@ -18,6 +18,7 @@ export function openDatabase(config) {
   for (const suffix of ['', '-wal', '-shm']) {
     try { fs.chmodSync(`${config.databasePath}${suffix}`, 0o600); } catch { /* not created yet */ }
   }
+  forgetStatistics(db);
   // Wait briefly for a lock instead of failing at once if another connection
   // (such as a server that has not finished shutting down) is still writing.
   // A large index write grows the write-ahead log, and SQLite keeps the file
@@ -27,7 +28,6 @@ export function openDatabase(config) {
   db.exec(`PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;
     PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}; PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};
     PRAGMA wal_autocheckpoint = 8192; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;`);
-  forgetStatistics(db);
 
   const hasMigrations = db
     .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'")
@@ -251,14 +251,16 @@ export function openDatabase(config) {
  * snapshot, a file or an object has, and that is wrong as soon as another
  * folder is added: whole tables were read again for each item of a library
  * that had begun with one note. Without them SQLite takes any value it looks
- * up in an index to have few rows, whatever the library holds. When another
- * process is writing, they stay until the library is next opened.
+ * up in an index to have few rows, whatever the library holds, so a query that
+ * should start at one table rather than another says so itself. This is done
+ * before openDatabase waits for locks: when another process is writing, they
+ * stay until the library is next opened.
  */
 export function forgetStatistics(db) {
-  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'").get()) return;
   try {
-    // This connection has read them already; RESET has it read the schema anew.
-    db.exec('DROP TABLE sqlite_stat1; PRAGMA writable_schema = RESET');
+    // Another process opening the library may drop them first. This connection
+    // has read them already; RESET has it read the schema anew.
+    db.exec('DROP TABLE IF EXISTS sqlite_stat1; PRAGMA writable_schema = RESET');
   } catch (error) {
     if ((error.errcode & 0xff) !== SQLITE_BUSY) throw error;
   }

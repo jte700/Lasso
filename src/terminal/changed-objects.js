@@ -33,7 +33,7 @@ export function readChangedObjects(db, filter, parameters, since = null) {
       SELECT x.object_id, x.value_text, x.path,
         LAG(x.value_text) OVER versions AS previous_value, LAG(x.path) OVER versions AS previous_path
       FROM scientific_object_versions x ${objectJoin} scientific_objects o ON o.id = x.object_id
-      ${objectJoin} snapshots s ON s.id = x.snapshot_id
+      JOIN snapshots s ON s.id = x.snapshot_id
       WHERE ${scope}
       WINDOW versions AS (PARTITION BY x.object_id ORDER BY s.version))
     WHERE previous_path IS NOT NULL AND (value_text IS NOT previous_value OR path IS NOT previous_path)`)
