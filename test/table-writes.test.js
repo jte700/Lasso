@@ -6,8 +6,11 @@ import path from 'node:path';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { DatabaseSync } from 'node:sqlite';
+import { Worker } from 'node:worker_threads';
 import { TableIndex, TableWriter, writeTable } from '../src/dependencies/table-index.js';
 import { chunkRowIds, contentKey, storedTerms } from '../src/dependencies/table-storage.js';
+import { narrowRow } from '../src/dependencies/tabular.js';
+import { trailingTableNotes } from '../src/dependencies/tabular-objects.js';
 import { removeAtExit } from './fixtures/cleanup.js';
 
 // Writing tables to the table index: rows together, and without looking up
@@ -369,4 +372,61 @@ test('An index made before chunks recorded their text is written on, and gains i
   assert.deepEqual(cellsOf(index, id), rows);
   assertExact(index.db);
   index.close();
+});
+
+// A table wide enough that its first rows are most of the file. Held cell by
+// cell until the table's shape was known, they took several times its size.
+const WIDE_ROWS = 900;
+const WIDE_COLUMNS = 4_000;
+const SMALL_MEMORY_MB = 96;
+const wideValue = (row, column) => (row * 7_919 + column * 104_729) % 9_973 / 100;
+
+test('a file thousands of columns wide is read in little memory, and every cell of it is kept', async () => {
+  // Arrange
+  const directory = scratch();
+  const blobPath = path.join(directory, 'expression.csv');
+  const file = fs.openSync(blobPath, 'w');
+  fs.writeSync(file, `Gene,${Array.from({ length: WIDE_COLUMNS }, (_, column) => `Sample ${column}`)}\n`);
+  for (let row = 0; row < WIDE_ROWS; row += 1) {
+    fs.writeSync(file, `Gene ${row},${Array.from({ length: WIDE_COLUMNS }, (_, column) => wideValue(row, column))}\n`);
+  }
+  fs.closeSync(file);
+
+  // Act
+  const worker = new Worker(new URL('../src/dependencies/table-index-worker.js', import.meta.url), {
+    workerData: { databasePath: path.join(directory, 'tables.sqlite'), blobPath, contentHash: 'wide', kind: 'delimited', delimiter: ',' },
+    resourceLimits: { maxOldGenerationSizeMb: SMALL_MEMORY_MB },
+  });
+  const ended = await new Promise((resolve) => {
+    worker.on('message', (message) => { if (message.done || message.error) resolve(message); });
+    worker.on('error', (error) => resolve({ error: error.message }));
+  });
+
+  // Assert
+  assert.deepEqual(ended, { done: true, readable: true, sheets: [''], skipped: [] });
+  const index = new TableIndex(directory);
+  const [table] = index.sheets('wide');
+  assert.equal(table.rowCount, WIDE_ROWS + 1);
+  assert.equal(table.shape.labelColumn, 0);
+  for (const row of [0, 22, 23, 400, WIDE_ROWS - 1]) {
+    const [stored] = index.rows(table.id, row + 1, row + 2);
+    assert.deepEqual(stored.cells, [`Gene ${row}`, ...Array.from({ length: WIDE_COLUMNS }, (_, column) => String(wideValue(row, column)))]);
+  }
+  index.close();
+});
+
+test('a note far to the right under a wide table is a note, not one of its rows', () => {
+  // Arrange: a table of figures, a blank line, and one line of words past the columns held of a waiting row.
+  const width = 700;
+  const row = (at) => ({ row: [`Gene ${at}`, ...Array.from({ length: width }, (_, column) => String(wideValue(at, column)))], number: at + 2 });
+  const line = [...new Array(600).fill(''), 'Source: measured by the lab.'];
+  const table = [...Array.from({ length: 5 }, (_, at) => row(at)), { row: line, number: 9 }];
+
+  // Act
+  const whole = trailingTableNotes(table);
+  const narrow = trailingTableNotes(table.map((entry) => ({ ...entry, row: narrowRow(entry.row) })));
+
+  // Assert
+  assert.deepEqual([...whole], [[5, { column: 600, text: 'Source: measured by the lab.' }]]);
+  assert.deepEqual([...narrow], [...whole]);
 });

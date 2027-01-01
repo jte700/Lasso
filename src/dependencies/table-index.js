@@ -1,8 +1,9 @@
 import path from 'node:path';
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { MessageChannel, Worker, receiveMessageOnPort } from 'node:worker_threads';
 import { BoundedCache } from '../cache.js';
 import { normalizedRowSearch } from './row-names.js';
-import { dictionaryColumns, spreadsheetLayout, tableShape, tabularLayout } from './tabular.js';
+import { LAYOUT_ROWS, dictionaryColumns, narrowRow, spreadsheetLayout, tableShape, tabularLayout } from './tabular.js';
 import { CLEANUP_BATCH_ROWS, cleanupBatch, dropTable } from './table-cleanup.js';
 import { lowerBound, placeOfOrdinal, placeOfRowNumber, placesBefore, placesOf, readTableMap } from './table-map.js';
 import { MAX_CHUNK_ROWS, TableChunkStore, chunkEnds, keyed, openTableDatabase, rowCharacters } from './table-storage.js';
@@ -29,6 +30,8 @@ export const SHAPE_ROWS = 1_000;
 // The last rows of a table, kept for the notes written under it.
 export const TAIL_ROWS = 64;
 const BATCH_ROWS = 2_000;
+// Rows of a very wide table read together; each can be hundreds of kilobytes.
+const WIDE_BATCH_ROWS = 32;
 // Rows written per transaction. Each commit writes every page its rows
 // touched, and rows touch pages all over the index, so batches of 2,000 wrote
 // most of the index out again every time: a folder of 830,000 rows spent 21 of
@@ -39,6 +42,11 @@ const WRITE_BATCH_ROWS = 20_000;
 const WRITE_BATCH_CHARACTERS = 16_000_000;
 // The characters of rows that come in before they are cut into chunks, when BATCH_ROWS of them have not.
 const CUT_CHARACTERS = 2_000_000;
+// The characters and cells of the rows waiting for a table's shape that are
+// held as they came; the text of those after it is held compressed.
+const WAITING_CHARACTERS = 4_000_000;
+// A row's text is mostly commas and repeated digits, which the quickest level halves or better.
+const WAITING_TEXT = { level: 1 };
 // A worker reading a table is stopped past this, so one damaged file cannot
 // take the server's memory with it.
 const WORKER_MEMORY_MB = 512;
@@ -87,6 +95,13 @@ export function shapeOf({ rows, rowNumbers, sheet, physicalRows = null }) {
   };
 }
 
+/** What is stored of a row: its cells, how they are shown and which hold a formula, as JSON, or null for none. */
+const rowTexts = ({ cells, display, formulas }) => [
+  JSON.stringify(cells),
+  display && Object.keys(display).length ? JSON.stringify(display) : null,
+  formulas?.size || formulas?.length ? JSON.stringify([...formulas].sort((left, right) => left - right)) : null,
+];
+
 /**
  * Writes one table's rows a batch at a time. The table is read only once it
  * is finished, so one cut short by a failure or a restart is built again.
@@ -99,6 +114,7 @@ export class TableWriter {
     this.tail = [];
     // A table's name column is known after its first rows, so they wait here.
     this.pending = [];
+    this.waitingCharacters = 0;
     this.physical = [];
     this.sheet = sheet;
     // Rows not yet cut into chunks, and chunks waiting to be written.
@@ -135,12 +151,26 @@ export class TableWriter {
    */
   add(rows) {
     for (const row of rows) {
-      if (this.physical) this.physical.push(row.blank ? [] : row.cells);
+      if (this.physical && this.physical.length < LAYOUT_ROWS) this.physical.push(row.blank ? [] : row.cells);
       if (row.blank) continue;
-      this.pending.push(row);
+      this.pending.push(this.shape ? row : this.waiting(row));
     }
     if (!this.shape && this.pending.length < SHAPE_ROWS + 80) return;
     this.flush();
+  }
+
+  /**
+   * A row as it is held until the table's shape is known. The first of them
+   * can be most of a file thousands of columns wide, and a cell held by itself
+   * takes several times the memory of its text. So once those waiting are
+   * large, a row keeps only what its table's shape is read from, beside its
+   * text compressed.
+   */
+  waiting(row) {
+    for (const cell of row.cells) this.waitingCharacters += 1 + (cell?.length ?? 0);
+    if (this.pending.length < LAYOUT_ROWS || this.waitingCharacters < WAITING_CHARACTERS) return row;
+    const texts = rowTexts(row).map((text) => text && deflateRawSync(text, WAITING_TEXT));
+    return { rowNumber: row.rowNumber, cells: narrowRow(row.cells), texts };
   }
 
   /**
@@ -155,18 +185,23 @@ export class TableWriter {
       this.physical = null;
       this.headRows = this.shape.searchable ? Infinity : this.shape.dataStart + SHAPE_ROWS + 80;
     }
-    const head = [];
-    for (const row of this.pending) {
+    const { pending } = this;
+    this.pending = [];
+    this.write(this.placed(pending));
+  }
+
+  /** The rows of `pending` to write, each with its place in the table, let go of as they are taken; the last few are kept aside. */
+  *placed(pending) {
+    for (const [index, row] of pending.entries()) {
+      pending[index] = null;
       const ordinal = this.ordinal++;
       if (ordinal < this.headRows) {
-        head.push({ ...row, ordinal });
+        yield { ...row, ordinal };
       } else {
         this.tail.push({ ...row, ordinal });
         if (this.tail.length > TAIL_ROWS) this.tail.shift();
       }
     }
-    this.pending = [];
-    this.write(head);
   }
 
   /**
@@ -176,10 +211,7 @@ export class TableWriter {
    */
   stored(row) {
     const { dataStart, labelColumn, searchable } = this.shape;
-    const cellsJson = JSON.stringify(row.cells);
-    const displayJson = row.display && Object.keys(row.display).length ? JSON.stringify(row.display) : null;
-    const formulaJson = row.formulas?.size || row.formulas?.length
-      ? JSON.stringify([...row.formulas].sort((left, right) => left - right)) : null;
+    const [cellsJson, displayJson, formulaJson] = row.texts?.map((text) => text && inflateRawSync(text).toString()) ?? rowTexts(row);
     const named = searchable && row.ordinal >= dataStart && Number.isInteger(labelColumn);
     return { ordinal: row.ordinal, rowNumber: row.rowNumber, cellsJson, displayJson, formulaJson, key: null, cut: false, digest: null,
       termColumn: named ? labelColumn : null };
@@ -418,6 +450,18 @@ export class TableIndex {
       const body = bodies.get(map.rowIds[place]);
       return body ? [parse(body, place, map)] : [];
     });
+  }
+
+  /**
+   * The same rows as `rows`, read a few at a time and each kept as `keep`
+   * leaves its cells, so a very wide table's are never all in memory.
+   */
+  rowsKept(tableId, from, to, keep) {
+    const kept = [];
+    for (let start = from; start < to; start += WIDE_BATCH_ROWS) {
+      for (const row of this.rows(tableId, start, Math.min(to, start + WIDE_BATCH_ROWS))) kept.push({ ...row, cells: keep(row.cells) });
+    }
+    return kept;
   }
 
   rows(tableId, from, to) {
