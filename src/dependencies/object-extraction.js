@@ -240,6 +240,12 @@ export const objectExtractionMethods = {
     return [...this.recordedTableDescriptors(file, read), ...this.recordedLineDescriptors(file, read)];
   },
 
+  /** How many rows, cells and lines of these files have been offered; it only grows. */
+  offeredKeys(files) {
+    const count = this.db.prepare('SELECT COUNT(*) AS keys FROM table_objects WHERE key_prefix = ? OR (key_prefix >= ? AND key_prefix < ?)');
+    return files.reduce((total, { projectFileId: id }) => total + count.get(id, `${id}:`, `${id};`).keys, 0);
+  },
+
   /**
    * The code lines this folder has offered from a file, read again from this
    * version of it, so a link to "line 42" keeps following line 42.
