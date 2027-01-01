@@ -244,8 +244,10 @@ export class TimelineService {
     const name = this.personName?.();
     if (!name) return;
     const ids = [...THIS_MAC_PEOPLE];
-    this.db.prepare(`UPDATE actors SET display_name = ? WHERE actor_type = 'HUMAN_SELF'
-      AND id IN (${ids.map(() => '?').join(', ')})`).run(name, ...ids);
+    const named = `actor_type = 'HUMAN_SELF' AND id IN (${ids.map(() => '?').join(', ')}) AND display_name IS NOT ?`;
+    // Asked first: a write waits for any other process writing to the library, even when it changes nothing.
+    if (!this.db.prepare(`SELECT 1 FROM actors WHERE ${named}`).get(...ids, name)) return;
+    this.db.prepare(`UPDATE actors SET display_name = ? WHERE ${named}`).run(name, ...ids, name);
   }
 
   getProject(projectId) {
@@ -797,7 +799,10 @@ export class TimelineService {
       if (this.closed) return;
       // A renamed root fails its capture; follow it now rather than at the next poll.
       if (!fs.existsSync(project.rootPath)) {
-        this.workspace?.followRenamedRoots?.();
+        // Nothing waits for this answer, so a failure here would stop the
+        // server; the next poll follows the folder instead.
+        try { this.workspace?.followRenamedRoots?.(); }
+        catch (failure) { console.error(`Could not follow a moved folder ${project.rootPath}:`, failure.message); }
         return;
       }
       console.error(`Project watcher capture failed for ${projectId}:`, error.message);

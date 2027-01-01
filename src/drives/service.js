@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { transaction } from '../db.js';
+import { transaction, unlessLocked } from '../db.js';
 import { HttpError } from '../history/errors.js';
 
 const systemActor = { id: 'system:removable-drives', displayName: 'Drive monitor', actorType: 'SYSTEM' };
@@ -23,10 +23,23 @@ export class RemovableDriveService {
     this.supported = Boolean(config.driveToken);
     this.mounts = new Map();
     // A saved mounted path is not proof that the same volume is attached now.
-    this.db.exec(`UPDATE removable_drives SET pending_action = CASE
-      WHEN connected = 1 AND EXISTS (SELECT 1 FROM drive_projects WHERE drive_id = removable_drives.id)
-      THEN 'disconnected' ELSE pending_action END, connected = 0`);
+    this.savedMounts = Boolean(this.db.prepare('SELECT 1 FROM removable_drives WHERE connected <> 0').get());
+    this.forgetSavedMounts();
     timeline.drives = this;
+  }
+
+  /**
+   * Records the drives a library was closed with as disconnected, until the
+   * native host lists them again. Left for the next time drives are asked
+   * about while another process is writing to the library, so that opening
+   * one need not wait for it.
+   */
+  forgetSavedMounts() {
+    if (!this.savedMounts) return;
+    const forgotten = unlessLocked(this.db, () => this.db.exec(`UPDATE removable_drives SET pending_action = CASE
+      WHEN connected = 1 AND EXISTS (SELECT 1 FROM drive_projects WHERE drive_id = removable_drives.id)
+      THEN 'disconnected' ELSE pending_action END, connected = 0`));
+    if (forgotten) this.savedMounts = false;
   }
 
   get(id) {
@@ -39,6 +52,7 @@ export class RemovableDriveService {
   }
 
   list() {
+    this.forgetSavedMounts();
     return { supported: this.supported, drives: this.db.prepare(`SELECT id FROM removable_drives
       WHERE connected = 1 OR EXISTS (SELECT 1 FROM drive_projects WHERE drive_id = removable_drives.id)
       ORDER BY connected DESC, name`).all().map(row => this.get(row.id)) };
@@ -102,10 +116,13 @@ export class RemovableDriveService {
         return { id: volume.id, name: volume.name.trim() || path.basename(rootPath), rootPath, stamp: stamp(rootPath) };
       } catch { return null; } // Can disappear between native enumeration and this request.
     }).filter(Boolean);
+    this.forgetSavedMounts();
     const present = new Set(inventory.map(volume => volume.id));
     for (const row of this.db.prepare('SELECT id FROM removable_drives WHERE connected = 1').all()) {
       if (!present.has(row.id)) this.disconnect(row.id);
     }
+    // Every drive is recorded below as it is now, so nothing saved is left to forget.
+    this.savedMounts = false;
     for (const volume of inventory) {
       const previous = this.db.prepare('SELECT * FROM removable_drives WHERE id = ?').get(volume.id);
       const changed = !previous?.connected || previous.root_path !== volume.rootPath

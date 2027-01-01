@@ -3,7 +3,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
+// How long a statement waits for another connection's write. A running server
+// answers nothing meanwhile, so this is short.
 const BUSY_TIMEOUT_MS = 5000;
+// How long one waits that can be tried again later. The desktop apps ask a
+// server that has just started whether it is well, and give it a few seconds.
+const BRIEF_TIMEOUT_MS = 500;
+// While a library is opened nobody is waiting on the server for anything else,
+// and giving up means Lasso does not start. The Windows app gives its server
+// 30 seconds to be ready, so this stays under that.
+export const OPENING_TIMEOUT_MS = 20_000;
 const WAL_RETRY_MS = 20;
 const SQLITE_BUSY = 5;
 export const WAL_SIZE_LIMIT_BYTES = 4 * 1024 * 1024;
@@ -20,10 +29,8 @@ export function openDatabase(config) {
     try { fs.chmodSync(`${config.databasePath}${suffix}`, 0o600); } catch { /* not created yet */ }
   }
   forgetStatistics(db);
-  // Wait briefly for a lock instead of failing at once if another connection
-  // (such as a server that has not finished shutting down) is still writing.
-  waitForLocks(db, BUSY_TIMEOUT_MS);
-  useWriteAheadLog(db, BUSY_TIMEOUT_MS);
+  waitForLocks(db, OPENING_TIMEOUT_MS);
+  useWriteAheadLog(db, OPENING_TIMEOUT_MS);
   // A large index write grows the write-ahead log, and SQLite keeps the file
   // at its largest size until the library closes, which may be weeks, unless
   // told otherwise. Past this size the next write after a checkpoint gives
@@ -32,12 +39,44 @@ export function openDatabase(config) {
     PRAGMA synchronous = NORMAL; PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};
     PRAGMA wal_autocheckpoint = 8192; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;`);
   upgradeLibrary(db);
+  waitForLocks(db, BUSY_TIMEOUT_MS);
   return db;
 }
 
 /** How long this connection's statements wait for a lock another one holds, instead of failing at once. */
 export function waitForLocks(db, milliseconds) {
   db.exec(`PRAGMA busy_timeout = ${milliseconds}`);
+}
+
+/** Runs `work` with this connection's statements waiting only briefly for a lock, so a server goes on answering. */
+export function waitingBriefly(db, work) {
+  waitForLocks(db, BRIEF_TIMEOUT_MS);
+  try { return work(); } finally { waitForLocks(db, BUSY_TIMEOUT_MS); }
+}
+
+/** Runs `write`, one that can be done later as well, unless another connection holds the lock. Returns whether it ran. */
+export function unlessLocked(db, write) {
+  try {
+    waitingBriefly(db, write);
+    return true;
+  } catch (error) {
+    if (!isBusy(error)) throw error;
+    return false;
+  }
+}
+
+/** Whether another connection holds the library's write lock at this moment. */
+export function isLocked(db) {
+  waitForLocks(db, 0);
+  try {
+    db.exec('BEGIN IMMEDIATE; ROLLBACK');
+    return false;
+  } catch (error) {
+    if (!isBusy(error)) throw error;
+    return true;
+  } finally {
+    waitForLocks(db, BUSY_TIMEOUT_MS);
+  }
 }
 
 /**

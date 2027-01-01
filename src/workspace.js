@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setImmediate as yieldTurn } from 'node:timers/promises';
-import { transaction } from './db.js';
+import { isBusy, isLocked, transaction, waitingBriefly } from './db.js';
 import { HttpError } from './history/errors.js';
 import { normalizeProjectRootPath } from './history/service.js';
 import { runSliced, runSync } from './history/work.js';
@@ -17,6 +17,9 @@ const systemActor = { id: 'system:workspace', displayName: 'Lasso', actorType: '
 // An enabled folder that failed to start, for example on a drive that was not
 // mounted yet, is retried when it reappears, at most this often.
 const ACTIVATION_RETRY_MS = 30_000;
+// One that failed only because another process was writing to the library is
+// tried again this soon, whether or not anything asks for the folder.
+const LOCKED_RETRY_MS = 1_000;
 const UNAVAILABLE_MESSAGE = 'The folder is not available. Lasso will use it again when it reappears.';
 // Above this many directories, availability checks are cached briefly and
 // refreshed asynchronously so typing and polling never stall on hundreds of
@@ -88,6 +91,9 @@ export class WorkspaceService {
     this.availabilityRefreshInFlight = null;
     this.renameChecks = new Map();
     this.activationRetries = new Map();
+    // Folders to try again because the library was locked, and the timer that will.
+    this.lockedFolders = new Set();
+    this.lockedRetry = null;
     // Folders being added, brought up to date or re-read, by project id.
     this.indexing = new Map();
     this.router = new WorkspaceTokenRouter(dependencies);
@@ -334,11 +340,10 @@ export class WorkspaceService {
       if (this.closed) return;
       if (this.mutatedDuringRestore.has(p.id) || !this.isActive(p.id)) continue;
       const progress = this.beginIndexing(p.id, { kind: 'updating' });
-      try { await this.activateAsync(p.id, systemActor, progress); }
+      try { await this.runIndexing(this.patientSteps(this.activationSteps(p.id, systemActor)), progress); }
       catch (error) {
         if (this.closed) return;
-        this.errors.set(p.id, activationError(error));
-        this.touchRevision();
+        this.activationFailed(p.id, error);
       } finally {
         this.endIndexing(p.id, progress);
       }
@@ -381,9 +386,54 @@ export class WorkspaceService {
     }
   }
 
+  /** Records why an enabled folder could not be started, and tries it again soon if the library was only locked. */
+  activationFailed(projectId, error) {
+    this.errors.set(projectId, activationError(error));
+    this.touchRevision();
+    if (!isBusy(error)) return;
+    this.lockedFolders.add(projectId);
+    this.retryOnceUnlocked();
+  }
+
+  /** Tries the folders again that a lock on the library stopped, once it is let go of. Asking takes no time. */
+  retryOnceUnlocked() {
+    this.lockedRetry ??= setTimeout(() => {
+      this.lockedRetry = null;
+      if (this.closed) return;
+      if (isLocked(this.db)) {
+        this.retryOnceUnlocked();
+        return;
+      }
+      const folders = [...this.lockedFolders];
+      this.lockedFolders.clear();
+      for (const projectId of folders) {
+        if (this.errors.has(projectId) && this.isActive(projectId)) this.scheduleRecoveryActivation(projectId);
+      }
+    }, LOCKED_RETRY_MS).unref();
+  }
+
+  /**
+   * Activation steps of a folder nobody is waiting for. While another process
+   * holds the library, each write waits only briefly before the folder is put
+   * off, so the server answers in between.
+   */
+  *patientSteps(steps) {
+    if (!isLocked(this.db)) return yield* steps;
+    let reply;
+    try {
+      for (;;) {
+        const step = waitingBriefly(this.db, () => steps.next(reply));
+        if (step.done) return step.value;
+        reply = yield step.value;
+      }
+    } finally {
+      steps.return();
+    }
+  }
+
   /** Starts an enabled folder that failed earlier and is present again, reconciling in slices off the request path. */
   retryActivation(row) {
-    if (this.closed || !row.workspace_active || !this.errors.has(row.id)) return;
+    if (this.closed || !row.workspace_active || !this.errors.has(row.id) || this.lockedFolders.has(row.id)) return;
     if (Date.now() - (this.activationRetries.get(row.id) ?? 0) < ACTIVATION_RETRY_MS) return;
     this.activationRetries.set(row.id, Date.now());
     this.scheduleRecoveryActivation(row.id);
@@ -404,18 +454,17 @@ export class WorkspaceService {
       this.errors.delete(projectId);
       this.touchRevision();
     } catch (error) {
-      this.errors.set(projectId, activationError(error));
-      this.touchRevision();
+      this.activationFailed(projectId, error);
       return;
     }
     void this.enqueue(async () => {
       if (this.closed || !this.isActive(projectId)) return;
-      try { await this.activateAsync(projectId, systemActor); }
+      const progress = this.beginIndexing(projectId, { kind: 'updating' });
+      try { await this.runIndexing(this.patientSteps(this.activationSteps(projectId, systemActor)), progress); }
       catch (error) {
-        if (!this.closed) {
-          this.errors.set(projectId, activationError(error));
-          this.touchRevision();
-        }
+        if (!this.closed) this.activationFailed(projectId, error);
+      } finally {
+        this.endIndexing(projectId, progress);
       }
     }).catch(() => {});
   }

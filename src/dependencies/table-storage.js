@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { WAL_SIZE_LIMIT_BYTES, useWriteAheadLog, waitForLocks } from '../db.js';
+import { OPENING_TIMEOUT_MS, WAL_SIZE_LIMIT_BYTES, useWriteAheadLog, waitForLocks } from '../db.js';
 import { rowTerms } from './table-terms.js';
 
 // How the table index stores rows so that a file's versions share the rows
@@ -145,7 +145,7 @@ export function openTableDatabase(file) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
   waitForLocks(db, BUSY_TIMEOUT_MS);
-  useWriteAheadLog(db, BUSY_TIMEOUT_MS);
+  useWriteAheadLog(db, OPENING_TIMEOUT_MS);
   db.exec(`PRAGMA synchronous = NORMAL;
     PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES}; PRAGMA wal_autocheckpoint = ${CHECKPOINT_PAGES};`);
   if (db.prepare('PRAGMA user_version').get().user_version !== TABLE_LAYOUT) upgrade(db);
