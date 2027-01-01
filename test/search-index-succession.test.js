@@ -7,6 +7,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createApplication } from '../src/server.js';
+import { fileLines } from '../src/dependencies/code-lines.js';
+import { CODE_LINES_KEY } from '../src/dependencies/constants.js';
+import { codeLinesDescriptor } from '../src/dependencies/file-objects.js';
 import { runSync } from '../src/history/work.js';
 import { removeAtExit } from './fixtures/cleanup.js';
 
@@ -516,7 +519,7 @@ function sharedLine(t) {
     fs.appendFileSync(path.join(files.root, 'notes.md'), `\n${text}\n`);
     other.timeline.capture(id, actor);
   };
-  return { files, id, other, offer, recorded, save };
+  return { files, id, app, other, offer, recorded, save };
 }
 
 test('A row two processes offer at one version is recorded once and offered by both', (t) => {
@@ -545,6 +548,118 @@ test('A row another process offered at an earlier version is recorded once, and 
   other.timeline.capture(id, actor);
   checked(other, id, 'its file was deleted');
   assert.deepEqual([found('alpha'), found('beta')], [0, 0]);
+});
+
+test('A row another process offered goes with its file, though this one never knew of it', (t) => {
+  for (const [change, after] of [
+    ['its file was deleted', ({ files }) => fs.rmSync(path.join(files.root, 'model/bracket.py'))],
+    ['its line was deleted', ({ files }) => files.write('model/bracket.py', 'width = 4\n')],
+    ['its file was renamed', ({ files }) => fs.renameSync(path.join(files.root, 'model/bracket.py'), path.join(files.root, 'model/plate.py'))],
+  ]) {
+    // Arrange: the other process holds the rows it read before the line was recorded.
+    const shared = sharedLine(t);
+    const { id, other } = shared;
+    after(shared);
+
+    // Act
+    other.timeline.capture(id, actor);
+
+    // Assert: in what is recorded, in what is searched, and after a restart.
+    checked(other, id, change);
+    const fresh = open(t, shared.files.dataDir);
+    const held = fresh.timeline.objectVersions.resolved(currentSnapshot(fresh, id)).rows;
+    const files = new Set(fresh.timeline.snapshotFiles(currentSnapshot(fresh, id)).map((file) => file.path));
+    assert.deepEqual(held.filter((row) => !files.has(row.path)).map((row) => row.object_key), [], change);
+    assert.equal(held.some((row) => row.path === 'model/bracket.py' && row.object_key.endsWith(':3-3')), false, change);
+    assert.equal(fresh.timeline.objectVersions.recordedCount(currentSnapshot(fresh, id)), held.length, change);
+  }
+});
+
+test('A row offered while its changed file is being saved is not recorded as gone from it', (t) => {
+  // Arrange: the file has been read again, and what it holds is about to be recorded.
+  const files = folder();
+  const script = 'width = 4\n\nwombat = trim(alpha)\n';
+  files.write('model/bracket.py', script);
+  const { app, id } = started(t, files);
+  const other = open(t, files.dataDir);
+  const base = currentSnapshot(app, id);
+  app.timeline.objectVersions.resolved(base);
+  files.write('model/bracket.py', `${script}\nzebra = 5\n`);
+  const { recordOnly } = app.dependencies;
+  app.dependencies.recordOnly = () => true;
+  app.timeline.capture(id, actor);
+  app.dependencies.recordOnly = recordOnly;
+  const steps = app.dependencies.ensureIndexSteps(id, currentSnapshot(app, id));
+  for (let step = steps.next(); step.value?.phase !== 'saving'; step = steps.next()) assert.ok(!step.done);
+
+  // Act
+  const file = other.timeline.snapshotFiles(base).find((entry) => entry.path === 'model/bracket.py');
+  other.dependencies.indexedObjects(id, base, { keyPrefix: `${file.projectFileId}:${CODE_LINES_KEY}` },
+    [codeLinesDescriptor(file, fileLines(script), 3, 3)]);
+  runSync(steps);
+
+  // Assert
+  const line = app.timeline.objectVersions.resolved(currentSnapshot(app, id)).rows.filter((row) => row.object_key.endsWith(':3-3'));
+  assert.equal(line.length, 1);
+  assert.deepEqual(app.db.prepare("SELECT kind FROM object_changes WHERE object_id = ? AND kind = 'removed'").all(line[0].object_id), []);
+});
+
+test('An index committed between two reads of a snapshot is not remembered as missing', (t) => {
+  // Arrange: another process indexes the snapshot just after this one has read what it resolves through.
+  for (const read of ['chain', 'depthOf']) {
+    const { files, id, app, other } = sharedLine(t);
+    files.write('notes.md', '# Field notes\n\nA later visit.\n');
+    const { recordOnly } = other.dependencies;
+    other.dependencies.recordOnly = () => true;
+    other.timeline.capture(id, actor);
+    other.dependencies.recordOnly = recordOnly;
+    const snapshotId = currentSnapshot(other, id);
+    const versions = other.timeline.objectVersions;
+    const prepare = other.db.prepare.bind(other.db);
+    const mocked = t.mock.method(other.db, 'prepare', (sql) => {
+      const statement = prepare(sql);
+      if (!/^\s*WITH RECURSIVE chain/.test(sql)) return statement;
+      return new Proxy(statement, { get: (target, name) => (typeof target[name] !== 'function' ? target[name] : (...args) => {
+        const answer = target[name](...args);
+        app.dependencies.ensureIndex(id, snapshotId);
+        return answer;
+      }) });
+    });
+
+    // Act
+    versions[read](snapshotId);
+    mocked.mock.restore();
+
+    // Assert
+    const now = versions[read](snapshotId);
+    assert.ok((read === 'chain' ? now.size - 1 : now) >= 1, `${read} finds the index this one is built on`);
+  }
+});
+
+test('A snapshot looked at before another process indexed it is read whole afterwards', (t) => {
+  // Arrange: one process saves without indexing, and the other asks for one object there.
+  const files = folder();
+  const { app, id } = started(t, files);
+  const other = open(t, files.dataDir);
+  const [{ object_id: objectId }] = app.timeline.objectVersions.resolved(currentSnapshot(app, id)).rows;
+  t.mock.method(app.dependencies, 'recordOnly', () => true);
+  fs.appendFileSync(path.join(files.root, 'notes.md'), '\nA visit was made.\n');
+  app.timeline.capture(id, actor);
+  const snapshotId = currentSnapshot(app, id);
+  assert.equal(app.timeline.objectVersions.recordedCount(snapshotId), null, 'not indexed yet');
+  other.timeline.objectVersions.at(snapshotId, objectId);
+  other.timeline.objectVersions.depthOf(snapshotId);
+  other.timeline.objectVersions.resolved(snapshotId);
+
+  // Act
+  app.dependencies.recordOnly.mock.mockImplementation(() => false);
+  app.dependencies.ensureIndex(id, snapshotId);
+
+  // Assert
+  const versions = other.timeline.objectVersions;
+  assert.equal(versions.resolved(snapshotId).rows.length, versions.recordedCount(snapshotId));
+  assert.equal(versions.depthOf(snapshotId), 1);
+  assert.ok(versions.versionRowidAt(snapshotId, objectId));
 });
 
 test('A row offered where fewer objects were counted than there are is not lost', (t) => {

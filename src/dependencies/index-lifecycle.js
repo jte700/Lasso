@@ -79,6 +79,11 @@ export const indexLifecycleMethods = {
     // one follows: the snapshot's own records for an upgrade pass, otherwise
     // the nearest earlier index.
     const identityBase = existing ? targetSnapshotId : versions.previousIndexed(projectId, targetSnapshotId);
+    // The files read here, with the rows and lines of them offered so far.
+    // One offered after they are read, by another request or process, is not
+    // in this reading, and must not be recorded as gone from its file.
+    const read = carry ? files.filter((file) => !carry.carriedPaths.has(file.path)) : [];
+    const offered = this.offeredKeys(read);
     const index = carry ? this.carriedDescriptors(files, { ...carry, projectId })
       : yield* this.indexDescriptorSteps(files, { projectId, base: identityBase });
     // Other requests ran between the slices of a sliced index. If one of them
@@ -100,7 +105,7 @@ export const indexLifecycleMethods = {
       transaction(this.db, () => {
         // Re-check inside the transaction after the saving yield: a concurrent
         // prediction or cache warm can finish indexing during that slice turn.
-        if (stateChanged()) {
+        if (stateChanged() || this.offeredKeys(read) !== offered) {
           stale = true;
           return;
         }

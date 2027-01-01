@@ -156,8 +156,9 @@ export function storedFields(descriptor) {
     descriptor.value ?? null, descriptor.searchText, descriptor.contentHash, JSON.stringify(descriptor.metadata ?? {})];
 }
 
-function resolvedSet(snapshotId, version, rows) {
-  return { snapshotId, version, rows, byObject: new Map(rows.map((row) => [row.object_id, row])) };
+/** `recorded` is how many objects the database said the index holds when these rows were read (see dropOutdated). */
+function resolvedSet(snapshotId, version, rows, recorded = null) {
+  return { snapshotId, version, rows, recorded, byObject: new Map(rows.map((row) => [row.object_id, row])) };
 }
 
 export class ObjectVersionStore {
@@ -183,8 +184,9 @@ export class ObjectVersionStore {
   depthOf(snapshotId) {
     let depth = this.depths.get(snapshotId);
     if (depth === undefined) {
+      const indexed = this.recordedCount(snapshotId) !== null;
       depth = this.db.prepare(`${INDEX_CHAIN} SELECT MAX(depth) AS depth FROM chain`).get(snapshotId)?.depth ?? 0;
-      this.depths.set(snapshotId, depth);
+      if (indexed) this.depths.set(snapshotId, depth);
     }
     return depth;
   }
@@ -195,17 +197,33 @@ export class ObjectVersionStore {
     this.depths.delete(snapshotId);
   }
 
+  /**
+   * Lets go of an index's rows if another process has recorded objects in it
+   * since they were read (addAt). An index built on those rows would not know
+   * of such an object, so it would record neither its changes nor its removal.
+   */
+  dropOutdated(snapshotId) {
+    const set = this.sets.get(snapshotId);
+    if (set && set.recorded !== this.recordedCount(snapshotId)) this.sets.delete(snapshotId);
+  }
+
   snapshotVersion(snapshotId) {
     return this.db.prepare('SELECT version FROM snapshots WHERE id = ?').get(snapshotId)?.version ?? null;
   }
 
-  /** The snapshots an index resolves through, mapped to their distance from it. */
+  /**
+   * The snapshots an index resolves through, mapped to their distance from it.
+   * What a snapshot without an index resolves through is not kept, here or in
+   * depthOf and resolved: another process may be about to index it. Each asks
+   * whether it is indexed before it reads, not after, when it may just have been.
+   */
   chain(snapshotId) {
     let chain = this.chains.get(snapshotId);
     if (!chain) {
+      const indexed = this.recordedCount(snapshotId) !== null;
       chain = new Map(this.db.prepare(`${INDEX_CHAIN} SELECT snapshot_id, depth FROM chain ORDER BY depth`).all(snapshotId)
         .map((row) => [row.snapshot_id, row.depth]));
-      this.chains.set(snapshotId, chain);
+      if (indexed) this.chains.set(snapshotId, chain);
     }
     return chain;
   }
@@ -217,8 +235,10 @@ export class ObjectVersionStore {
   resolved(snapshotId, { fresh = false } = {}) {
     let set = fresh ? undefined : this.sets.get(snapshotId);
     if (!set) {
-      set = resolvedSet(snapshotId, this.snapshotVersion(snapshotId), this.db.prepare(RESOLVE_OBJECTS).all(snapshotId));
-      this.sets.set(snapshotId, set);
+      // Counted first: an object recorded between the two makes the rows read again, never kept as whole.
+      const recorded = this.recordedCount(snapshotId);
+      set = resolvedSet(snapshotId, this.snapshotVersion(snapshotId), this.db.prepare(RESOLVE_OBJECTS).all(snapshotId), recorded);
+      if (recorded !== null) this.sets.set(snapshotId, set);
     }
     return set;
   }
@@ -696,6 +716,7 @@ export class ObjectVersionStore {
     const version = this.snapshotVersion(snapshotId);
     // The index this one follows, whether it is built on it or written in full.
     const prior = this.previousIndexed(projectId, snapshotId);
+    if (prior) this.dropOutdated(prior);
     let base = prior && this.canBuildOn(prior) ? prior : null;
     const baseCount = base ? this.indexedCount(base) : 0;
     // A reading that keeps little of its base, such as the first after a large
@@ -719,7 +740,7 @@ export class ObjectVersionStore {
         this.recordChanges(snapshotId, prior, written, carriedPaths);
         recordPassageSuccessions(this.db, snapshotId);
       }
-      if (cacheRows) this.sets.set(snapshotId, resolvedSet(snapshotId, version, rows.sort(compareResolved)));
+      if (cacheRows) this.sets.set(snapshotId, resolvedSet(snapshotId, version, rows.sort(compareResolved), entries.length));
       this.chains.delete(snapshotId);
       this.depths.set(snapshotId, 0);
       return entries.length;
@@ -764,7 +785,7 @@ export class ObjectVersionStore {
     // index's changes applied, in the order RESOLVE_OBJECTS returns.
     if (cacheRows && this.keepsSet(count)) {
       const kept = replaced.size ? previous.rows.filter((row) => !replaced.has(row.object_id)) : previous.rows;
-      this.sets.set(snapshotId, resolvedSet(snapshotId, version, mergeSorted(kept, added.sort(compareResolved), compareResolved)));
+      this.sets.set(snapshotId, resolvedSet(snapshotId, version, mergeSorted(kept, added.sort(compareResolved), compareResolved), count));
     }
     this.chains.delete(snapshotId);
     this.depths.set(snapshotId, this.depthOf(base) + 1);
