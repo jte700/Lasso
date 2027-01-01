@@ -4,10 +4,11 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
 const BUSY_TIMEOUT_MS = 5000;
+const WAL_RETRY_MS = 20;
 const SQLITE_BUSY = 5;
 export const WAL_SIZE_LIMIT_BYTES = 4 * 1024 * 1024;
 // The first migration applied whenever it is missing, rather than only above
-// the highest recorded (see the runner in openDatabase).
+// the highest recorded (see the runner in upgradeLibrary).
 const FIRST_UNORDERED_MIGRATION = 27;
 
 export function openDatabase(config) {
@@ -21,82 +22,114 @@ export function openDatabase(config) {
   forgetStatistics(db);
   // Wait briefly for a lock instead of failing at once if another connection
   // (such as a server that has not finished shutting down) is still writing.
+  waitForLocks(db, BUSY_TIMEOUT_MS);
+  useWriteAheadLog(db, BUSY_TIMEOUT_MS);
   // A large index write grows the write-ahead log, and SQLite keeps the file
   // at its largest size until the library closes, which may be weeks, unless
   // told otherwise. Past this size the next write after a checkpoint gives
   // the room back; the log still grows as far as a write needs.
-  // The wait comes first: setting the journal mode can need a lock too, when
-  // another copy of Lasso opens or closes the library at the same moment.
-  db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}; PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;
+  db.exec(`PRAGMA foreign_keys = ON;
     PRAGMA synchronous = NORMAL; PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};
     PRAGMA wal_autocheckpoint = 8192; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;`);
+  upgradeLibrary(db);
+  return db;
+}
 
-  const hasMigrations = db
-    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'")
-    .get();
-  let currentVersion = hasMigrations
-    ? (db.prepare('SELECT COALESCE(MAX(version), 0) AS version FROM schema_migrations').get()?.version ?? 0)
-    : 0;
+/** How long this connection's statements wait for a lock another one holds, instead of failing at once. */
+export function waitForLocks(db, milliseconds) {
+  db.exec(`PRAGMA busy_timeout = ${milliseconds}`);
+}
 
+/**
+ * Has the database keep a write-ahead log. Changing a new database over to one
+ * needs it to itself for a moment, and SQLite fails at once, whatever its busy
+ * timeout, when another copy of Lasso is making the same change. Whoever comes
+ * second finds it made.
+ */
+export function useWriteAheadLog(db, milliseconds) {
+  const deadline = Date.now() + milliseconds;
+  for (;;) {
+    try {
+      db.exec('PRAGMA journal_mode = WAL');
+      return;
+    } catch (error) {
+      if (!isBusy(error) || Date.now() >= deadline) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, WAL_RETRY_MS);
+    }
+  }
+}
+
+/** Whether a statement failed only because another connection held the library's lock. */
+export const isBusy = (error) => (error?.errcode & 0xff) === SQLITE_BUSY;
+
+/**
+ * Applies one step of an upgrade if the library still needs it. Several copies
+ * of Lasso can open one library at the same moment, so what is needed is asked
+ * again once this one holds the write lock: another may have done it while this
+ * one waited. A library that needs nothing is not locked at all.
+ */
+function applyOnce(db, needed, apply) {
+  if (!needed()) return;
+  transaction(db, () => { if (needed()) apply(); });
+}
+
+/** Brings a library made by any earlier version, or a new empty one, to this version's schema. */
+function upgradeLibrary(db) {
   const migrationDirectory = fileURLToPath(new URL('../migrations', import.meta.url));
+  const migrationSql = (name) => fs.readFileSync(path.join(migrationDirectory, name), 'utf8');
+  const hasTable = (name) => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+  const columnsOf = (table) => new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name));
+  const currentVersion = () => (hasTable('schema_migrations')
+    ? db.prepare('SELECT COALESCE(MAX(version), 0) AS version FROM schema_migrations').get().version : 0);
+  const recordVersion = (version) => db.prepare('INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)')
+    .run(version, new Date().toISOString());
+  const addColumn = (table, column, definition) => applyOnce(db, () => !columnsOf(table).has(column),
+    () => db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`));
+  const WORKSPACE_ACTIVE = 'ALTER TABLE projects ADD COLUMN workspace_active INTEGER NOT NULL DEFAULT 1 CHECK (workspace_active IN (0, 1))';
+
   // Two development branches shipped different migration 014s. A database
   // carrying the share-scope columns already applied the local UI branch.
   // Install the idempotent ranking schema, then acknowledge its scope schema
   // as migration 015 without trying to add the same columns a second time.
-  if (currentVersion === 14) {
-    const shareColumns = new Set(db.prepare('PRAGMA table_info(object_share_grants)').all().map(column => column.name));
-    if (shareColumns.has('access_scope') && shareColumns.has('redactions_json')) {
-      transaction(db, () => {
-        db.exec(fs.readFileSync(path.join(migrationDirectory, '014_recommendation_usage.sql'), 'utf8'));
-        db.prepare('INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)').run(15, new Date().toISOString());
-      });
-      currentVersion = 15;
-    }
-  }
+  applyOnce(db, () => {
+    if (currentVersion() !== 14) return false;
+    const shareColumns = columnsOf('object_share_grants');
+    return shareColumns.has('access_scope') && shareColumns.has('redactions_json');
+  }, () => {
+    db.exec(migrationSql('014_recommendation_usage.sql'));
+    recordVersion(15);
+  });
 
   // Both development branches shipped migration 016. Normalize either shape
   // transactionally, preserving existing history and directory choices.
-  if (currentVersion === 16) {
-    transaction(db, () => {
-      const projectColumns = db.prepare('PRAGMA table_info(projects)').all();
-      if (!projectColumns.some(column => column.name === 'workspace_active')) {
-        db.exec('ALTER TABLE projects ADD COLUMN workspace_active INTEGER NOT NULL DEFAULT 1 CHECK (workspace_active IN (0, 1))');
-      }
-      const indexColumns = db.prepare('PRAGMA table_info(snapshot_object_indexes)').all();
-      if (!indexColumns.some(column => column.name === 'drawing_index_version')) {
-        db.exec('ALTER TABLE snapshot_object_indexes ADD COLUMN drawing_index_version INTEGER NOT NULL DEFAULT 0');
-      }
-      db.prepare('INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)').run(17, new Date().toISOString());
-    });
-    currentVersion = 17;
-  }
+  applyOnce(db, () => currentVersion() === 16, () => {
+    if (!columnsOf('projects').has('workspace_active')) db.exec(WORKSPACE_ACTIVE);
+    if (!columnsOf('snapshot_object_indexes').has('drawing_index_version')) {
+      db.exec('ALTER TABLE snapshot_object_indexes ADD COLUMN drawing_index_version INTEGER NOT NULL DEFAULT 0');
+    }
+    recordVersion(17);
+  });
 
   // The external-drives branch shipped drawing index, spreadsheet coordinates
   // and removable drives as 016-018; they are now 017, 021 and 022. Its
   // databases (at 17 or 18) lack 016's workspace column, and one at 18 also
   // skipped 018's text and spreadsheet re-index, so both are applied here.
   // The runner below records 021 and 022 when their schema already exists.
-  const columnsOf = (table) => new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name));
-  const hasTable = (name) => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
-  if ((currentVersion === 17 || currentVersion === 18) && !columnsOf('projects').has('workspace_active')
-    && columnsOf('snapshot_object_indexes').has('spreadsheet_index_version')) {
-    transaction(db, () => {
-      db.exec('ALTER TABLE projects ADD COLUMN workspace_active INTEGER NOT NULL DEFAULT 1 CHECK (workspace_active IN (0, 1))');
-      // That branch's index version 2 meant STEP models; here 2 means PDF
-      // passages. Step it back so the next pass adds what those indexes lack.
-      db.exec('UPDATE snapshot_object_indexes SET drawing_index_version = 1 WHERE drawing_index_version = 2');
-      if (currentVersion === 18) {
-        db.exec(`DELETE FROM snapshot_object_indexes WHERE snapshot_id IN (
-          SELECT p.current_snapshot_id FROM projects p JOIN snapshot_files f ON f.snapshot_id = p.current_snapshot_id
-          WHERE lower(f.path) LIKE '%.txt' OR lower(f.path) LIKE '%.xlsx')`);
-      }
-    });
-  }
+  applyOnce(db, () => [17, 18].includes(currentVersion()) && !columnsOf('projects').has('workspace_active')
+    && columnsOf('snapshot_object_indexes').has('spreadsheet_index_version'), () => {
+    db.exec(WORKSPACE_ACTIVE);
+    // That branch's index version 2 meant STEP models; here 2 means PDF
+    // passages. Step it back so the next pass adds what those indexes lack.
+    db.exec('UPDATE snapshot_object_indexes SET drawing_index_version = 1 WHERE drawing_index_version = 2');
+    if (currentVersion() === 18) {
+      db.exec(`DELETE FROM snapshot_object_indexes WHERE snapshot_id IN (
+        SELECT p.current_snapshot_id FROM projects p JOIN snapshot_files f ON f.snapshot_id = p.current_snapshot_id
+        WHERE lower(f.path) LIKE '%.txt' OR lower(f.path) LIKE '%.xlsx')`);
+    }
+  });
   // An earlier hosted-sharing build used migration 027 before it reached main.
   // Preserve its share keys while installing main's idempotent retention schema.
-  if (currentVersion >= 27 && !hasTable('released_blobs')) {
-    transaction(db, () => db.exec(fs.readFileSync(path.join(migrationDirectory, '027_released_blobs.sql'), 'utf8')));
-  }
+  applyOnce(db, () => currentVersion() >= 27 && !hasTable('released_blobs'), () => db.exec(migrationSql('027_released_blobs.sql')));
   const alreadyApplied = {
     21: () => columnsOf('snapshot_object_indexes').has('spreadsheet_index_version'),
     22: () => hasTable('removable_drives'),
@@ -111,48 +144,36 @@ export function openDatabase(config) {
   // without Alpha's 016 folder toggle or 018 text and spreadsheet re-index.
   // Apply both here; 019 onwards then upgrade it like any other store, and
   // the reader column is added idempotently below for everyone else.
-  if (currentVersion === 18) {
-    const indexColumns = db.prepare('PRAGMA table_info(snapshot_object_indexes)').all();
-    if (indexColumns.some(column => column.name === 'extractor_version')) {
-      transaction(db, () => {
-        const projectColumns = db.prepare('PRAGMA table_info(projects)').all();
-        if (!projectColumns.some(column => column.name === 'workspace_active')) {
-          db.exec('ALTER TABLE projects ADD COLUMN workspace_active INTEGER NOT NULL DEFAULT 1 CHECK (workspace_active IN (0, 1))');
-        }
-        db.exec(fs.readFileSync(path.join(migrationDirectory, '018_text_spreadsheet_reindex.sql'), 'utf8')
-          .replace(/INSERT INTO schema_migrations[\s\S]*$/, ''));
-      });
-    }
-  }
+  applyOnce(db, () => currentVersion() === 18 && columnsOf('snapshot_object_indexes').has('extractor_version'), () => {
+    if (!columnsOf('projects').has('workspace_active')) db.exec(WORKSPACE_ACTIVE);
+    db.exec(migrationSql('018_text_spreadsheet_reindex.sql').replace(/INSERT INTO schema_migrations[\s\S]*$/, ''));
+  });
 
   // From 027 on, migrations built on parallel branches can land in either
   // order, so each is applied whenever the store has not recorded it, not
   // only when it is numbered above the highest recorded. Every one of them
   // must be idempotent. Earlier numbers keep the ordered rule, which the
   // branch normalisation above relies on.
-  const recorded = hasMigrations
-    ? new Set(db.prepare('SELECT version FROM schema_migrations').all().map((row) => row.version))
-    : new Set();
+  const isMissing = (version) => (version < FIRST_UNORDERED_MIGRATION ? version > currentVersion()
+    : !hasTable('schema_migrations') || !db.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get(version));
   const migrations = fs.readdirSync(migrationDirectory)
     .filter((name) => /^\d+_.*\.sql$/.test(name))
     .map((name) => ({ name, version: Number(name.split('_')[0]) }))
-    .filter((migration) => migration.version > currentVersion
-      || (migration.version >= FIRST_UNORDERED_MIGRATION && !recorded.has(migration.version)))
+    .filter(({ version }) => isMissing(version))
     .sort((a, b) => a.version - b.version);
   // Each migration applies completely or not at all, so an interrupted upgrade
   // cannot leave a half-built schema that fails on every later start.
-  for (const migration of migrations) {
-    if (alreadyApplied[migration.version]?.()) {
-      db.prepare('INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)').run(migration.version, new Date().toISOString());
-      continue;
-    }
-    const sql = fs.readFileSync(path.join(migrationDirectory, migration.name), 'utf8');
+  for (const { name, version } of migrations) {
+    const sql = migrationSql(name);
     // A table rebuild turns foreign keys off, which SQLite ignores inside a
     // transaction. Switch them around the transaction instead.
     const rebuildsTables = /PRAGMA\s+foreign_keys\s*=\s*OFF/i.test(sql);
     if (rebuildsTables) db.exec('PRAGMA foreign_keys = OFF');
     try {
-      transaction(db, () => db.exec(sql));
+      applyOnce(db, () => isMissing(version), () => {
+        if (alreadyApplied[version]?.()) recordVersion(version);
+        else db.exec(sql);
+      });
     } finally {
       if (rebuildsTables) db.exec('PRAGMA foreign_keys = ON');
     }
@@ -160,50 +181,35 @@ export function openDatabase(config) {
 
   // A library run on the scalability branch before it merged recorded that
   // branch's migration as 38, so main's 038 (review priority) was never applied.
-  if (hasTable('review_requests') && !columnsOf('review_requests').has('priority')) {
-    db.exec(fs.readFileSync(path.join(migrationDirectory, '038_review_priority.sql'), 'utf8')
-      .replace(/INSERT OR IGNORE INTO schema_migrations[\s\S]*$/, ''));
-  }
+  applyOnce(db, () => hasTable('review_requests') && !columnsOf('review_requests').has('priority'),
+    () => db.exec(migrationSql('038_review_priority.sql').replace(/INSERT OR IGNORE INTO schema_migrations[\s\S]*$/, '')));
 
   // Directory identity columns are added idempotently, because maintenance
   // and upgrade paths replay numbered migrations over an existing schema.
   // Removing a folder from the menu keeps its history for re-adding; a
   // folder renamed in place keeps its inode, which follows it to the new name.
-  const projectColumns = new Set(db.prepare('PRAGMA table_info(projects)').all().map((column) => column.name));
-  if (!projectColumns.has('workspace_removed')) {
-    db.exec('ALTER TABLE projects ADD COLUMN workspace_removed INTEGER NOT NULL DEFAULT 0 CHECK (workspace_removed IN (0, 1))');
-  }
-  if (!projectColumns.has('root_inode')) db.exec('ALTER TABLE projects ADD COLUMN root_inode TEXT');
+  addColumn('projects', 'workspace_removed', 'INTEGER NOT NULL DEFAULT 0 CHECK (workspace_removed IN (0, 1))');
+  addColumn('projects', 'root_inode', 'TEXT');
   // Which reader produced a snapshot's indexed objects; 0 is a build that did
   // not record one. `index reindex` re-reads the files into a new snapshot
   // rather than rewriting this one, so recorded evidence never changes.
-  const objectIndexColumns = new Set(db.prepare('PRAGMA table_info(snapshot_object_indexes)').all().map((column) => column.name));
-  if (!objectIndexColumns.has('extractor_version')) {
-    db.exec('ALTER TABLE snapshot_object_indexes ADD COLUMN extractor_version INTEGER NOT NULL DEFAULT 0');
-  }
+  addColumn('snapshot_object_indexes', 'extractor_version', 'INTEGER NOT NULL DEFAULT 0');
   // Each reader's version that read the index (dependencies/readers.js), so a
   // re-read after one reader improves reads only its files. NULL before then.
-  if (!objectIndexColumns.has('reader_versions_json')) {
-    db.exec('ALTER TABLE snapshot_object_indexes ADD COLUMN reader_versions_json TEXT');
-  }
+  addColumn('snapshot_object_indexes', 'reader_versions_json', 'TEXT');
   // A file's change time moves on every write, even one that restores its
   // modification time. With it, reopening a folder after a restart reuses
   // unchanged files' recorded hashes instead of reading every file again.
-  const snapshotFileColumns = new Set(db.prepare('PRAGMA table_info(snapshot_files)').all().map((column) => column.name));
-  if (!snapshotFileColumns.has('ctime_ms')) db.exec('ALTER TABLE snapshot_files ADD COLUMN ctime_ms REAL');
-  if (!snapshotFileColumns.has('birthtime_ms')) db.exec('ALTER TABLE snapshot_files ADD COLUMN birthtime_ms REAL');
+  addColumn('snapshot_files', 'ctime_ms', 'REAL');
+  addColumn('snapshot_files', 'birthtime_ms', 'REAL');
   // A snapshot with a file base stores only the files that changed since that
   // base (see migration 020). Existing snapshots read NULL: they hold every file.
-  const snapshotColumns = new Set(db.prepare('PRAGMA table_info(snapshots)').all().map((column) => column.name));
-  if (!snapshotColumns.has('files_base_snapshot_id')) {
-    db.exec('ALTER TABLE snapshots ADD COLUMN files_base_snapshot_id TEXT REFERENCES snapshots(id)');
-  }
+  addColumn('snapshots', 'files_base_snapshot_id', 'TEXT REFERENCES snapshots(id)');
   // A carried-forward object version spans many snapshots, so a share records
   // the one it was made from. Existing shares read NULL and use their version's.
-  const shareColumns = new Set(db.prepare('PRAGMA table_info(object_share_grants)').all().map((column) => column.name));
-  if (!shareColumns.has('snapshot_id')) db.exec('ALTER TABLE object_share_grants ADD COLUMN snapshot_id TEXT REFERENCES snapshots(id)');
+  addColumn('object_share_grants', 'snapshot_id', 'TEXT REFERENCES snapshots(id)');
   // The sentence a share backs, and whether a cited cell brings its nearby rows.
-  if (!shareColumns.has('context_json')) db.exec('ALTER TABLE object_share_grants ADD COLUMN context_json TEXT');
+  addColumn('object_share_grants', 'context_json', 'TEXT');
   allowMarkedShares(db);
   // Rows and cells of large tables become objects only when they are offered
   // or linked (see dependencies/table-index.js). Each later reading of their
@@ -243,8 +249,6 @@ export function openDatabase(config) {
   // text a second time.
   // Dropped here rather than in a migration, which replaying 001 would undo.
   db.exec('DROP INDEX IF EXISTS snapshot_files_path_idx; DROP INDEX IF EXISTS scientific_object_search_idx;');
-
-  return db;
 }
 
 /**
@@ -264,7 +268,7 @@ export function forgetStatistics(db) {
     // has read them already; RESET has it read the schema anew.
     db.exec('DROP TABLE IF EXISTS sqlite_stat1; PRAGMA writable_schema = RESET');
   } catch (error) {
-    if ((error.errcode & 0xff) !== SQLITE_BUSY) throw error;
+    if (!isBusy(error)) throw error;
   }
 }
 
@@ -276,23 +280,25 @@ export function forgetStatistics(db) {
  * before them on a new store.
  */
 function allowMarkedShares(db) {
-  const table = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'object_share_grants'").get()?.sql ?? '';
-  if (!table || table.includes("'MARKED'")) return;
   const scopes = /CHECK\s*\(\s*access_scope\s+IN\s*\(([^)]*)\)\s*\)/i;
-  if (!scopes.test(table)) return;
-  const rebuilt = table
-    .replace(/^CREATE TABLE\s+(?:IF NOT EXISTS\s+)?"?object_share_grants"?/i, 'CREATE TABLE object_share_grants_rebuilt')
-    .replace(scopes, (_, listed) => `CHECK (access_scope IN (${listed.trim()}, 'MARKED'))`);
-  const columns = db.prepare('PRAGMA table_info(object_share_grants)').all().map((column) => `"${column.name}"`).join(', ');
+  const definition = () => db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'object_share_grants'").get()?.sql ?? '';
+  const needed = () => !definition().includes("'MARKED'") && scopes.test(definition());
+  if (!needed()) return;
   db.exec('PRAGMA foreign_keys = OFF');
   try {
-    transaction(db, () => db.exec(`${rebuilt};
-      INSERT INTO object_share_grants_rebuilt (${columns}) SELECT ${columns} FROM object_share_grants;
-      DROP TABLE object_share_grants;
-      ALTER TABLE object_share_grants_rebuilt RENAME TO object_share_grants;
-      CREATE INDEX IF NOT EXISTS object_share_grant_object_idx ON object_share_grants(object_id, revoked_at, created_at DESC);
-      CREATE INDEX IF NOT EXISTS object_share_grants_project_created_idx ON object_share_grants(project_id, created_at DESC);
-      CREATE INDEX IF NOT EXISTS object_share_grants_revoked_idx ON object_share_grants(revoked_at);`));
+    applyOnce(db, needed, () => {
+      const rebuilt = definition()
+        .replace(/^CREATE TABLE\s+(?:IF NOT EXISTS\s+)?"?object_share_grants"?/i, 'CREATE TABLE object_share_grants_rebuilt')
+        .replace(scopes, (_, listed) => `CHECK (access_scope IN (${listed.trim()}, 'MARKED'))`);
+      const columns = db.prepare('PRAGMA table_info(object_share_grants)').all().map((column) => `"${column.name}"`).join(', ');
+      db.exec(`${rebuilt};
+        INSERT INTO object_share_grants_rebuilt (${columns}) SELECT ${columns} FROM object_share_grants;
+        DROP TABLE object_share_grants;
+        ALTER TABLE object_share_grants_rebuilt RENAME TO object_share_grants;
+        CREATE INDEX IF NOT EXISTS object_share_grant_object_idx ON object_share_grants(object_id, revoked_at, created_at DESC);
+        CREATE INDEX IF NOT EXISTS object_share_grants_project_created_idx ON object_share_grants(project_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS object_share_grants_revoked_idx ON object_share_grants(revoked_at);`);
+    });
   } finally {
     db.exec('PRAGMA foreign_keys = ON');
   }

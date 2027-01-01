@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { WAL_SIZE_LIMIT_BYTES } from '../db.js';
+import { WAL_SIZE_LIMIT_BYTES, useWriteAheadLog, waitForLocks } from '../db.js';
 import { rowTerms } from './table-terms.js';
 
 // How the table index stores rows so that a file's versions share the rows
@@ -32,6 +32,8 @@ const VARINT_BASE = 128;
 // SQLite's default of 1,000 nearly every commit of a table's rows stopped to
 // do that. The next write after that cuts the file back to the limit in db.js.
 const CHECKPOINT_PAGES = 16_384;
+// How long a write waits for another connection's, such as a worker's batch of rows.
+const BUSY_TIMEOUT_MS = 30_000;
 // Rows, names and keys written or looked up by one statement. Past this the
 // cost of a statement is already spread thin.
 const ROWS_PER_STATEMENT = 32;
@@ -142,7 +144,9 @@ function upgrade(db) {
 export function openTableDatabase(file) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
-  db.exec(`PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 30000;
+  waitForLocks(db, BUSY_TIMEOUT_MS);
+  useWriteAheadLog(db, BUSY_TIMEOUT_MS);
+  db.exec(`PRAGMA synchronous = NORMAL;
     PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES}; PRAGMA wal_autocheckpoint = ${CHECKPOINT_PAGES};`);
   if (db.prepare('PRAGMA user_version').get().user_version !== TABLE_LAYOUT) upgrade(db);
   // An index made before rows recorded their formulas gains the column; its
