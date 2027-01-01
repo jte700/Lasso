@@ -82,10 +82,11 @@ test('hosting refuses malformed, expired, oversized and browser uploads', async 
   assert.equal((await unavailable.POST(post(payload()))).status, 503);
 });
 
+// The withheld amount is long enough never to turn up by chance in a page's random identifiers.
 test('the desktop publishes only the selected content and revokes it on the website', async t => {
   const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-hosted-'));
   const root = path.join(sandbox, 'Private Folder'); fs.mkdirSync(root);
-  fs.writeFileSync(path.join(root, 'Budget.csv'), 'Account,Value\nSecret payroll,777\nPublic cost,123\n');
+  fs.writeFileSync(path.join(root, 'Budget.csv'), 'Account,Value\nSecret payroll,777304918\nPublic cost,123\n');
   const handlers = createShareHandlers({ run: memoryStore() });
   let uploaded;
   const app = createApplication({ dataDir: path.join(sandbox, 'history'), watchProjects: false,
@@ -107,7 +108,7 @@ test('the desktop publishes only the selected content and revokes it on the webs
   assert.equal(uploaded.assets.some(asset => asset.path === 'download'), false);
   const publishedText = uploaded.assets.map(asset => Buffer.from(asset.body, 'base64').toString()).join('\n');
   assert.match(publishedText, /123/);
-  assert.doesNotMatch(publishedText, /Secret payroll|777|Private Folder|revoke_secret|absolutePath/);
+  assert.doesNotMatch(publishedText, /Secret payroll|777304918|Private Folder|revoke_secret|absolutePath/);
   assert.equal((await handlers.GET(get(share.token))).status, 200);
   assert.equal((await handlers.GET(get(share.token, 'download'))).status, 404);
   const revoked = await fetch(`${local}/api/object-shares/${share.token}/revoke`, { method: 'POST' });
@@ -161,7 +162,7 @@ test('hosted uploads require a signed-in Lasso account when authenticate is conf
 test('hosted state survives restart, failed revocation stays retryable, and failed publication returns no link', async t => {
   const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'lasso-publish-'));
   const root = path.join(sandbox, 'Finance'); fs.mkdirSync(root);
-  fs.writeFileSync(path.join(root, 'Budget.csv'), 'Account,Value\nSecret payroll,777\nPublic cost,123\n');
+  fs.writeFileSync(path.join(root, 'Budget.csv'), 'Account,Value\nSecret payroll,777304918\nPublic cost,123\n');
   const handlers = createShareHandlers({ run: memoryStore() });
   const urls = [];
   let mode = 'ok';
@@ -181,7 +182,7 @@ test('hosted state survives restart, failed revocation stays retryable, and fail
   const cell = app.dependencies.objectsAt(project.id).find(o => o.anchor?.kind === 'table-cell' && o.valueText === '123');
   const options = { projectId: project.id, objectId: cell.id, versionId: cell.versionId };
   const original = await app.objectShares.createPublishedShare({ ...options, accessScope: 'DOCUMENT' });
-  assert.match(await (await handlers.GET(get(original.token, 'download'))).text(), /Secret payroll,777/);
+  assert.match(await (await handlers.GET(get(original.token, 'download'))).text(), /Secret payroll,777304918/);
   const redacted = await app.objectShares.createPublishedShare({ ...options, accessScope: 'REDACTED', redactions: [
     { kind: 'CELL', sheet: 0, row: 1, column: 0, effect: 'BLANK' },
     { kind: 'CELL', sheet: 0, row: 1, column: 1, effect: 'BLANK' },
@@ -189,7 +190,7 @@ test('hosted state survives restart, failed revocation stays retryable, and fail
   for (const asset of ['', 'excerpt']) {
     const response = await handlers.GET(get(redacted.token, asset));
     assert.equal(response.status, 200);
-    assert.doesNotMatch(await response.text(), /Secret payroll|777/);
+    assert.doesNotMatch(await response.text(), /Secret payroll|777304918/);
   }
   assert.equal((await handlers.GET(get(redacted.token, 'download'))).status, 404);
   await app.close();

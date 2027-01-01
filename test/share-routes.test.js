@@ -12,7 +12,7 @@ test('public share routes', async (suite) => {
   const projectRoot = path.join(sandbox, 'Accounting');
   fs.mkdirSync(path.join(projectRoot, 'Finance'), { recursive: true });
   fs.writeFileSync(path.join(projectRoot, 'Finance', 'Income-Statement.csv'),
-    'Account,Current Period,Prior Period\nOffice Supplies,400,384\nPayroll taxes,225,218\n');
+    'Account,Current Period,Prior Period\nOffice Supplies,400,384019275\nPayroll taxes,225,218605397\n');
 
   const application = createApplication({ shareBaseUrl: 'http://localhost:4317',
     dataDir: path.join(sandbox, 'history'), watchProjects: false, port: 0,
@@ -93,13 +93,13 @@ test('public share routes', async (suite) => {
     assert.match(shared, /class="cited">225<\/td>/);
     assert.doesNotMatch(shared, /class="cited">Current Period<\/td>/);
     // The cited part of a column is that column alone: no account names, no other period.
-    for (const other of ['Office Supplies', 'Payroll taxes', 'Prior Period', '384', '218']) {
+    for (const other of ['Office Supplies', 'Payroll taxes', 'Prior Period', '384019275', '218605397']) {
       assert.ok(!shared.includes(other), `${other} is not shared with the Current Period column`);
     }
     const excerpt = await (await fetch(`${base}/d/${share.token}/excerpt`)).text();
     assert.match(excerpt, /Current Period/);
     assert.match(excerpt, /400/);
-    assert.ok(!/Office Supplies|Prior Period|384/.test(excerpt), `the downloaded excerpt holds the column alone: ${excerpt}`);
+    assert.ok(!/Office Supplies|Prior Period|384019275/.test(excerpt), `the downloaded excerpt holds the column alone: ${excerpt}`);
     const composer = await (await fetch(`${base}/api/dependency-objects/${variable.id}/preview?version=${variable.versionId}&shared=1`)).json();
     assert.deepEqual(composer.sharedExcerpt.headers, ['Current Period'], 'the share composer is shown the same column');
     assert.deepEqual(composer.sharedExcerpt.rows.map((row) => row.cells.map((cell) => cell.value)), [['400'], ['225']]);
@@ -116,11 +116,11 @@ test('public share routes', async (suite) => {
     assert.match(page, /Cited in/);
     assert.match(page, /Payroll taxes came to 225 this period\./);
     assert.match(page, /class="cited">225<\/td>/);
-    assert.ok(!page.includes('Office Supplies') && !page.includes('218'), 'the cell comes with its row label and heading only');
+    assert.ok(!page.includes('Office Supplies') && !page.includes('218605397'), 'the cell comes with its row label and heading only');
     const nearby = application.objectShares.createShare({ projectId: project.id, objectId: cell.id,
       versionId: cell.versionId, actor: maya, accessScope: 'INDEXED', citedIn: sentence, nearbyRows: true });
     const wide = await (await fetch(`${base}/d/${nearby.token}`)).text();
-    assert.ok(wide.includes('Office Supplies') && wide.includes('218'), 'nearby rows come when the sharer asks for them');
+    assert.ok(wide.includes('Office Supplies') && wide.includes('218605397'), 'nearby rows come when the sharer asks for them');
     assert.equal(application.objectShares.resolveShare(nearby.token).share.context.nearbyRows, true);
     const composer = await (await fetch(`${base}/api/dependency-objects/${cell.id}/preview?version=${cell.versionId}&shared=1`)).json();
     assert.deepEqual(composer.sharedExcerpt.headers, ['Account', 'Current Period'], 'the composer shows the cell as shared');

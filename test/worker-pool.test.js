@@ -66,17 +66,22 @@ test('A reader that stops reporting loses its turn and is told to stop its worke
   assert.deepEqual(poolState(), { running: 0, waiting: 0 });
 });
 
-test('A reader that keeps reporting keeps its turn past the silence limit', async () => {
-  // Arrange
-  const steady = pooled(async ({ heard }) => {
-    for (let step = 0; step < 6; step += 1) {
-      await later(10);
-      heard();
-    }
-    return 'done';
+test('A reader that keeps reporting keeps its turn past the silence limit', async (t) => {
+  // Arrange: time moves only when told to, so a busy computer cannot make the reader late.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let report;
+  let finish;
+  const steady = pooled(({ heard }) => {
+    report = heard;
+    return new Promise((resolve) => { finish = resolve; });
   }, { silentMs: 25 });
 
   // Act
+  for (let step = 0; step < 6; step += 1) {
+    t.mock.timers.tick(20);
+    report();
+  }
+  finish('done');
   const value = await steady;
 
   // Assert
