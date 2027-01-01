@@ -22,10 +22,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { DatabaseSync } from 'node:sqlite';
+import { transaction, useWriteAheadLog, waitForLocks } from '../db.js';
 
 const SCHEMA = 2;
 const STRUCTURED = /\.(?:pdf|docx)$/i;
 const BATCH = 2000;
+const BUSY_TIMEOUT_MS = 5000;
 
 /** The words a version is found by besides its own text: where it is and what it belongs to. */
 function contextOf(row, metadata) {
@@ -46,12 +48,16 @@ export class TextIndex {
     const directory = path.join(dataDir, 'derived');
     fs.mkdirSync(directory, { recursive: true });
     this.db = new DatabaseSync(path.join(directory, 'agent-text.sqlite'));
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+    waitForLocks(this.db, BUSY_TIMEOUT_MS);
+    useWriteAheadLog(this.db, BUSY_TIMEOUT_MS);
     this.db.exec('CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value INTEGER NOT NULL)');
-    if (this.db.prepare("SELECT value FROM state WHERE key = 'schema'").get()?.value !== SCHEMA) {
+    // Several agents can open one library at the same moment; the first empties an index in another layout.
+    const outdated = () => this.db.prepare("SELECT value FROM state WHERE key = 'schema'").get()?.value !== SCHEMA;
+    if (outdated()) transaction(this.db, () => {
+      if (!outdated()) return;
       this.db.exec('DROP TABLE IF EXISTS text; DROP TABLE IF EXISTS versions; DROP TABLE IF EXISTS parts; DROP TABLE IF EXISTS structured; DELETE FROM state;');
       this.db.prepare("INSERT INTO state (key, value) VALUES ('schema', ?)").run(SCHEMA);
-    }
+    });
     this.db.exec(`CREATE TABLE IF NOT EXISTS versions (rowid INTEGER PRIMARY KEY, version_id TEXT NOT NULL);
       CREATE VIRTUAL TABLE IF NOT EXISTS text USING fts5(body, label, context, tokenize = 'porter unicode61 remove_diacritics 2');
       CREATE TABLE IF NOT EXISTS structured (content_hash TEXT PRIMARY KEY);
