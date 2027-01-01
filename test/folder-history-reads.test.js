@@ -78,9 +78,15 @@ test('a folder\'s history is read without reading any other folder\'s', (t) => {
       const { contentHash } = fresh(() => files.fileAtPath(id, name));
       hashed.mock.resetCalls();
       const inFile = fresh(() => versions.forPath(id, name));
-      assert.deepEqual(inFile.map((row) => row.id).sort(), rows.filter((row) => row.path === name).map((row) => row.version_id).sort(), name);
+      const inFolder = rows.filter((row) => row.path === name);
+      assert.deepEqual(inFile.map((row) => [row.version_id, row.object_rowid, row.recorded_snapshot_id]),
+        inFolder.map((row) => [row.version_id, row.object_rowid, row.recorded_snapshot_id]), `${name}, in the order the folder lists it`);
       assert.ok(inFile.every((row) => row.content_hash === contentHash), 'each row carries the file as it was then');
       assert.equal(hashed.mock.callCount(), 1, 'the file is looked up once, not once a row');
+    }
+    // A file renamed or deleted before this snapshot is not there under its old name.
+    for (const name of ['a.csv', 'b.csv', 'c.csv'].filter((name) => !names.includes(name))) {
+      assert.deepEqual(fresh(() => versions.forPath(id, name)), [], `${name} is gone`);
     }
     const chain = [...versions.chain(id).keys()];
     const stored = (table) => chain.reduce((sum, link) =>

@@ -259,8 +259,16 @@ export class ObjectVersionStore {
     if (rows.length > limit) return null;
     // Put in order here, so SQLite can stop as soon as there are too many.
     rows.sort(compareResolved);
+    return this.nearestOnly(rows, chain);
+  }
+
+  /**
+   * Those of these version rows, found along `chain`, that are what their
+   * object is at its snapshot: an index nearer the snapshot may have replaced
+   * a version, moved its object to another file, or removed it.
+   */
+  nearestOnly(rows, chain) {
     if (chain.size === 1 || !rows.length) return rows;
-    // An index nearer the snapshot may have replaced or removed what was picked.
     const ids = JSON.stringify([...new Set(rows.map((row) => row.object_id))]);
     const nearest = new Map();
     for (const entry of this.db.prepare(`SELECT v.object_id, v.snapshot_id FROM json_each(?) picked
@@ -280,33 +288,27 @@ export class ObjectVersionStore {
     return this.db.prepare(RESOLVE_LOCATIONS).all(snapshotId);
   }
 
-  /** Resolved object version rows for one file path at a snapshot, without hydrating every object in the folder. */
+  /** What `resolved` lists for one file, in the same order, without hydrating every object in the folder. */
   forPath(snapshotId, filePath) {
     const cached = this.sets.get(snapshotId);
     if (cached) return cached.rows.filter((row) => row.path === filePath);
-    const version = this.snapshotVersion(snapshotId);
     // The versions need unlikely() too: the index by path does not hold their
     // object ids, which is enough for statistics to rule it out.
-    const rows = this.db.prepare(`
+    const found = this.db.prepare(`
       ${INDEX_CHAIN},
-      latest_version AS (
+      latest AS (
         SELECT v.object_id, v.rowid AS version_rowid, MIN(c.depth) AS depth
         FROM chain c CROSS JOIN scientific_object_versions v ON unlikely(v.snapshot_id = c.snapshot_id)
         WHERE v.path = ? GROUP BY v.object_id
-      ),
-      latest_removal AS (
-        SELECT r.object_id, MIN(c.depth) AS depth
-        FROM chain c CROSS JOIN scientific_object_removals r ON unlikely(r.snapshot_id = c.snapshot_id)
-        GROUP BY r.object_id
       )
-      SELECT o.project_id, o.object_type, o.object_key, v.*
-      FROM latest_version lv
-      CROSS JOIN scientific_object_versions v ON v.rowid = lv.version_rowid
+      SELECT ${VERSION_COLUMNS}
+      FROM latest CROSS JOIN scientific_object_versions v ON v.rowid = latest.version_rowid
       CROSS JOIN scientific_objects o ON o.id = v.object_id
-      LEFT JOIN latest_removal lr ON lr.object_id = lv.object_id
-      WHERE lr.depth IS NULL OR lv.depth < lr.depth
     `).all(snapshotId, filePath);
-    const fileHash = rows.length ? this.fileHashAt(snapshotId, filePath) : null;
+    const rows = this.nearestOnly(found, this.chain(snapshotId)).sort(compareResolved);
+    if (!rows.length) return [];
+    const version = this.snapshotVersion(snapshotId);
+    const fileHash = this.fileHashAt(snapshotId, filePath);
     return rows.map((row) => this.rowAtSnapshot(row, snapshotId, version, fileHash));
   }
 
