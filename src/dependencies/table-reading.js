@@ -5,7 +5,7 @@ import path from 'node:path';
 import { BlobReleasedError } from '../history/errors.js';
 import { MAX_IN_MEMORY_PART_BYTES, isLargeSpreadsheet } from './document-extraction.js';
 import { TAIL_ROWS, nameTerm, writeTable } from './table-index.js';
-import { normalizedVariable, spreadsheetLayout, tableShape, tabularLayout } from './tabular.js';
+import { LAYOUT_ROWS, columnsRead, narrowRow, normalizedVariable, spreadsheetLayout, tableShape, tabularLayout } from './tabular.js';
 import { MAX_INDEXED_TABLE_ROWS } from './constants.js';
 import { worksheetCoordinates } from './index-state.js';
 import { labelIdentity, withOccurrence } from './row-identity.js';
@@ -131,7 +131,7 @@ export const tableReadingMethods = {
     const { meta, context, sheet } = table;
     const rowIndex = row.ordinal - meta.shape.dataStart;
     if (rowIndex < 0) return [];
-    table.notes ??= new Set([...trailingTableNotes(this.tables.rows(meta.id, Math.max(0, meta.rowCount - TABLE_TAIL_ROWS), meta.rowCount)
+    table.notes ??= new Set([...trailingTableNotes(this.lastRows(meta)
       .map((stored) => ({ row: stored.cells, number: stored.rowNumber, ordinal: stored.ordinal })))
       .keys()].map((index) => Math.max(0, meta.rowCount - TABLE_TAIL_ROWS) + index));
     if (table.notes.has(row.ordinal)) return [];
@@ -317,6 +317,11 @@ export const tableReadingMethods = {
     return read;
   },
 
+  /** A table's last rows, where the notes written under it are. */
+  lastRows(meta) {
+    return this.tables.rowsKept(meta.id, Math.max(0, meta.rowCount - TABLE_TAIL_ROWS), meta.rowCount, (cells) => narrowRow(cells));
+  },
+
   /** One worker per file content; a second request waits for the first. */
   buildTable(job, report) {
     let pending = this.tableBuilds.get(job.contentHash);
@@ -338,26 +343,32 @@ export const tableReadingMethods = {
     const { dataStart } = meta.shape;
     const limit = dataStart + MAX_INDEXED_TABLE_ROWS;
     const whole = meta.rowCount <= limit + TABLE_TAIL_ROWS;
-    const stored = this.tables.rows(meta.id, 0, whole ? meta.rowCount : limit);
+    const layoutOf = (rows) => {
+      if (sheet != null) return spreadsheetLayout({ name: sheet, rows: rows.map((row) => row.cells), rowNumbers: rows.map((row) => row.rowNumber) });
+      // A delimited file's blank lines are not stored; its rows keep their places.
+      const lines = [];
+      for (const row of rows) {
+        while (lines.length < row.rowNumber) lines.push(['']);
+        lines.push(row.cells);
+      }
+      return tabularLayout(lines);
+    };
+    // The rows its header is found in are read whole, and say how much of the others is needed.
+    const end = whole ? meta.rowCount : limit;
+    const top = this.tables.rows(meta.id, 0, Math.min(end, LAYOUT_ROWS));
+    const width = columnsRead(file.path, layoutOf(top));
+    const stored = [...top, ...this.tables.rowsKept(meta.id, top.length, end, (cells) => narrowRow(cells, width))];
+    const layout = layoutOf(stored);
     const window = whole ? null : {
       filledRows: meta.rowCount - dataStart,
-      tail: this.tables.rows(meta.id, meta.rowCount - TABLE_TAIL_ROWS, meta.rowCount)
-        .map((row) => ({ row: row.cells, number: row.rowNumber })),
+      tail: this.lastRows(meta).map((row) => ({ row: row.cells, number: row.rowNumber })),
     };
     if (sheet != null) {
-      const layout = spreadsheetLayout({ name: sheet, rows: stored.map((row) => row.cells), rowNumbers: stored.map((row) => row.rowNumber) });
       const formulaCells = new Map(stored.filter((row) => row.formulas?.length).map((row) => [row.rowNumber, new Set(row.formulas)]));
       return objectsFromTabular(file, fileName, layout.headers, layout.rows, {
         format, sheet, ...layout, rowOffset: layout.headerRowIndex + 1, formulaCells, ...(window ? { window } : {}),
       });
     }
-    // A delimited file's blank lines are not stored; its rows keep their places.
-    const rows = [];
-    for (const row of stored) {
-      while (rows.length < row.rowNumber) rows.push(['']);
-      rows.push(row.cells);
-    }
-    const layout = tabularLayout(rows);
     return objectsFromTabular(file, fileName, layout.headers, layout.rows, {
       format, rowOffset: layout.headerRowIndex + 1, ...(window ? { window } : {}),
     });

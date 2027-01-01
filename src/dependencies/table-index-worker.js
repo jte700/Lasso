@@ -45,17 +45,8 @@ async function readDelimited(db) {
   const size = Math.max(1, fs.statSync(blobPath).size);
   let physical = 0;
   let read = 0;
-  let batch = [];
-  const take = (rows) => {
-    for (const cells of rows) {
-      batch.push({ rowNumber: physical, cells, blank: !cells.some((cell) => String(cell ?? '').trim()) });
-      physical += 1;
-    }
-    if (batch.length >= 2_000) {
-      writer.add(batch);
-      batch = [];
-    }
-  };
+  // Handed on with each piece of the file: rows thousands of columns wide would not fit in memory if they waited.
+  const take = (rows) => writer.add(rows.map((cells) => ({ rowNumber: physical++, cells, blank: !cells.some((cell) => String(cell ?? '').trim()) })));
   try {
     const decoder = new StringDecoder('utf8');
     // The indexer reads "\r\n" as "\n"; a "\r" that ends one piece waits for the next.
@@ -70,7 +61,6 @@ async function readDelimited(db) {
     }
     take(reader.write((carriage + decoder.end()).replace(/\r\n/g, '\n')));
     take(reader.end());
-    writer.add(batch);
     writer.finish({});
   } catch (error) {
     writer.abandon();

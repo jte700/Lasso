@@ -1,7 +1,7 @@
 // The objects a table or worksheet yields: its variables, rows, cells and notes.
 
 import { columnLetter } from './table-preview.js';
-import { dictionaryColumns, humanVariable, normalizedVariable, tableShape } from './tabular.js';
+import { cellsBeyond, dictionaryColumns, humanVariable, normalizedVariable, tableShape } from './tabular.js';
 import { MAX_INDEXED_TABLE_ROWS } from './constants.js';
 import { objectDescriptor } from './object-descriptors.js';
 import { labelIdentity, occurrenceCounter, provisionalToken, shortHash } from './row-identity.js';
@@ -22,6 +22,7 @@ function variableProfile(column, values) {
 }
 
 const filledColumns = (row) => [...row.keys()].filter((column) => String(row[column] ?? '').trim());
+const isFilled = (row) => row.some((cell) => String(cell ?? '').trim()) || cellsBeyond(row).filled > 0;
 // A sentence, or a line that introduces one ("Source: ...", "Blue values = inputs").
 // Labels such as "Rent" or "Cost of goods sold" read as neither.
 const readsAsProse = (text) => /[.!?]["')\]]?$|:\s|\s=\s/.test(text);
@@ -40,7 +41,7 @@ const readsAsProse = (text) => /[.!?]["')\]]?$|:\s|\s=\s/.test(text);
  *   rows with the sheet row each came from, so blank rows show as gaps
  */
 export function trailingTableNotes(filled) {
-  const lastTableRow = filled.findLastIndex(({ row }) => filledColumns(row).length > 1);
+  const lastTableRow = filled.findLastIndex(({ row }) => filledColumns(row).length + cellsBeyond(row).filled > 1);
   if (lastTableRow < 0) return new Map();
   const first = filled.findIndex((entry, index) => index > lastTableRow && entry.number - filled[index - 1].number > 1);
   if (first < 0) return new Map();
@@ -48,9 +49,11 @@ export function trailingTableNotes(filled) {
   for (const [index, { row }] of filled.entries()) {
     if (index < first) continue;
     const columns = filledColumns(row);
-    const text = String(row[columns[0]] ?? '').trim();
-    if (columns.length !== 1 || !/\p{L}/u.test(text)) return new Map();
-    notes.set(index, { column: columns[0], text });
+    const beyond = cellsBeyond(row);
+    if (columns.length + beyond.filled !== 1) return new Map();
+    const note = beyond.first ?? { column: columns[0], text: String(row[columns[0]]).trim() };
+    if (!/\p{L}/u.test(note.text)) return new Map();
+    notes.set(index, note);
   }
   return [...notes.values()].some((note) => readsAsProse(note.text)) ? notes : new Map();
 }
@@ -63,7 +66,7 @@ export function objectsFromTabular(file, fileName, headers, rawRows, options = {
   const rowOffset = options.rowOffset ?? 1;
   // A worksheet's rows leave its blank rows out, and `rowNumbers` says which
   // sheet row each one is; a delimited file keeps its blank lines as rows.
-  const filled = rawRows.flatMap((row, index) => row.some((cell) => String(cell ?? '').trim())
+  const filled = rawRows.flatMap((row, index) => isFilled(row)
     ? [{ row, index, number: options.rowNumbers?.[index] ?? rowOffset + index + 1 }] : []);
   // A table read from the table index arrives as its first rows (`window`),
   // with how many rows it has and its last few, where notes sit. Its notes

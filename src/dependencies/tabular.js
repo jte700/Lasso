@@ -28,16 +28,61 @@ export function dictionaryColumns(filePath, headers) {
   };
 }
 
+// A table's header is one of its first rows, told by the few rows after it.
+const HEADER_CANDIDATES = 20;
+const ROWS_AFTER_HEADER = 3;
+/** The first rows of a table that say where its header is; the layouts below read no cell past them. */
+export const LAYOUT_ROWS = HEADER_CANDIDATES + ROWS_AFTER_HEADER;
+// The cells kept of a row held only to say how its table is laid out. A table
+// is read for its first 80 columns, and a row is named by one of its first 4.
+const NARROW_CELLS = 512;
+
+const looksNumeric = (value) => /^[-+(]?[$]?[\d][\d.,\s%$]*\)?$/.test(value);
+const NOTHING_BEYOND = { filled: 0, figures: 0, first: null };
+const beyond = new WeakMap();
+
+/**
+ * A row without its cells past the first `width`, which are only counted (see
+ * cellsBeyond), so a thousand rows of a table tens of thousands of columns
+ * wide can be held at once. A row no wider than that is returned as it is.
+ */
+export function narrowRow(cells, width = NARROW_CELLS) {
+  if (cells.length <= width) return cells;
+  let filled = 0;
+  let figures = 0;
+  let first = null;
+  for (let column = width; column < cells.length; column += 1) {
+    const value = String(cells[column] ?? '').trim();
+    if (!value) continue;
+    filled += 1;
+    first ??= { column, text: value };
+    if (looksNumeric(value)) figures += 1;
+  }
+  const kept = cells.slice(0, width);
+  beyond.set(kept, { filled, figures, first });
+  return kept;
+}
+
+/** How many of a table's first columns its objects can be made from, whatever its rows hold further right. */
+export function columnsRead(filePath, { headers, statement = false }) {
+  if (statement) return Math.max(NARROW_CELLS, headers.length);
+  const { variableIndex, descriptionIndex, unitIndex } = dictionaryColumns(filePath, headers);
+  return Math.max(NARROW_CELLS, variableIndex + 1, descriptionIndex + 1, unitIndex + 1);
+}
+
+/** How many cells narrowRow left out of a row hold something, how many of those a figure, and the first of them. */
+export const cellsBeyond = (row) => beyond.get(row) ?? NOTHING_BEYOND;
+
 export function tabularLayout(rawRows) {
   const rows = Array.isArray(rawRows) ? rawRows : [];
   if (!rows.length) return { headers: [], rows: [], headerRowIndex: 0 };
-  const candidates = rows.slice(0, 20).map((row, index) => {
+  const candidates = rows.slice(0, HEADER_CANDIDATES).map((row, index) => {
     const cells = row.map((cell) => String(cell ?? '').trim());
     const present = cells.filter(Boolean);
     const alphabetic = present.filter((cell) => /[A-Za-z]/.test(cell));
     const unique = new Set(present.map((cell) => cell.toLowerCase())).size;
     const knownHeaders = present.filter((cell) => /^(?:sample(?: id)?|subject(?: id)?|participant(?: id)?|patient(?: id)?|group|variable|metric|measure|outcome|parameter|feature|marker|analyte|description|definition|units?)$/i.test(cell)).length;
-    const following = rows.slice(index + 1, index + 4);
+    const following = rows.slice(index + 1, index + 1 + ROWS_AFTER_HEADER);
     const compatibleRows = following.filter((next) => next.filter((cell) => String(cell ?? '').trim()).length
       >= Math.max(1, Math.floor(present.length * 0.6))).length;
     const duplicates = Math.max(0, present.length - unique);
@@ -58,7 +103,7 @@ export function tabularLayout(rawRows) {
 // place year headings above values. Preserve physical cell coordinates while
 // treating those labels as rows, not as measured columns.
 export function spreadsheetLayout(sheet) {
-  const yearHeader = sheet.rows.slice(0, 20).findIndex(row =>
+  const yearHeader = sheet.rows.slice(0, HEADER_CANDIDATES).findIndex(row =>
     row.filter(cell => /^(?:19|20)\d{2}$/.test(String(cell ?? '').trim())).length >= 2
       && row.some(cell => /\b(?:revenue|expenses?|income|account|sales|balance|assets?|liabilit|cash|profit)\b/i.test(String(cell ?? ''))));
   const base = tabularLayout(sheet.rows);
@@ -86,7 +131,6 @@ export function tableShape(headers, data, options = {}) {
   // A is unaffected, because that column is tested first. Notes under the
   // table still count here, as they did when the rows' keys were first made:
   // leaving them out could move the label column and rename every row.
-  const looksNumeric = (value) => /^[-+(]?[$]?[\d][\d.,\s%$]*\)?$/.test(value);
   // Why a column reads as the one that names the rows, or null if it does not.
   const columnNamesRows = (column) => {
     const values = data.map((row) => String(row[column] ?? '').trim());
@@ -105,11 +149,21 @@ export function tableShape(headers, data, options = {}) {
     // column at all, and a heading read off the wrong row should not cost the
     // sheet its line-item names.
     const words = named.filter((value) => !looksNumeric(value)).length;
-    const toTheRight = data.flatMap((row) => row.slice(column + 1)
-      .map((cell) => String(cell ?? '').trim()).filter(Boolean));
-    const figures = toTheRight.filter(looksNumeric).length;
+    let toTheRight = 0;
+    let figures = 0;
+    for (const row of data) {
+      for (let at = column + 1; at < row.length; at += 1) {
+        const value = String(row[at] ?? '').trim();
+        if (!value) continue;
+        toTheRight += 1;
+        if (looksNumeric(value)) figures += 1;
+      }
+      const rest = cellsBeyond(row);
+      toTheRight += rest.filled;
+      figures += rest.figures;
+    }
     const namesFigures = words >= Math.ceil(named.length * 0.7)
-      && toTheRight.length > 0 && figures >= Math.ceil(toTheRight.length * 0.6);
+      && toTheRight > 0 && figures >= Math.ceil(toTheRight * 0.6);
     return namesFigures ? 'words-beside-figures' : null;
   };
   const widestRow = data.reduce((widest, row) => Math.max(widest, row.length), 0);
